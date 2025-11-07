@@ -1,0 +1,36 @@
+{
+  "version": "48.0.0",
+  "files": {
+    "8aded5d9696c55b030d9ee610ba131dcb6d1d0bfc9d7763b94b66bebbbc8dddc": {
+      "displayName": "RedshiftQueryHandler/Code",
+      "source": {
+        "path": "asset.8aded5d9696c55b030d9ee610ba131dcb6d1d0bfc9d7763b94b66bebbbc8dddc",
+        "packaging": "zip"
+      },
+      "destinations": {
+        "current_account-us-west-2-450bdec3": {
+          "bucketName": "cdk-hnb659fds-assets-${AWS::AccountId}-us-west-2",
+          "objectKey": "8aded5d9696c55b030d9ee610ba131dcb6d1d0bfc9d7763b94b66bebbbc8dddc.zip",
+          "region": "us-west-2",
+          "assumeRoleArn": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-file-publishing-role-${AWS::AccountId}-us-west-2"
+        }
+      }
+    },
+    "58b84f2931e5a4d1e00398e2b56b8ce3e8504dee4f824da4bbb454de09cd4f90": {
+      "displayName": "QuinsightRouterStack Template",
+      "source": {
+        "path": "QuinsightRouterStack.template.json",
+        "packaging": "file"
+      },
+      "destinations": {
+        "current_account-us-west-2-c27f5882": {
+          "bucketName": "cdk-hnb659fds-assets-${AWS::AccountId}-us-west-2",
+          "objectKey": "58b84f2931e5a4d1e00398e2b56b8ce3e8504dee4f824da4bbb454de09cd4f90.json",
+          "region": "us-west-2",
+          "assumeRoleArn": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-file-publishing-role-${AWS::AccountId}-us-west-2"
+        }
+      }
+    }
+  },
+  "dockerImages": {}
+}

@@ -1,0 +1,12 @@
+# Infrastructure CDK Project
+infrastructure/cdk.out/
+infrastructure/node_modules/
+infrastructure/**/__pycache__/
+infrastructure/**/*.pyc
+infrastructure/.venv/
+infrastructure/venv/
+
+# Lambda handlers
+lambda/__pycache__/
+lambda/**/*.pyc
+
