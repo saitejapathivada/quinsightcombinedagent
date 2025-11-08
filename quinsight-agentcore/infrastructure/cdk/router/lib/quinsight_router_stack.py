@@ -20,7 +20,7 @@ class QuinsightRouterStack(Stack):
 
         # Resolve Lambda code directory (Python functions packaged under quinsight-agentcore/lambda)
         repo_root = Path(__file__).resolve().parents[4]
-        lambda_code_path = str(repo_root / 'quinsight-agentcore' / 'lambda')
+        lambda_code_path = str(repo_root / 'lambda')
 
         # 🔐 Cognito User Pool (to integrate with Amplify)
         user_pool = cognito.UserPool(
@@ -52,7 +52,7 @@ class QuinsightRouterStack(Stack):
                 'REDSHIFT_DATABASE': 'dev'
             }
         )
-        
+
         # Grant Redshift Data API permissions to Redshift Query Lambda
         redshift_query_lambda.add_to_role_policy(iam.PolicyStatement(
             effect=iam.Effect.ALLOW,
@@ -82,7 +82,7 @@ class QuinsightRouterStack(Stack):
 
         # Grant DynamoDB permissions
         query_cache_table.grant_read_write_data(faq_lambda)
-        
+
         # Grant FAQ Lambda permission to invoke Redshift Lambda
         redshift_query_lambda.grant_invoke(faq_lambda)
         
@@ -100,7 +100,7 @@ class QuinsightRouterStack(Stack):
 
         # 🔹 Create FAQ Path (Low Latency Lane) - Connected to Lambda
         faq_resource = api.root.add_resource('faq')
-        
+
         # Create Lambda Integration - This connects API Gateway to Lambda
         faq_integration = apigw.LambdaIntegration(
             faq_lambda,
@@ -153,6 +153,30 @@ class QuinsightRouterStack(Stack):
             )]
         )
 
+        # 🔹 Create Redshift Path - Direct access to Redshift Lambda
+        redshift_resource = api.root.add_resource('redshift')
+        redshift_resource.add_method(
+            'GET',
+            apigw.LambdaIntegration(
+                redshift_query_lambda,
+                proxy=True,
+                integration_responses=[apigw.IntegrationResponse(
+                    status_code='200',
+                    response_parameters={
+                        'method.response.header.Access-Control-Allow-Origin': "'*'"
+                    }
+                )]
+            ),
+            authorizer=authorizer,
+            authorization_type=apigw.AuthorizationType.COGNITO,
+            method_responses=[apigw.MethodResponse(
+                status_code='200',
+                response_parameters={
+                    'method.response.header.Access-Control-Allow-Origin': True
+                }
+            )]
+        )
+
         # Outputs
         CfnOutput(
             self, 'APIEndpoint',
@@ -161,15 +185,21 @@ class QuinsightRouterStack(Stack):
         )
         
         CfnOutput(
-            self, 'FAQEndpoint',
-            value=f'{api.url}faq',
-            description='FAQ endpoint: GET /faq'
-        )
-        
-        CfnOutput(
             self, 'NL2SQLEndpoint',
             value=f'{api.url}nl2sql',
             description='NL2SQL endpoint: POST /nl2sql'
+        )
+
+        CfnOutput(
+            self, 'RedshiftEndpoint',
+            value=f'{api.url}redshift',
+            description='Redshift endpoint: GET /redshift'
+        )
+        
+        CfnOutput(
+            self, 'FAQEndpoint',
+            value=f'{api.url}faq',
+            description='FAQ endpoint: GET /faq'
         )
         
         CfnOutput(

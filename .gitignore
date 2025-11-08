@@ -1,12 +1,12 @@
 # Infrastructure CDK Project
-infrastructure/cdk.out/
-infrastructure/node_modules/
-infrastructure/**/__pycache__/
-infrastructure/**/*.pyc
-infrastructure/.venv/
-infrastructure/venv/
+quinsight-agentcore/infrastructure/cdk/cdk.out/
+quinsight-agentcore/infrastructure/cdk/node_modules/
+quinsight-agentcore/infrastructure/**/__pycache__/
+quinsight-agentcore/infrastructure/**/*.pyc
+quinsight-agentcore/infrastructure/.venv/
+quinsight-agentcore/infrastructure/venv/
 
 # Lambda handlers
-lambda/__pycache__/
-lambda/**/*.pyc
+quinsight-agentcore/lambda/__pycache__/
+quinsight-agentcore/lambda/**/*.pyc
 

@@ -1,23 +1,19 @@
-'''FAQ Path Lambda Handler - Fetches FAQ ID from DynamoDB and invokes Redshift Lambda to execute SQL query.'''
+'''FAQ Path Lambda Handler - Fetches FAQ SQL template from DynamoDB and returns it.'''
 import json
 import boto3
 import os
 
 # Initialize AWS clients
 dynamodb = boto3.resource('dynamodb')
-lambda_client = boto3.client('lambda')
 
 # DynamoDB table
 faq_table_name = os.getenv('FAQ_TABLE', 'quinstreet_query_cache')
 faq_table = dynamodb.Table(faq_table_name)
 
-# Redshift Lambda function name (set via environment variable)
-REDSHIFT_LAMBDA_NAME = os.getenv('REDSHIFT_QUERY_LAMBDA_NAME', '')
-
 
 def lambda_handler(event, context):
     """
-    Fetches SQL query from DynamoDB and invokes Redshift Lambda to execute it.
+    Fetches SQL query from DynamoDB, substitutes user params, returns SQL.
     """
     try:
         # Parse request body
@@ -43,35 +39,11 @@ def lambda_handler(event, context):
         final_sql_query = process_sql_template(sql_query, user_params)
         print(f"Retrieved SQL query: {final_sql_query}")
         
-        # Get Redshift Lambda name from environment
-        redshift_lambda_name = REDSHIFT_LAMBDA_NAME
-        
-        if not redshift_lambda_name:
-            return respond(500, {"error": "Redshift Lambda function name not configured"})
-        
-        print(f"Invoking Redshift Lambda: {redshift_lambda_name}")
-        
-        # Invoke Redshift Lambda
-        response = lambda_client.invoke(
-            FunctionName=redshift_lambda_name,
-            InvocationType='RequestResponse',
-            Payload=json.dumps({
-                'sql_query': final_sql_query
-            })
-        )
-        
-        # Parse response
-        response_payload = json.loads(response['Payload'].read())
-        
-        # Check for errors in response
-        if isinstance(response_payload, dict) and 'error' in response_payload:
-            return respond(response_payload.get('statusCode', 500), {
-                "error": response_payload.get('error'),
-                "details": response_payload.get('details', '')
-            })
-        
-        # Return query results
-        return respond(200, response_payload)
+        # Return SQL template for clients to execute via Redshift endpoint
+        return respond(200, {
+            "question_id": question_id,
+            "sql_query": final_sql_query
+        })
         
     except json.JSONDecodeError:
         return respond(400, {"error": "Invalid JSON"})

@@ -6,48 +6,136 @@ import time
 
 # Initialize AWS clients
 redshift_data = boto3.client('redshift-data')
+lambda_client = boto3.client('lambda')
 
-# Redshift configuration
+# Redshift/Dynamo configuration
 REDSHIFT_WORKGROUP = os.getenv('REDSHIFT_WORKGROUP', 'quinstreet-redshift-serverless-workgroup')
 REDSHIFT_DATABASE = os.getenv('REDSHIFT_DATABASE', 'dev')
 REDSHIFT_DB_USER = os.getenv('REDSHIFT_DB_USER', 'awsuser')
+FAQ_LAMBDA_NAME = os.getenv('FAQ_LAMBDA_NAME', '')
 
+def _merge_user_params(target: dict, candidate):
+    if candidate in (None, ''):
+        return
+    if isinstance(candidate, dict):
+        target.update(candidate)
+    elif isinstance(candidate, str):
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                target.update(parsed)
+        except json.JSONDecodeError:
+            pass
 
 def lambda_handler(event, context):
     """
     Executes SQL query in Redshift and returns query results.
-    
-    Expected input (from FAQ Lambda):
-    {
-        "sql_query": "SELECT * FROM quinstreet_financial_data_opt_v4 LIMIT 10"
-    }
-    
-    Returns:
-    Array of query results (rows) or error message
+
+    Supports either direct sql_query payloads or question_id lookups via DynamoDB Lambda.
     """
     try:
-        # Parse input - can be direct dict or from Lambda invoke
-        if isinstance(event, dict) and 'sql_query' in event:
-            sql_query = event['sql_query']
-        elif isinstance(event.get('body'), str):
-            body = json.loads(event.get('body', '{}'))
-            sql_query = body.get('sql_query')
-        else:
-            body = event.get('body', event)
-            sql_query = body.get('sql_query')
-        
+        sql_query = None
+        question_id = None
+        user_params = {}
+
+        # Direct event values
+        if isinstance(event, dict):
+            sql_query = event.get('sql_query') or sql_query
+            question_id = event.get('question_id') or question_id
+            _merge_user_params(user_params, event.get('user_params'))
+
+        # Query string parameters (API Gateway GET)
+        params = event.get('queryStringParameters') if isinstance(event, dict) else None
+        if isinstance(params, dict):
+            params = params or {}
+            sql_query = params.get('sql') or params.get('query') or sql_query
+            question_id = params.get('question_id') or question_id
+            _merge_user_params(user_params, params.get('user_params'))
+
+        # Body payload (string or dict)
+        body = None
+        if isinstance(event, dict) and 'body' in event:
+            raw_body = event['body']
+            if isinstance(raw_body, str):
+                raw_body = raw_body or '{}'
+                try:
+                    body = json.loads(raw_body)
+                except json.JSONDecodeError:
+                    body = {}
+            elif isinstance(raw_body, dict):
+                body = raw_body
+        elif isinstance(event, dict):
+            body = event.get('body') if isinstance(event.get('body'), dict) else None
+
+        if isinstance(body, dict):
+            sql_query = body.get('sql_query') or sql_query
+            question_id = body.get('question_id') or question_id
+            _merge_user_params(user_params, body.get('user_params'))
+
+        # Fetch SQL via DynamoDB Lambda if only question_id provided
+        if not sql_query and question_id and FAQ_LAMBDA_NAME:
+            payload = {
+                "body": json.dumps({
+                    "question_id": question_id,
+                    "user_params": user_params
+                })
+            }
+            response = lambda_client.invoke(
+                FunctionName=FAQ_LAMBDA_NAME,
+                InvocationType='RequestResponse',
+                Payload=json.dumps(payload)
+            )
+
+            faq_payload = response.get('Payload')
+            if faq_payload is None:
+                return {
+                    "error": "FAQ lambda invocation returned empty payload",
+                    "statusCode": 500
+                }
+
+            raw_result = faq_payload.read()
+            try:
+                faq_result = json.loads(raw_result)
+            except json.JSONDecodeError:
+                return {
+                    "error": "Failed to parse FAQ lambda response",
+                    "details": raw_result.decode('utf-8') if isinstance(raw_result, bytes) else str(raw_result),
+                    "statusCode": 500
+                }
+
+            if response.get('FunctionError') or faq_result.get('statusCode', 200) >= 400:
+                return {
+                    "error": "FAQ lambda invocation failed",
+                    "details": faq_result.get('body', faq_result),
+                    "statusCode": faq_result.get('statusCode', 500)
+                }
+
+            result_body = faq_result.get('body', {})
+            if isinstance(result_body, str):
+                try:
+                    result_body = json.loads(result_body)
+                except json.JSONDecodeError:
+                    result_body = {}
+            sql_query = result_body.get('sql_query')
+            _merge_user_params(user_params, result_body.get('user_params'))
+
+        if not sql_query and question_id and not FAQ_LAMBDA_NAME:
+            return {
+                "error": "FAQ_LAMBDA_NAME environment variable not configured",
+                "statusCode": 500
+            }
+
         if not sql_query:
             return {
-                "error": "Missing sql_query",
+                "error": "Missing sql_query or question_id",
                 "statusCode": 400
             }
-        
+
         print(f"Executing SQL query in Redshift: {sql_query}")
-        
-        # Execute SQL query in Redshift
+
         result = execute_redshift_query(sql_query)
-        
-        if result.get('success') == False:
+
+        if result.get('success') is False:
             error_msg = result.get('error_message', 'Unknown error')
             print(f"Redshift query failed: {error_msg}")
             return {
@@ -55,10 +143,9 @@ def lambda_handler(event, context):
                 "details": error_msg,
                 "statusCode": 500
             }
-        
-        # Return only the query results
+
         return result.get('rows', [])
-        
+
     except json.JSONDecodeError:
         return {
             "error": "Invalid JSON",
