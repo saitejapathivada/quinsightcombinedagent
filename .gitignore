@@ -1,0 +1,12 @@
+# macOS artifacts
+.DS_Store
+
+# Legacy infrastructure paths
+infrastructure/
+
+# Root-level Python caches
+**/__pycache__/
+**/*.pyc
+
+# Legacy lambda handlers
+lambda/
