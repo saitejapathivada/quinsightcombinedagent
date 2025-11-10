@@ -72,6 +72,14 @@ class QuinsightRouterStack(Stack):
         faq_resource = api.root.add_resource('faq')
         faq_with_id = faq_resource.add_resource('{question_id}')
 
+        # Enable CORS on the FAQ endpoint - this automatically creates OPTIONS method
+        faq_with_id.add_cors_preflight(
+            allow_origins=['*'],
+            allow_methods=['GET', 'OPTIONS'],
+            allow_headers=['Content-Type', 'X-Amz-Date', 'Authorization', 'X-Api-Key'],
+            max_age=Duration.days(1)
+        )
+
         # Create Lambda Integration - This connects API Gateway to Lambda
         faq_integration = apigw.LambdaIntegration(faq_lambda, proxy=True)
 
