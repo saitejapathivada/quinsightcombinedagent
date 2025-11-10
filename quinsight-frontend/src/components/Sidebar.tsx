@@ -1,0 +1,110 @@
+import { Clock, BookOpen, Save } from "lucide-react";
+import { SystemHealthDashboard } from "./SystemHealthDashboard";
+import { SystemMetrics, FaqQuestion } from "../services/api";
+
+interface SidebarProps {
+  onFaqClick: (questionId: string, questionText: string) => void;
+  savedQueries: string[];
+  // API data - if provided, will be used instead of empty state
+  faqQueries?: FaqQuestion[];
+  recentQueries?: string[];
+  systemMetrics?: SystemMetrics | null;
+}
+
+export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueries = [], systemMetrics }: SidebarProps) {
+  // Use API data only - no hardcoded fallback
+  const allSavedQueries = savedQueries;
+
+  return (
+    <aside className="w-72 bg-card border-r border-border h-full overflow-y-auto">
+      <div className="p-4 space-y-6">
+        {/* FAQ Section */}
+        <div>
+          <div className="flex items-center gap-2 mb-3">
+            <BookOpen className="w-4 h-4 text-muted-foreground" />
+            <h3 className="text-sm font-medium text-foreground">FAQ</h3>
+          </div>
+          <div className="space-y-1">
+            {faqQueries.length > 0 ? (
+              faqQueries.map((faq) => (
+              <button
+                  key={faq.id}
+                  onClick={() => onFaqClick(faq.id, faq.question)}
+                className="w-full text-left text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
+              >
+                  {faq.question}
+              </button>
+              ))
+            ) : (
+              <p className="text-xs text-muted-foreground/60 px-2 py-1.5 italic">
+                No FAQ queries available. Waiting for API response...
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Saved Queries Section */}
+        <div>
+          <div className="flex items-center gap-2 mb-3">
+            <Save className="w-4 h-4 text-muted-foreground" />
+            <h3 className="text-sm font-medium text-foreground">Saved Queries</h3>
+            {savedQueries.length > 0 && (
+              <span className="text-xs bg-primary/20 text-primary px-1.5 py-0.5 rounded-full">
+                {savedQueries.length}
+              </span>
+            )}
+          </div>
+          <div className="space-y-1">
+            {allSavedQueries.map((query, index) => (
+              <button
+                key={index}
+                onClick={() => onFaqClick(`saved-${index}`, query)}
+                className="w-full text-left text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
+              >
+                {query}
+              </button>
+            ))}
+            {allSavedQueries.length === 0 && (
+              <p className="text-xs text-muted-foreground/60 px-2 py-1.5 italic">
+                No saved queries yet
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Recent Queries Section */}
+        <div>
+          <div className="flex items-center gap-2 mb-3">
+            <Clock className="w-4 h-4 text-muted-foreground" />
+            <h3 className="text-sm font-medium text-foreground">Recent Queries</h3>
+          </div>
+          <div className="space-y-1">
+            {recentQueries.length > 0 ? (
+              recentQueries.map((query, index) => (
+              <button
+                key={index}
+                  onClick={() => onFaqClick(`recent-${index}`, query)}
+                className="w-full text-left text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
+              >
+                {query}
+              </button>
+              ))
+            ) : (
+              <p className="text-xs text-muted-foreground/60 px-2 py-1.5 italic">
+                No recent queries. Waiting for API response...
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* System Health Dashboard */}
+        <div>
+          <SystemHealthDashboard 
+            systemMetrics={systemMetrics?.system}
+            databaseMetrics={systemMetrics?.database}
+          />
+        </div>
+      </div>
+    </aside>
+  );
+}
