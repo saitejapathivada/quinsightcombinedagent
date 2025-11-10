@@ -8,5 +8,5 @@ infrastructure/
 **/__pycache__/
 **/*.pyc
 
-# Legacy lambda handlers
-lambda/
+# Legacy lambda handlers (if any at root level)
+# lambda/ - Removed to allow quinsight-agentcore/lambda/ to be tracked
