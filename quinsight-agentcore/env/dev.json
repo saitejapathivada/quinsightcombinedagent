@@ -1,1 +1,5 @@
-{}
+{
+  "faq_table_name": "quinstreet_query_cache",
+  "redshift_workgroup": "quinstreet-redshift-serverless-workgroup",
+  "redshift_database": "dev"
+}

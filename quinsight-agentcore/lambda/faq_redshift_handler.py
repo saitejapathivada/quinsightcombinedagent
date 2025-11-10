@@ -147,11 +147,24 @@ def _records_to_dicts(records, columns):
 
 
 def _response(status, body):
+    """
+    Create API Gateway response with CORS headers.
+    
+    Args:
+        status: HTTP status code
+        body: Response body as dictionary
+        
+    Returns:
+        API Gateway response format
+    """
     return {
         "statusCode": status,
         "headers": {
             "Content-Type": "application/json",
             "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Api-Key",
+            "Access-Control-Allow-Methods": "GET,OPTIONS",
+            "Access-Control-Max-Age": "86400"
         },
         "body": json.dumps(body),
     }
