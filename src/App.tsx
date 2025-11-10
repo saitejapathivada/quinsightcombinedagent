@@ -1,0 +1,1206 @@
+import { useState, useEffect, useRef } from "react";
+import { Header } from "./components/Header";
+import { Sidebar } from "./components/Sidebar";
+import { QueryInput } from "./components/QueryInput";
+import { SessionTracing } from "./components/SessionTracing";
+import { ExecutionStepper, ExecutionStep } from "./components/ExecutionStepper";
+import { ResultsStack } from "./components/ResultsStack";
+import { RightRail } from "./components/RightRail";
+import { ConversationVisualization } from "./components/ConversationVisualization";
+import { Card } from "./components/ui/card";
+import { Badge } from "./components/ui/badge";
+import { Button } from "./components/ui/button";
+import { CheckCircle, Loader2, MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { formatCurrency, formatNumber, formatPercentage } from "./components/utils/formatters";
+import { 
+  executeQuery as apiExecuteQuery, 
+  createSession, 
+  saveQuery as apiSaveQuery, 
+  getSavedQueries, 
+  getFaqQueries,
+  executeFaqById,
+  getRecentQueries,
+  getSessionMetrics,
+  getInfrastructureSpend,
+  getSystemMetrics,
+  type QueryResponse,
+  type SessionMetrics,
+  type InfrastructureSpend,
+  type SystemMetrics,
+  type FaqQuestion
+} from "./services/api";
+// import logoImage from 'figma:asset/e8407959466fc3dfc24991fc33f93d75f5149e73.png';
+// TODO: Replace with actual logo image
+const logoImage = '/vite.svg'; // Placeholder - replace with your logo
+
+type AppState = 'empty' | 'tracing' | 'running' | 'results';
+type ViewMode = 'dashboard' | 'conversation';
+
+type ConversationMessageType = 'user' | 'assistant-pipeline' | 'assistant-query' | 'assistant-data' | 'assistant-visualization' | 'assistant-insights';
+
+interface ConversationMessage {
+  id: string;
+  type: ConversationMessageType;
+  content: string;
+  data?: any; // For storing data, visualization, and insights content
+  timestamp: Date;
+}
+
+const executionSteps: ExecutionStep[] = [
+  { id: 'router', label: 'Router', status: 'pending' },
+  { id: 'guardrails', label: 'Guardrails', status: 'pending' },
+  { id: 'metadata', label: 'Metadata', status: 'pending' },
+  { id: 'sql', label: 'SQL', status: 'pending' },
+  { id: 'execution', label: 'Execution', status: 'pending' },
+  { id: 'results', label: 'Results', status: 'pending' },
+];
+
+// REMOVED: Mock data generation functions
+// All data now comes from backend API via services/api.ts
+// Backend team should implement the endpoints defined in services/api.ts
+
+// Error handling helper
+const handleApiError = (error: any): string => {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === 'string') {
+    return error;
+  }
+  return 'An unexpected error occurred. Please try again.';
+};
+
+export default function App() {
+  const [viewMode, setViewMode] = useState<ViewMode>('dashboard');
+  const [appState, setAppState] = useState<AppState>('empty');
+  const [query, setQuery] = useState('');
+  const [currentQuery, setCurrentQuery] = useState('');
+  const [steps, setSteps] = useState<ExecutionStep[]>(executionSteps);
+  const [isAnimating, setIsAnimating] = useState(false);
+  const [savedQueries, setSavedQueries] = useState<string[]>([]);
+  const [sessionKey, setSessionKey] = useState(0);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [_isLoading, setIsLoading] = useState(false);
+  const [_questionsAsked, setQuestionsAsked] = useState(0);
+  
+  // Query result data from API
+  const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
+  
+  // API data for sidebar and right rail
+  const [faqQueries, setFaqQueries] = useState<FaqQuestion[]>([]);
+  const [recentQueries, setRecentQueries] = useState<string[]>([]);
+  const [sessionMetrics, setSessionMetrics] = useState<SessionMetrics | null>(null);
+  const [infrastructureSpend, setInfrastructureSpend] = useState<InfrastructureSpend | null>(null);
+  const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null);
+  
+  // Display error message if API error occurs
+  useEffect(() => {
+    if (apiError) {
+      console.error('API Error:', apiError);
+    }
+  }, [apiError]);
+  
+  // Fetch initial data from API on mount
+  useEffect(() => {
+    const fetchInitialData = async () => {
+      try {
+        // Fetch FAQ queries
+        console.log('Fetching FAQ queries...');
+        const faq = await getFaqQueries();
+        console.log('FAQ queries received:', faq);
+        setFaqQueries(faq);
+        
+        // Fetch recent queries
+        const recent = await getRecentQueries();
+        setRecentQueries(recent);
+        
+        // Fetch infrastructure spend
+        const spend = await getInfrastructureSpend();
+        setInfrastructureSpend(spend);
+        
+        // Fetch system metrics
+        const metrics = await getSystemMetrics();
+        setSystemMetrics(metrics);
+      } catch (error) {
+        console.error('Error fetching initial data:', error);
+        // Continue with empty data - app will show empty states
+      }
+    };
+    
+    fetchInitialData();
+  }, []);
+  
+  // Fetch session metrics when sessionId changes
+  useEffect(() => {
+    const fetchSessionMetrics = async () => {
+      if (sessionId) {
+        try {
+          const metrics = await getSessionMetrics(sessionId);
+          setSessionMetrics(metrics);
+        } catch (error) {
+          console.error('Error fetching session metrics:', error);
+          // Continue without session metrics
+        }
+      }
+    };
+    
+    fetchSessionMetrics();
+  }, [sessionId]);
+  
+  // Sidebar collapse state
+  const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
+  const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
+  
+  // Conversation mode state
+  const [conversation, setConversation] = useState<ConversationMessage[]>([]);
+  const [isProcessingConversation, setIsProcessingConversation] = useState(false);
+  const [conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
+  const [conversationSessionKey, setConversationSessionKey] = useState(0);
+  const [savedConversations, setSavedConversations] = useState<{id: string, title: string, messages: ConversationMessage[], timestamp: Date}[]>([]);
+  
+  // Use refs to track intervals for proper cleanup
+  const stepIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const stepTimeoutRefs = useRef<Set<NodeJS.Timeout>>(new Set());
+  const conversationStepIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const conversationStepTimeoutRefs = useRef<Set<NodeJS.Timeout>>(new Set());
+  const conversationEndRef = useRef<HTMLDivElement>(null);
+
+  // Load saved data from localStorage on mount
+  useEffect(() => {
+    const storedQueries = localStorage.getItem('quinsight-saved-queries');
+    if (storedQueries) {
+      try {
+        setSavedQueries(JSON.parse(storedQueries));
+      } catch (error) {
+        console.error('Error loading saved queries:', error);
+      }
+    }
+
+    const storedConversations = localStorage.getItem('quinsight-saved-conversations');
+    if (storedConversations) {
+      try {
+        const conversations = JSON.parse(storedConversations);
+        setSavedConversations(conversations.map((conv: any) => ({
+          ...conv,
+          timestamp: new Date(conv.timestamp),
+          messages: conv.messages.map((msg: any) => ({
+            ...msg,
+            timestamp: new Date(msg.timestamp)
+          }))
+        })));
+      } catch (error) {
+        console.error('Error loading saved conversations:', error);
+      }
+    }
+
+    // Load sidebar collapse states
+    const storedLeftCollapsed = localStorage.getItem('quinsight-left-sidebar-collapsed');
+    const storedRightCollapsed = localStorage.getItem('quinsight-right-sidebar-collapsed');
+    
+    if (storedLeftCollapsed) {
+      setIsLeftSidebarCollapsed(JSON.parse(storedLeftCollapsed));
+    }
+    if (storedRightCollapsed) {
+      setIsRightSidebarCollapsed(JSON.parse(storedRightCollapsed));
+    }
+  }, []);
+
+  // Save data to localStorage whenever it changes
+  useEffect(() => {
+    localStorage.setItem('quinsight-saved-queries', JSON.stringify(savedQueries));
+  }, [savedQueries]);
+
+  useEffect(() => {
+    localStorage.setItem('quinsight-saved-conversations', JSON.stringify(savedConversations));
+  }, [savedConversations]);
+
+  // Save sidebar collapse states to localStorage
+  useEffect(() => {
+    localStorage.setItem('quinsight-left-sidebar-collapsed', JSON.stringify(isLeftSidebarCollapsed));
+  }, [isLeftSidebarCollapsed]);
+
+  useEffect(() => {
+    localStorage.setItem('quinsight-right-sidebar-collapsed', JSON.stringify(isRightSidebarCollapsed));
+  }, [isRightSidebarCollapsed]);
+
+  // Auto-scroll to bottom of conversation
+  useEffect(() => {
+    if (viewMode === 'conversation' && conversationEndRef.current) {
+      conversationEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [conversation, viewMode]);
+
+  const clearAllTimers = () => {
+    if (stepIntervalRef.current) {
+      clearInterval(stepIntervalRef.current);
+      stepIntervalRef.current = null;
+    }
+    
+    stepTimeoutRefs.current.forEach(timeout => clearTimeout(timeout));
+    stepTimeoutRefs.current.clear();
+    
+    setIsAnimating(false);
+  };
+
+  const clearConversationTimers = () => {
+    if (conversationStepIntervalRef.current) {
+      clearInterval(conversationStepIntervalRef.current);
+      conversationStepIntervalRef.current = null;
+    }
+    
+    conversationStepTimeoutRefs.current.forEach(timeout => clearTimeout(timeout));
+    conversationStepTimeoutRefs.current.clear();
+  };
+
+  const resetSteps = () => {
+    setSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
+  };
+
+  const resetConversationSteps = () => {
+    setConversationSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
+  };
+
+  // Toggle sidebar functions
+  const toggleLeftSidebar = () => {
+    setIsLeftSidebarCollapsed(prev => !prev);
+  };
+
+  const toggleRightSidebar = () => {
+    setIsRightSidebarCollapsed(prev => !prev);
+  };
+
+  // Convert API response data to conversation format
+  const convertApiDataToConversationFormat = (apiData: QueryResponse['data']) => {
+    return apiData.tableData.map((row: any) => {
+      // Handle different data structures from API
+      if (row.metric && row.value) {
+        return { metric: row.metric, value: row.value, change: row.change || '' };
+      } else if (row.week && row.revenue) {
+        return { metric: row.week, value: formatCurrency(row.revenue), change: `${formatNumber(row.loans)} loans` };
+      } else if (row.month && row.revenue) {
+        return { metric: row.month, value: formatCurrency(row.revenue), change: `${formatNumber(row.loans || row.inquiries)} ${row.loans ? 'loans' : 'inquiries'}` };
+      } else if (row.client && row.revenue) {
+        return { metric: row.client, value: formatCurrency(row.revenue), change: `${formatNumber(row.loans)} loans` };
+      } else if (row.publisher && row.mediaMargin) {
+        return { metric: row.publisher, value: formatCurrency(row.mediaMargin), change: `${formatNumber(row.leads)} leads` };
+      } else if (row.demographic && row.mediaMargin) {
+        return { metric: row.demographic, value: formatPercentage(row.mediaMargin / 100), change: `${formatNumber(row.volume)} volume` };
+      } else if (row.actual && row.target) {
+        return { 
+          metric: row.metric, 
+          value: row.unit === 'currency' ? formatCurrency(row.actual) : formatNumber(row.actual),
+          change: `${formatPercentage(row.performance / 100)} vs target`
+        };
+      } else {
+        // Default handling for any other structure
+        const firstKey = Object.keys(row)[0];
+        const firstValue = Object.values(row)[0];
+        return { metric: firstKey, value: String(firstValue), change: '' };
+      }
+    });
+  };
+
+  const addConversationMessage = (type: ConversationMessageType, content: string, data?: any) => {
+    const message: ConversationMessage = {
+      id: `msg-${Date.now()}-${Math.random()}`,
+      type,
+      content,
+      data,
+      timestamp: new Date()
+    };
+    
+    setConversation(prev => [...prev, message]);
+    return message;
+  };
+
+  const handleConversationPipelineComplete = async () => {
+    // Call API to get query results
+    try {
+      setIsLoading(true);
+      setApiError(null);
+      
+      const response = await apiExecuteQuery({ 
+        query: currentQuery, 
+        sessionId: sessionId || undefined 
+      });
+      
+      if (response.success && response.data) {
+        // Convert API data to conversation format
+        const conversationData = convertApiDataToConversationFormat(response.data);
+    
+    // Add response messages in sequence with delays
+    setTimeout(() => {
+          addConversationMessage('assistant-query', 'Query', { sql: response.data.sqlQuery });
+    }, 150);
+    
+    setTimeout(() => {
+          addConversationMessage('assistant-data', 'Data', { tableData: conversationData });
+    }, 300);
+    
+    setTimeout(() => {
+      addConversationMessage('assistant-visualization', 'Visualization', { 
+            description: response.data.visualization?.description || 'Data visualization',
+            query: currentQuery,
+            type: response.data.visualization?.type || 'default_bar',
+            chartData: response.data.visualization?.chartData || []
+      });
+    }, 450);
+    
+    setTimeout(() => {
+          addConversationMessage('assistant-insights', 'Insights', { 
+            insights: response.data.insights || ['Analysis completed successfully'] 
+          });
+      setIsProcessingConversation(false);
+          setIsLoading(false);
+    }, 600);
+      } else {
+        throw new Error(response.error || 'Failed to execute query');
+      }
+    } catch (error) {
+      const errorMessage = handleApiError(error);
+      setApiError(errorMessage);
+      setIsProcessingConversation(false);
+      setIsLoading(false);
+      
+      // Add error message to conversation
+      addConversationMessage('assistant-query', 'Error', { 
+        error: errorMessage,
+        message: 'Unable to process query. Please check your connection and try again.'
+      });
+    }
+  };
+
+  const processConversationQuery = async (queryText: string) => {
+    setIsProcessingConversation(true);
+    setCurrentQuery(queryText);
+    
+    // Clear any existing timers
+    clearConversationTimers();
+    
+    // Reset steps for conversation
+    resetConversationSteps();
+    
+    // Force SessionTracing reset by changing key
+    setConversationSessionKey(prev => prev + 1);
+    
+    // Add user message
+    addConversationMessage('user', queryText);
+    
+    // Add pipeline progress message
+    addConversationMessage('assistant-pipeline', 'Processing Pipeline', { 
+      steps: conversationSteps,
+      query: queryText
+    });
+    
+    // Simulate processing delay before starting pipeline
+    await new Promise(resolve => setTimeout(resolve, 100));
+    
+    // Start execution steps pipeline for conversation
+    let currentStepIndex = 0;
+    
+    conversationStepIntervalRef.current = setInterval(() => {
+      if (currentStepIndex >= executionSteps.length) {
+        clearConversationTimers();
+        return;
+      }
+
+      setConversationSteps(prevSteps => {
+        const newSteps = [...prevSteps];
+        if (currentStepIndex < newSteps.length) {
+          newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'running' };
+        }
+        return newSteps;
+      });
+
+      const stepTimeout = setTimeout(() => {
+        setConversationSteps(prevSteps => {
+          const newSteps = [...prevSteps];
+          if (currentStepIndex < newSteps.length) {
+            newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'completed' };
+          }
+          return newSteps;
+        });
+
+        currentStepIndex++;
+        
+        if (currentStepIndex >= executionSteps.length) {
+          clearConversationTimers();
+          const resultsTimeout = setTimeout(() => {
+            handleConversationPipelineComplete();
+          }, 250);
+          conversationStepTimeoutRefs.current.add(resultsTimeout);
+        }
+      }, 150); // Faster execution for conversation mode
+      
+      conversationStepTimeoutRefs.current.add(stepTimeout);
+    }, 200); // Faster interval for conversation mode
+  };
+
+  const saveConversation = () => {
+    if (conversation.length === 0) return;
+    
+    const title = conversation.find(msg => msg.type === 'user')?.content.slice(0, 50) + '...' || 'Untitled Conversation';
+    const newConversation = {
+      id: `conv-${Date.now()}`,
+      title,
+      messages: conversation,
+      timestamp: new Date()
+    };
+    
+    setSavedConversations(prev => [newConversation, ...prev]);
+  };
+
+  const clearConversation = () => {
+    setConversation([]);
+  };
+
+  const handleLogsComplete = () => {
+    setAppState('running');
+    clearAllTimers();
+    setIsAnimating(true);
+    
+    let currentStepIndex = 0;
+    
+    stepIntervalRef.current = setInterval(() => {
+      if (currentStepIndex >= executionSteps.length) {
+        clearAllTimers();
+        return;
+      }
+
+      setSteps(prevSteps => {
+        const newSteps = [...prevSteps];
+        if (currentStepIndex < newSteps.length) {
+          newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'running' };
+        }
+        return newSteps;
+      });
+
+      const stepTimeout = setTimeout(() => {
+        setSteps(prevSteps => {
+          const newSteps = [...prevSteps];
+          if (currentStepIndex < newSteps.length) {
+            newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'completed' };
+          }
+          return newSteps;
+        });
+
+        currentStepIndex++;
+        
+        if (currentStepIndex >= executionSteps.length) {
+          clearAllTimers();
+          const resultsTimeout = setTimeout(() => {
+            setAppState('results');
+            setIsAnimating(false);
+          }, 250);
+          stepTimeoutRefs.current.add(resultsTimeout);
+        }
+      }, 200);
+      
+      stepTimeoutRefs.current.add(stepTimeout);
+    }, 250);
+  };
+
+  const executeQuery = async (queryText: string, isRetry = false) => {
+    if (viewMode === 'conversation') {
+      processConversationQuery(queryText);
+      return;
+    }
+
+    clearAllTimers();
+    setCurrentQuery(queryText);
+    setQuery('');
+    setAppState('tracing');
+    setIsAnimating(true);
+    setIsLoading(true);
+    setApiError(null);
+    resetSteps();
+    setSessionKey(prev => prev + 1);
+    
+    if (!isRetry) {
+      setQuestionsAsked((prev: number) => prev + 1);
+    }
+
+    // Create session if needed
+    if (!sessionId) {
+      try {
+        const sessionResponse = await createSession();
+        setSessionId(sessionResponse.sessionId);
+      } catch (error) {
+        console.error('Failed to create session:', error);
+        // Continue without session ID
+      }
+    }
+
+    // Start pipeline animation
+    handleLogsComplete();
+    
+    // Call API to execute query
+    try {
+      const response = await apiExecuteQuery({ 
+        query: queryText, 
+        sessionId: sessionId || undefined 
+      });
+      
+      if (response.success && response.data) {
+        setQueryResult(response);
+        setApiError(null);
+      } else {
+        throw new Error(response.error || 'Failed to execute query');
+      }
+    } catch (error) {
+      const errorMessage = handleApiError(error);
+      setApiError(errorMessage);
+      setIsLoading(false);
+      setAppState('empty');
+    }
+  };
+
+  const handleFaqClick = async (questionId: string, questionText: string) => {
+    // Execute FAQ query using the ID-based endpoint
+    clearAllTimers();
+    setCurrentQuery(questionText);
+    setQuery('');
+    setAppState('tracing');
+    setIsAnimating(true);
+    setIsLoading(true);
+    setApiError(null);
+    resetSteps();
+    setSessionKey(prev => prev + 1);
+    
+    setQuestionsAsked(prev => prev + 1);
+
+    // Create session if needed
+    if (!sessionId) {
+      try {
+        const sessionResponse = await createSession();
+        setSessionId(sessionResponse.sessionId);
+      } catch (error) {
+        console.error('Failed to create session:', error);
+        // Continue without session ID
+      }
+    }
+
+    // Start pipeline animation
+    handleLogsComplete();
+    
+    // Call FAQ API endpoint
+    try {
+      console.log('Calling executeFaqById with questionId:', questionId);
+      const response = await executeFaqById(questionId);
+      console.log('FAQ execution response:', response);
+      
+      if (response.success && response.data) {
+        setQueryResult(response);
+        setApiError(null);
+        setIsAnimating(false);
+        setAppState('results');
+      } else {
+        throw new Error(response.error || 'Failed to execute FAQ query');
+      }
+    } catch (error) {
+      console.error('FAQ execution error:', error);
+      const errorMessage = handleApiError(error);
+      setApiError(errorMessage);
+      setIsLoading(false);
+      setIsAnimating(false);
+      setAppState('empty');
+      clearAllTimers();
+    }
+  };
+
+  const handleQuerySubmit = (queryText: string) => {
+    executeQuery(queryText);
+  };
+
+  const handleRetry = () => {
+    if (currentQuery) {
+      executeQuery(currentQuery, true);
+    }
+  };
+
+  const handleSaveQuery = async (queryToSave: string) => {
+    if (!savedQueries.includes(queryToSave)) {
+      setSavedQueries(prev => [...prev, queryToSave]);
+      
+      // Also save to backend if available
+      try {
+        await apiSaveQuery(queryToSave);
+      } catch (error) {
+        console.error('Failed to save query to backend:', error);
+        // Continue even if backend save fails
+      }
+    }
+  };
+
+  // Load saved queries from API on mount
+  useEffect(() => {
+    const loadSavedQueries = async () => {
+      try {
+        const queries = await getSavedQueries();
+        if (queries.length > 0) {
+          setSavedQueries(queries);
+        }
+      } catch (error) {
+        console.error('Failed to load saved queries from backend:', error);
+        // Continue with localStorage queries only
+      }
+    };
+    
+    loadSavedQueries();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearAllTimers();
+      clearConversationTimers();
+    };
+  }, []);
+
+  const getCurrentStatus = () => {
+    if (appState === 'results') return { text: 'Complete', icon: CheckCircle, color: 'text-green-400' };
+    if (appState === 'running') {
+      const runningStep = steps.find(step => step.status === 'running');
+      return { 
+        text: runningStep ? `Processing: ${runningStep.label}` : 'Processing...', 
+        icon: Loader2, 
+        color: 'text-primary',
+        spinning: true
+      };
+    }
+    if (appState === 'tracing') return { text: 'Understanding query...', icon: Loader2, color: 'text-primary', spinning: true };
+    return null;
+  };
+
+  const currentStatus = getCurrentStatus();
+
+  const renderConversationMessage = (message: ConversationMessage) => {
+    const isUser = message.type === 'user';
+    
+    return (
+      <div key={message.id} className={`flex gap-3 mb-6 ${isUser ? 'justify-end' : 'justify-start'}`}>
+        {!isUser && (
+          <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
+            <Bot className="w-4 h-4 text-primary-foreground" />
+          </div>
+        )}
+        
+        <div className={`max-w-[80%] ${isUser ? 'order-first' : ''}`}>
+          <Card className={`p-4 ${isUser ? 'bg-primary text-primary-foreground ml-auto' : 'bg-card'}`}>
+            {message.type === 'user' && (
+              <div>
+                <p>{message.content}</p>
+              </div>
+            )}
+
+            {message.type === 'assistant-pipeline' && (
+              <div>
+                <h4 className="font-medium mb-3 text-primary">⚡ Query Execution Pipeline</h4>
+                <ExecutionStepper
+                  steps={conversationSteps}
+                  isVisible={true}
+                  isCompleted={conversationSteps.every(step => step.status === 'completed')}
+                  compact={true}
+                />
+              </div>
+            )}
+            
+            {message.type === 'assistant-query' && (
+              <div>
+                <h4 className="font-medium mb-2 text-primary">📝 Query</h4>
+                <pre className="bg-muted/20 p-3 rounded text-sm overflow-x-auto">
+                  <code>{message.data?.sql}</code>
+                </pre>
+              </div>
+            )}
+            
+            {message.type === 'assistant-data' && (
+              <div>
+                <h4 className="font-medium mb-2 text-primary">📊 Data</h4>
+                <div className="space-y-2">
+                  {message.data?.tableData?.map((row: any, index: number) => (
+                    <div key={index} className="flex justify-between p-2 bg-muted/20 rounded">
+                      <span>{row.metric}</span>
+                      <div className="text-right">
+                        <span className="font-medium">{row.value}</span>
+                        {row.change && <span className="text-sm text-green-400 ml-2">{row.change}</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            
+            {message.type === 'assistant-visualization' && (
+              <div>
+                <h4 className="font-medium mb-2 text-primary">📈 Visualization</h4>
+                <div className="bg-muted/20 p-4 rounded">
+                  <ConversationVisualization 
+                    query={message.data?.query || ''} 
+                    data={message.data}
+                  />
+                  <p className="text-sm mt-2 text-center text-muted-foreground">
+                    {message.data?.description}
+                  </p>
+                </div>
+              </div>
+            )}
+            
+            {message.type === 'assistant-insights' && (
+              <div>
+                <h4 className="font-medium mb-2 text-primary">💡 Insights</h4>
+                <ul className="space-y-2">
+                  {message.data?.insights?.map((insight: string, index: number) => (
+                    <li key={index} className="flex gap-2">
+                      <CheckCircle className="w-4 h-4 text-green-400 mt-0.5 flex-shrink-0" />
+                      <span className="text-sm">{insight}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </Card>
+          
+          <div className="text-xs text-muted-foreground mt-1 text-right">
+            {message.timestamp.toLocaleTimeString()}
+          </div>
+        </div>
+        
+        {isUser && (
+          <div className="w-8 h-8 bg-muted rounded-full flex items-center justify-center flex-shrink-0">
+            <User className="w-4 h-4 text-muted-foreground" />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderConversationView = () => (
+    <div className="flex flex-1 min-h-0 relative">
+      {/* Left Sidebar with Collapse Functionality */}
+      <div className={`transition-all duration-300 ease-in-out ${isLeftSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0`}>
+        <div className={`${isLeftSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300`}>
+          <Sidebar 
+            onFaqClick={handleFaqClick} 
+            savedQueries={savedQueries}
+            faqQueries={faqQueries}
+            recentQueries={recentQueries}
+            systemMetrics={systemMetrics}
+          />
+        </div>
+      </div>
+
+      {/* Left Sidebar Toggle Button */}
+      {isLeftSidebarCollapsed && (
+        <div className="fixed left-4 top-1/2 transform -translate-y-1/2 z-50">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={toggleLeftSidebar}
+            className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </Button>
+        </div>
+      )}
+      
+      <main className="flex-1 flex flex-col min-h-0 relative z-10">
+        {/* Conversation Header with Sidebar Controls */}
+        <div className="border-b border-border/50 bg-background/98 backdrop-blur-sm p-4">
+          <div className="flex items-center justify-between max-w-4xl mx-auto">
+            <div className="flex items-center gap-3">
+              {!isLeftSidebarCollapsed && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={toggleLeftSidebar}
+                  className="p-2"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </Button>
+              )}
+              <h2 className="text-lg font-medium">Analytics Conversation</h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={saveConversation}
+                disabled={conversation.length === 0}
+                className="gap-2"
+              >
+                <Save className="w-4 h-4" />
+                Save Conversation
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={clearConversation}
+                disabled={conversation.length === 0}
+              >
+                Clear
+              </Button>
+              {!isRightSidebarCollapsed && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={toggleRightSidebar}
+                  className="p-2"
+                >
+                  <PanelRightClose className="w-4 h-4" />
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Conversation Messages */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-4xl mx-auto p-6">
+            {conversation.length === 0 ? (
+              <div className="text-center py-24">
+                <MessageSquare className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
+                <h3 className="text-xl mb-2">Start a Conversation</h3>
+                <p className="text-muted-foreground mb-6">Ask questions about your data or click on FAQ items in the sidebar</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-lg mx-auto">
+                  <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors" onClick={() => executeQuery("Revenue this month")}>
+                    <h4 className="text-primary mb-2">Revenue Analysis</h4>
+                    <p className="text-sm text-muted-foreground">Get insights on monthly revenue</p>
+                  </Card>
+                  <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors" onClick={() => executeQuery("Top 5 publishers by Media Margin$")}>
+                    <h4 className="text-primary mb-2">Publisher Performance</h4>
+                    <p className="text-sm text-muted-foreground">Analyze top publishers</p>
+                  </Card>
+                </div>
+              </div>
+            ) : (
+              <div>
+                {conversation.map(renderConversationMessage)}
+                {isProcessingConversation && (
+                  <div className="flex gap-3 mb-6">
+                    <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
+                      <Bot className="w-4 h-4 text-primary-foreground" />
+                    </div>
+                    <Card className="p-4 bg-card">
+                      <div className="flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                        <span className="text-sm">Processing your request...</span>
+                      </div>
+                    </Card>
+                  </div>
+                )}
+                <div ref={conversationEndRef} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Query Input at Bottom */}
+        <div className="border-t border-border/50 bg-background/98 backdrop-blur-sm p-4">
+          <div className="max-w-4xl mx-auto">
+            <QueryInput
+              value={query}
+              onChange={setQuery}
+              onSubmit={handleQuerySubmit}
+              onRetry={handleRetry}
+              currentQuery=""
+              disabled={isProcessingConversation}
+            />
+          </div>
+        </div>
+      </main>
+
+      {/* Right Sidebar with Collapse Functionality */}
+      <div className={`transition-all duration-300 ease-in-out ${isRightSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0`}>
+        <div className={`${isRightSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300 bg-sidebar border-l border-sidebar-border flex flex-col h-full relative z-10`}>
+          <div className="p-4 border-b border-sidebar-border">
+            <SessionTracing
+              key={conversationSessionKey}
+              isVisible={isProcessingConversation}
+              query={currentQuery}
+              onLogsComplete={() => {}}
+              shouldStop={!isProcessingConversation}
+            />
+          </div>
+          
+          <div className="flex-1 overflow-y-auto scroll-thin">
+            <RightRail 
+              sessionMetrics={sessionMetrics}
+              infrastructureSpend={infrastructureSpend}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Right Sidebar Toggle Button */}
+      {isRightSidebarCollapsed && (
+        <div className="fixed right-4 top-1/2 transform -translate-y-1/2 z-50">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={toggleRightSidebar}
+            className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderDashboardView = () => (
+    <>
+      <div className="flex flex-1 min-h-0 relative">
+        <div 
+          className="absolute inset-0 pointer-events-none z-0 flex items-center justify-center"
+          style={{
+            backgroundImage: `url(${logoImage})`,
+            backgroundSize: '400px 400px',
+            backgroundRepeat: 'no-repeat',
+            backgroundPosition: 'center center',
+            opacity: appState === 'empty' ? 0.08 : 0.05,
+            filter: 'brightness(1.3) contrast(1.2)',
+            transition: 'opacity 0.3s ease-in-out'
+          }}
+        />
+        
+        <div 
+          className="absolute inset-0 pointer-events-none z-0"
+          style={{
+            backgroundImage: `url(${logoImage})`,
+            backgroundSize: '250px 250px',
+            backgroundRepeat: 'no-repeat',
+            backgroundPosition: '75% 25%',
+            opacity: appState === 'results' ? 0.025 : 0,
+            filter: 'brightness(1.1) contrast(1.1)',
+            transition: 'opacity 0.5s ease-in-out'
+          }}
+        />
+        
+        {/* Left Sidebar with Collapse Functionality */}
+        <div className={`transition-all duration-300 ease-in-out ${isLeftSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0`}>
+          <div className={`${isLeftSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300`}>
+            <Sidebar 
+            onFaqClick={handleFaqClick} 
+            savedQueries={savedQueries}
+            faqQueries={faqQueries}
+            recentQueries={recentQueries}
+            systemMetrics={systemMetrics}
+          />
+          </div>
+        </div>
+
+        {/* Left Sidebar Toggle Button */}
+        {isLeftSidebarCollapsed && (
+          <div className="fixed left-4 top-1/2 transform -translate-y-1/2 z-50">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleLeftSidebar}
+              className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </Button>
+          </div>
+        )}
+        
+        <main className="flex-1 flex flex-col min-h-0 relative z-10">
+          <div className="flex flex-col flex-1 min-h-0">
+            <div className="border-b border-border/50 bg-background/98 backdrop-blur-sm relative z-20">
+              <div className="max-w-6xl mx-auto p-4">
+                {/* Sidebar Controls Row */}
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    {!isLeftSidebarCollapsed && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={toggleLeftSidebar}
+                        className="p-2"
+                      >
+                        <PanelLeftClose className="w-4 h-4" />
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {!isRightSidebarCollapsed && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={toggleRightSidebar}
+                        className="p-2"
+                      >
+                        <PanelRightClose className="w-4 h-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {currentQuery && (
+                  <Card className="p-3 mb-3 bg-card/40 border-border/30 backdrop-blur-sm">
+                    <div className="flex items-start gap-3">
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="text-sm text-muted-foreground">Question:</span>
+                          {currentStatus && (
+                            <Badge variant="secondary" className="gap-1.5">
+                              <currentStatus.icon className={`w-3 h-3 ${currentStatus.color} ${currentStatus.spinning ? 'animate-spin' : ''}`} />
+                              {currentStatus.text}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-foreground">{currentQuery}</p>
+                      </div>
+                    </div>
+                  </Card>
+                )}
+
+                <QueryInput
+                  value={query}
+                  onChange={setQuery}
+                  onSubmit={handleQuerySubmit}
+                  onRetry={handleRetry}
+                  currentQuery={currentQuery}
+                  disabled={isAnimating}
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto relative z-10 scroll-thin">
+              <div className="max-w-6xl mx-auto p-6 space-y-6">
+                <ExecutionStepper
+                  steps={steps}
+                  isVisible={appState === 'running' || appState === 'results'}
+                  isCompleted={appState === 'results'}
+                />
+
+                <div className="relative z-10">
+                  <ResultsStack
+                    isVisible={appState === 'results'}
+                    query={currentQuery}
+                    onSaveQuery={handleSaveQuery}
+                    apiData={queryResult?.data}
+                  />
+                </div>
+
+                {appState === 'empty' && (
+                  <div className="text-center py-24 relative z-10">
+                    <h2 className="text-2xl mb-2 text-foreground">Welcome to Quinsight</h2>
+                    <p className="text-primary text-lg mb-6">Smarter Insights | Better Decisions</p>
+                    
+                    {/* Show API connection status */}
+                    {apiError && (
+                      <div className="mb-6 max-w-md mx-auto">
+                        <Card className="p-4 bg-yellow-900/20 border-yellow-700/50">
+                          <div className="text-yellow-400 text-sm">
+                            <strong>Backend API Not Connected</strong>
+                            <p className="text-yellow-500/80 mt-1 text-xs">
+                              {apiError.includes('Failed to fetch') || apiError.includes('network') 
+                                ? 'Unable to connect to backend API. Please ensure the API is running and VITE_API_BASE_URL is configured.'
+                                : apiError}
+                            </p>
+                          </div>
+                        </Card>
+                      </div>
+                    )}
+                    
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-2xl mx-auto">
+                      <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" onClick={() => executeQuery("Revenue this month")}>
+                        <h3 className="text-primary mb-2">Revenue Analysis</h3>
+                        <p className="text-sm text-muted-foreground">Analyze monthly revenue performance</p>
+                      </Card>
+                      <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" onClick={() => executeQuery("Top 5 publishers by Media Margin$")}>
+                        <h3 className="text-primary mb-2">Publisher Performance</h3>
+                        <p className="text-sm text-muted-foreground">Discover top performing publishers</p>
+                      </Card>
+                      <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" onClick={() => executeQuery("How are consumer demographics impacting mm%")}>
+                        <h3 className="text-primary mb-2">Demographics Impact</h3>
+                        <p className="text-sm text-muted-foreground">Understand demographic effects on margins</p>
+                      </Card>
+                    </div>
+                    
+                    {!apiError && (
+                      <p className="text-xs text-muted-foreground mt-8">
+                        Click a card above or type a query to get started. Backend API connection required.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {(appState === 'tracing' || appState === 'running') && (
+                  <div className="flex items-center justify-center py-24 relative z-10">
+                    <div className="text-center">
+                      <Loader2 className="w-8 h-8 animate-spin text-primary mx-auto mb-4" />
+                      <h3 className="text-lg mb-2">Processing your question</h3>
+                      <p className="text-muted-foreground">
+                        {appState === 'tracing' ? 'Understanding your query...' : 
+                         currentStatus ? currentStatus.text : 'Analyzing data...'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-8 pt-4 border-t border-border/30 relative z-10">
+                  <p className="text-center text-xs text-muted-foreground/50">
+                    Underlying data as of December 15, 2024 • Last refresh: 2 hours ago
+                  </p>
+                </div>
+
+                <div className="h-8"></div>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        {/* Right Sidebar with Collapse Functionality */}
+        <div className={`transition-all duration-300 ease-in-out ${isRightSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0`}>
+          <div className={`${isRightSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300 bg-sidebar border-l border-sidebar-border flex flex-col h-full relative z-10`}>
+            <div className="p-4 border-b border-sidebar-border">
+              <SessionTracing
+                key={sessionKey}
+                isVisible={appState !== 'empty'}
+                query={currentQuery}
+                onLogsComplete={handleLogsComplete}
+                shouldStop={!isAnimating && appState === 'results'}
+              />
+            </div>
+            
+            <div className="flex-1 overflow-y-auto scroll-thin">
+              <RightRail 
+                sessionMetrics={sessionMetrics}
+                infrastructureSpend={infrastructureSpend}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Right Sidebar Toggle Button */}
+        {isRightSidebarCollapsed && (
+          <div className="fixed right-4 top-1/2 transform -translate-y-1/2 z-50">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleRightSidebar}
+              className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </Button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="h-screen bg-background text-foreground dark flex flex-col">
+      <Header 
+        role="Personal Loans" 
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+      />
+
+      {/* Render content based on view mode */}
+      {viewMode === 'dashboard' ? renderDashboardView() : renderConversationView()}
+    </div>
+  );
+}
