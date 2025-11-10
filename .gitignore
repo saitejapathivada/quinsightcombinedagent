@@ -1,12 +1,12 @@
-# Infrastructure CDK Project
-quinsight-agentcore/infrastructure/cdk/cdk.out/
-quinsight-agentcore/infrastructure/cdk/node_modules/
-quinsight-agentcore/infrastructure/**/__pycache__/
-quinsight-agentcore/infrastructure/**/*.pyc
-quinsight-agentcore/infrastructure/.venv/
-quinsight-agentcore/infrastructure/venv/
+# macOS artifacts
+.DS_Store
 
-# Lambda handlers
-quinsight-agentcore/lambda/__pycache__/
-quinsight-agentcore/lambda/**/*.pyc
+# Legacy infrastructure paths
+infrastructure/
 
+# Root-level Python caches
+**/__pycache__/
+**/*.pyc
+
+# Legacy lambda handlers
+lambda/

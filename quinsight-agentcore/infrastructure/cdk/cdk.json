@@ -1,9 +1,0 @@
-{
-  "app": "python3 router/bin/app.py",
-  "context": {
-    "env": "dev",
-    "region": "us-west-2",
-    "aws-cdk:enableDiffNoFail": true,
-    "@aws-cdk/core:stackRelativeExports": true
-  }
-}

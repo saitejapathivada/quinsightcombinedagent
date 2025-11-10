@@ -1,11 +1,14 @@
-# Infrastructure CDK Project
-infrastructure/cdk/cdk.out/
-infrastructure/cdk/node_modules/
-infrastructure/**/__pycache__/
-infrastructure/**/*.pyc
-infrastructure/.venv/
-infrastructure/venv/
+# macOS artifacts
+.DS_Store
 
-# Lambda handlers
-lambda/__pycache__/
-lambda/**/*.pyc
+# Python caches
+**/__pycache__/
+**/*.py[cod]
+
+# Local virtual environments
+.venv/
+venv/
+
+# CDK build artifacts
+cdk/cdk.out/
+cdk/node_modules/
