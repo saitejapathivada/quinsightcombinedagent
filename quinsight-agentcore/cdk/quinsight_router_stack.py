@@ -1,10 +1,11 @@
 """Defines the API Gateway routing structure for Quinsight Router."""
 from pathlib import Path
-
+from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import (
     Stack,
     Duration,
     CfnOutput,
+    RemovalPolicy,
     aws_apigateway as apigw,
     aws_lambda as lambda_,
     aws_dynamodb as dynamodb,
@@ -17,9 +18,17 @@ class QuinsightRouterStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        # 📊 Reference existing DynamoDB Table
-        query_cache_table = dynamodb.Table.from_table_name(
-            self, 'QueryCacheTable', 'quinstreet_query_cache'
+        # 📊 Create DynamoDB table to store FAQ SQL templates
+        faq_table = dynamodb.Table(
+            self,
+            'FaqQueryTable',
+            table_name='quinsight_faq_queries',
+            partition_key=dynamodb.Attribute(
+                name='question_id',
+                type=dynamodb.AttributeType.STRING,
+            ),
+            removal_policy=RemovalPolicy.DESTROY,  # Change to RETAIN for production
+            point_in_time_recovery=True,
         )
 
         # 🔹 Create FAQ Lambda Function (queries DynamoDB + Redshift)
@@ -33,14 +42,14 @@ class QuinsightRouterStack(Stack):
             code=lambda_.Code.from_asset(str(lambda_dir)),
             timeout=Duration.seconds(300),  # 5 minutes to allow for Redshift Lambda invocation
             environment={
-                'FAQ_TABLE': 'quinstreet_query_cache',
+                'FAQ_TABLE': faq_table.table_name,
                 'REDSHIFT_WORKGROUP': 'quinstreet-redshift-serverless-workgroup',
                 'REDSHIFT_DATABASE': 'dev'
             }
         )
 
         # Grant DynamoDB permissions
-        query_cache_table.grant_read_data(faq_lambda)
+        faq_table.grant_read_write_data(faq_lambda)
 
         # Grant Redshift Data API permissions directly to FAQ Lambda
         faq_lambda.add_to_role_policy(iam.PolicyStatement(
