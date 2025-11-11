@@ -14,7 +14,13 @@ from constructs import Construct
 
 
 class QuinsightRouterStack(Stack):
-    def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
+    def __init__(
+        self, 
+        scope: Construct, 
+        construct_id: str,
+        viz_agent_endpoint_id: str = None,
+        **kwargs
+    ) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         # 📊 Reference existing DynamoDB Table
@@ -22,21 +28,28 @@ class QuinsightRouterStack(Stack):
             self, 'QueryCacheTable', 'quinstreet_query_cache'
         )
 
-        # 🔹 Create FAQ Lambda Function (queries DynamoDB + Redshift)
+        # 🔹 Create FAQ Lambda Function (queries DynamoDB + Redshift, calls AgentCore for viz)
         project_root = Path(__file__).resolve().parents[1]
         lambda_dir = project_root / 'lambda'
 
+        # Environment variables for FAQ Lambda
+        lambda_env = {
+            'FAQ_TABLE': 'quinstreet_query_cache',
+            'REDSHIFT_WORKGROUP': 'quinstreet-redshift-serverless-workgroup',
+            'REDSHIFT_DATABASE': 'dev'
+        }
+        
+        # Add viz agent endpoint if provided
+        if viz_agent_endpoint_id:
+            lambda_env['VIZ_AGENT_ENDPOINT_ID'] = viz_agent_endpoint_id
+        
         faq_lambda = lambda_.Function(
             self, 'FAQHandler',
             runtime=lambda_.Runtime.PYTHON_3_12,
             handler='faq_redshift_handler.lambda_handler',
-            code=lambda_.Code.from_asset(str(lambda_dir)),
-            timeout=Duration.seconds(300),  # 5 minutes to allow for Redshift Lambda invocation
-            environment={
-                'FAQ_TABLE': 'quinstreet_query_cache',
-                'REDSHIFT_WORKGROUP': 'quinstreet-redshift-serverless-workgroup',
-                'REDSHIFT_DATABASE': 'dev'
-            }
+            code=lambda_.Code.from_asset(str(lambda_dir)),  # Only lambda folder (no agents)
+            timeout=Duration.seconds(300),  # 5 minutes to allow for Redshift + AgentCore
+            environment=lambda_env
         )
 
         # Grant DynamoDB permissions
@@ -54,6 +67,19 @@ class QuinsightRouterStack(Stack):
                 'redshift-serverless:GetCredentials'
             ],
             resources=['*']
+        ))
+        
+        # Grant Bedrock AgentCore permissions to invoke viz agent
+        if viz_agent_endpoint_id:
+            faq_lambda.add_to_role_policy(iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    'bedrock:InvokeAgentEndpoint',
+                    'bedrock:InvokeAgent'
+                ],
+                resources=[
+                    f'arn:aws:bedrock:{self.region}:{self.account}:agent-runtime/*'
+                ]
         ))
 
         # 🔹 Create API Gateway

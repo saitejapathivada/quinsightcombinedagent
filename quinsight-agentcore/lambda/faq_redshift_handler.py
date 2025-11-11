@@ -20,6 +20,7 @@ import boto3
 # AWS clients
 _dynamodb = boto3.resource("dynamodb")
 _redshift_data = boto3.client("redshift-data")
+_bedrock_agent_runtime = boto3.client("bedrock-agent-runtime", region_name="us-west-2")
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -28,6 +29,7 @@ logger.setLevel(logging.INFO)
 FAQ_TABLE_NAME = os.getenv("FAQ_TABLE", "quinstreet_query_cache")
 REDSHIFT_WORKGROUP = os.getenv("REDSHIFT_WORKGROUP", "quinstreet-redshift-serverless-workgroup")
 REDSHIFT_DATABASE = os.getenv("REDSHIFT_DATABASE", "dev")
+VIZ_AGENT_ENDPOINT_ID = os.getenv("VIZ_AGENT_ENDPOINT_ID", "")  # Set by CDK
 
 _faq_table = _dynamodb.Table(FAQ_TABLE_NAME)
 
@@ -68,7 +70,30 @@ def lambda_handler(event, context):
             len(rows),
             question_id,
         )
-        return _response(200, {"query": sql_query, "result": rows})
+        
+        # Generate visualization via AgentCore
+        logger.info("Invoking Viz Agent via AgentCore for question_id=%s", question_id)
+        try:
+            visualization = _invoke_viz_agent_agentcore(
+                question_id=question_id,
+                sql_query=sql_query,
+                rows=rows
+            )
+            logger.info("Visualization generated successfully via AgentCore for question_id=%s", question_id)
+        except Exception as viz_error:
+            logger.exception("Error invoking viz agent for question_id=%s", question_id)
+            # Fallback: Return data without visualization
+            visualization = {
+                "status": "error",
+                "error": str(viz_error),
+                "data": {"columns": list(rows[0].keys()) if rows else [], "rows": rows}
+            }
+        
+        return _response(200, {
+            "query": sql_query,
+            "result": rows,
+            "visualization": visualization
+        })
 
     except Exception as exc:  # pylint: disable=broad-except
         logger.exception("Error handling question_id=%s", question_id)
@@ -144,6 +169,73 @@ def _records_to_dicts(records, columns):
         dict(zip(columns, [_field_value(field) for field in record]))
         for record in records
     ]
+
+
+def _invoke_viz_agent_agentcore(
+    question_id: str,
+    sql_query: str,
+    rows: list
+) -> dict:
+    """
+    Invoke Visualization Agent via Bedrock AgentCore.
+    
+    Args:
+        question_id: FAQ question ID
+        sql_query: SQL query that was executed
+        rows: Query results from Redshift
+        
+    Returns:
+        Visualization specification from viz agent
+    """
+    if not VIZ_AGENT_ENDPOINT_ID:
+        logger.warning("VIZ_AGENT_ENDPOINT_ID not configured, skipping visualization")
+        return {
+            "status": "skipped",
+            "message": "Visualization agent not configured"
+        }
+    
+    # Prepare request for viz agent
+    viz_request = {
+        "action": "generate_visualization",
+        "question_id": question_id,
+        "sql_query": sql_query,
+        "result": rows,
+        "metadata": {
+            "source": "faq_path",
+            "row_count": len(rows),
+            "columns": list(rows[0].keys()) if rows else []
+        }
+    }
+    
+    logger.info("Calling AgentCore endpoint: %s", VIZ_AGENT_ENDPOINT_ID)
+    
+    # Invoke AgentCore runtime endpoint
+    response = _bedrock_agent_runtime.invoke_agent_endpoint(
+        endpointId=VIZ_AGENT_ENDPOINT_ID,
+        inputText=json.dumps(viz_request),
+        sessionId=f"faq-{question_id}"
+    )
+    
+    # Parse AgentCore response
+    result_text = ""
+    if "completion" in response:
+        for event in response["completion"]:
+            if "chunk" in event:
+                chunk = event["chunk"]
+                if "bytes" in chunk:
+                    result_text += chunk["bytes"].decode("utf-8")
+    
+    # Parse visualization spec from response
+    try:
+        viz_output = json.loads(result_text)
+        return viz_output
+    except json.JSONDecodeError:
+        logger.error("Failed to parse viz agent response as JSON: %s", result_text[:500])
+        return {
+            "status": "error",
+            "error": "Failed to parse visualization response",
+            "raw_response": result_text[:1000]
+        }
 
 
 def _response(status, body):
