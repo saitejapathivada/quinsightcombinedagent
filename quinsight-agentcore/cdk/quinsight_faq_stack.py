@@ -90,7 +90,7 @@ class QuinsightFAQStack(Stack):
             faq_integration,
         )
 
-        # Outputs
+        # Outputs for FAQ flow
         CfnOutput(
             self, 'APIEndpoint',
             value=api.url,
@@ -107,5 +107,77 @@ class QuinsightFAQStack(Stack):
             self, 'FAQLambdaArn',
             value=faq_lambda.function_arn,
             description='FAQ Lambda Function ARN'
+        )
+
+        # ------------------------------------------------------------------
+        # 🔹 List Questions API (migrated from QuestionsListStack)
+        # ------------------------------------------------------------------
+        list_questions_lambda = lambda_.Function(
+            self, 'ListQuestionsHandler',
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            handler='list_questions_handler.lambda_handler',
+            code=lambda_.Code.from_asset(str(lambda_dir)),
+            timeout=Duration.seconds(30),
+            environment={
+                'FAQ_TABLE': faq_table.table_name,
+            },
+        )
+
+        faq_table.grant_read_data(list_questions_lambda)
+
+        list_api = apigw.RestApi(
+            self, 'QuestionsListAPI',
+            rest_api_name='Quinsight Questions List API',
+            description='API for listing all questions from DynamoDB',
+            deploy_options=apigw.StageOptions(
+                stage_name='dev',
+                tracing_enabled=True,
+                metrics_enabled=True,
+            ),
+        )
+
+        api_resource = list_api.root.add_resource('api')
+        queries_resource = api_resource.add_resource('queries')
+        faq_list_resource = queries_resource.add_resource('faq')
+
+        faq_list_resource.add_cors_preflight(
+            allow_origins=['*'],
+            allow_methods=['GET', 'OPTIONS'],
+            allow_headers=[
+                'Content-Type',
+                'X-Amz-Date',
+                'Authorization',
+                'X-Api-Key',
+            ],
+            max_age=Duration.days(1),
+        )
+
+        list_questions_integration = apigw.LambdaIntegration(
+            list_questions_lambda,
+            proxy=True,
+        )
+
+        faq_list_resource.add_method(
+            'GET',
+            list_questions_integration,
+        )
+
+        # Outputs for list questions flow
+        CfnOutput(
+            self, 'QuestionsAPIEndpoint',
+            value=list_api.url,
+            description='API Gateway endpoint URL for questions list API',
+        )
+
+        CfnOutput(
+            self, 'QuestionsEndpoint',
+            value=f'{list_api.url}api/queries/faq',
+            description='Questions list endpoint: GET /api/queries/faq',
+        )
+
+        CfnOutput(
+            self, 'ListQuestionsLambdaArn',
+            value=list_questions_lambda.function_arn,
+            description='List Questions Lambda Function ARN',
         )
 
