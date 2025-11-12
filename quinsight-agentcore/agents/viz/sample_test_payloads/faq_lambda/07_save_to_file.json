@@ -1,0 +1,11 @@
+{
+  "description": "Test and save response to file for frontend testing",
+  "test_type": "curl_save",
+  "command": "curl \"https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev/faq/1\" -o test_output.json && cat test_output.json | jq '.'",
+  "expected_result": {
+    "file_created": "test_output.json",
+    "file_size": "> 2KB",
+    "valid_json": true
+  }
+}
+

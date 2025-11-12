@@ -1,0 +1,14 @@
+{
+  "description": "Test FAQ question 5 - Revenue past 3 months (time series)",
+  "test_type": "curl",
+  "command": "curl \"https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev/faq/5\"",
+  "expected_result": {
+    "status": "success",
+    "visualization_status": "complete",
+    "chart_type": "line_chart or area_chart",
+    "kpis_count": "4",
+    "insights": "present with trend analysis",
+    "data_points": "3 months"
+  }
+}
+

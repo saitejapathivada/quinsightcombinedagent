@@ -8,5 +8,10 @@ infrastructure/
 **/__pycache__/
 **/*.pyc
 
+# Temporary test/documentation files at root
+*_GUIDE.md
+sample_*.json
+test_output.json
+
 # Legacy lambda handlers (if any at root level)
 # lambda/ - Removed to allow quinsight-agentcore/lambda/ to be tracked

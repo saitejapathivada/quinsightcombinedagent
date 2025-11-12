@@ -1,0 +1,11 @@
+{
+  "description": "Test with verbose output to see response headers and timing",
+  "test_type": "curl_verbose",
+  "command": "curl -v \"https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev/faq/1\" 2>&1 | grep -E '(HTTP|Content-Type|Access-Control)'",
+  "expected_result": {
+    "http_status": "200",
+    "content_type": "application/json",
+    "cors_headers": "present (Access-Control-Allow-Origin: *)"
+  }
+}
+

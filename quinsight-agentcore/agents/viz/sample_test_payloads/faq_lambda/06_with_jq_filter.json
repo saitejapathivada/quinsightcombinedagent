@@ -1,0 +1,11 @@
+{
+  "description": "Test with jq filter to extract specific fields",
+  "test_type": "curl_with_jq",
+  "command": "curl \"https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev/faq/1\" | jq '{status: .visualization.status, chart_type: .visualization.visualization.type, kpis: .visualization.kpis | length}'",
+  "expected_result": {
+    "status": "complete",
+    "chart_type": "line_chart or bar_chart",
+    "kpis": "2 or more"
+  }
+}
+

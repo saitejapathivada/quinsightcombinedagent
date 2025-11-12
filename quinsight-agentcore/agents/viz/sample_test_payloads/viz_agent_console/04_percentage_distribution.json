@@ -1,0 +1,28 @@
+{
+  "action": "generate_visualization",
+  "question_id": "test_04",
+  "sql_query": "SELECT channel, percentage FROM channel_distribution",
+  "result": [
+    {
+      "channel": "Direct",
+      "percentage": 45.5
+    },
+    {
+      "channel": "Affiliate",
+      "percentage": 32.8
+    },
+    {
+      "channel": "Organic",
+      "percentage": 15.2
+    },
+    {
+      "channel": "Paid",
+      "percentage": 6.5
+    }
+  ],
+  "metadata": {
+    "test_case": "Percentage distribution - should generate pie or donut chart",
+    "expected_chart": "pie_chart or donut_chart"
+  }
+}
+

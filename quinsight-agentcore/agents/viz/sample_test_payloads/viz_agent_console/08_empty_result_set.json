@@ -1,0 +1,11 @@
+{
+  "action": "generate_visualization",
+  "question_id": "test_08",
+  "sql_query": "SELECT month, revenue FROM data WHERE 1=0",
+  "result": [],
+  "metadata": {
+    "test_case": "Empty result set - should handle gracefully with error message",
+    "expected_behavior": "status: error, message about no data"
+  }
+}
+

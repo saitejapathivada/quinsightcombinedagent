@@ -1,0 +1,10 @@
+{
+  "description": "Test error handling with invalid question ID",
+  "test_type": "curl_error",
+  "command": "curl \"https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev/faq/999\"",
+  "expected_result": {
+    "status": "error or 404",
+    "error_message": "Question not found or Item not found"
+  }
+}
+

@@ -1,0 +1,30 @@
+{
+  "action": "generate_visualization",
+  "question_id": "test_05",
+  "sql_query": "SELECT month, inquiries, revenue, rpi FROM metrics ORDER BY month",
+  "result": [
+    {
+      "month": "2025-04-01",
+      "inquiries": 125000,
+      "revenue": 5234567.89,
+      "rpi": 41.88
+    },
+    {
+      "month": "2025-05-01",
+      "inquiries": 138000,
+      "revenue": 6123456.78,
+      "rpi": 44.37
+    },
+    {
+      "month": "2025-06-01",
+      "inquiries": 145000,
+      "revenue": 6757674.35,
+      "rpi": 46.60
+    }
+  ],
+  "metadata": {
+    "test_case": "Multi-metric time series - should generate line chart with multiple datasets",
+    "expected_chart": "line_chart with 3 datasets"
+  }
+}
+

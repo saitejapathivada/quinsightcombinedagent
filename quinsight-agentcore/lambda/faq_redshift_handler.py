@@ -214,10 +214,14 @@ def _invoke_viz_agent_agentcore(
         from agents.viz import agent_graph
         
         # Call viz agent's generate_visualization function directly
+        # Function signature: generate_visualization(query, result, metadata=None)
         viz_output = agent_graph.generate_visualization(
-            sql_query=sql_query,
-            result_rows=rows,
-            question_id=question_id
+            query=sql_query,  # Correct parameter name
+            result=rows,  # Correct parameter name
+            metadata={
+                "question_id": question_id,
+                "source": "faq_path"
+            }
         )
         
         return viz_output
