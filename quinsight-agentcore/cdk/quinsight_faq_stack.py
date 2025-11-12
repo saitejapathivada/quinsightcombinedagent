@@ -14,7 +14,7 @@ from aws_cdk import (
 from constructs import Construct
 
 
-class QuinsightRouterStack(Stack):
+class QuinsightFAQStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
@@ -36,7 +36,7 @@ class QuinsightRouterStack(Stack):
         lambda_dir = project_root / 'lambda'
 
         faq_lambda = lambda_.Function(
-            self, 'FAQHandler',
+            self, 'FAQLambda',
             runtime=lambda_.Runtime.PYTHON_3_12,
             handler='faq_redshift_handler.lambda_handler',
             code=lambda_.Code.from_asset(str(lambda_dir)),

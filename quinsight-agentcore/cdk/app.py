@@ -7,13 +7,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import aws_cdk as cdk
-from quinsight_router_stack import QuinsightRouterStack
-
+from quinsight_faq_stack import QuinsightFAQStack
 
 app = cdk.App()
 
-QuinsightRouterStack(
-    app, 'QuinsightRouterStack',
+QuinsightFAQStack(
+    app, 'QuinsightFAQStack',
     env=cdk.Environment(region='us-west-2'),  # Update the region if needed.
 )
 

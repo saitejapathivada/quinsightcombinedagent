@@ -4,16 +4,14 @@
   "description": "AWS CDK app for Quinsight Router (API Gateway + Lambdas)",
   "scripts": {
     "cdk": "cross-env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 npx cdk",
-    "deploy": "cross-env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 npx cdk deploy --require-approval never",
-    "destroy": "cross-env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 npx cdk destroy --force",
+    "deploy": "cross-env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 npx cdk deploy ",
+    "destroy": "cross-env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 npx cdk destroy ",
     "synth": "cross-env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 npx cdk synth",
     "diff": "cross-env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 npx cdk diff"
   },
   "devDependencies": {
     "aws-cdk": "^2.103.1",
     "cross-env": "^7.0.3"
-  },
-  "dependencies": {
-    "@aws-sdk/client-bedrock-runtime": "^3.588.0"
   }
+  
 }
