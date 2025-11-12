@@ -26,7 +26,7 @@ viz_agent_stack = VizAgentStack(
 # Original FAQ Router Stack - with viz agent integration
 router_stack = QuinsightRouterStack(
     app, 'QuinsightRouterStack',
-    viz_agent_endpoint_id=viz_agent_stack.endpoint_id,  # Pass viz agent endpoint
+    viz_agent_endpoint_id=viz_agent_stack.runtime_id,  # Pass viz agent runtime ID
     env=env
 )
 router_stack.add_dependency(viz_agent_stack)  # Ensure viz agent deploys first

@@ -207,16 +207,20 @@ def _invoke_viz_agent_agentcore(
         }
     }
     
-    logger.info("Calling AgentCore endpoint: %s", VIZ_AGENT_ENDPOINT_ID)
+    logger.info("Calling AgentCore runtime: %s", VIZ_AGENT_ENDPOINT_ID)
     
-    # Invoke AgentCore runtime endpoint
-    response = _bedrock_agent_runtime.invoke_agent_endpoint(
-        endpointId=VIZ_AGENT_ENDPOINT_ID,
+    # Invoke AgentCore runtime using invoke_agent with runtime ID
+    # For BedrockAgentCore Runtimes, use runtime ID as agentId and DRAFT as alias
+    response = _bedrock_agent_runtime.invoke_agent(
+        agentId=VIZ_AGENT_ENDPOINT_ID,  # Runtime ID (e.g., viz_runtime-8zM1ns8v0c)
+        agentAliasId="DRAFT",  # Use DRAFT alias for runtime endpoints
+        sessionId=f"faq-session-{question_id}",
         inputText=json.dumps(viz_request),
-        sessionId=f"faq-{question_id}"
+        enableTrace=False,
+        endSession=False
     )
     
-    # Parse AgentCore response
+    # Parse AgentCore streaming response
     result_text = ""
     if "completion" in response:
         for event in response["completion"]:
