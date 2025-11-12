@@ -56,12 +56,42 @@ class VizAgentStack(Stack):
         execution_role = iam.Role(
             self,
             'VizAgentExecutionRole',
-            assumed_by=iam.ServicePrincipal('bedrock.amazonaws.com'),
+            assumed_by=iam.CompositePrincipal(
+                iam.ServicePrincipal('bedrock.amazonaws.com'),
+                iam.ServicePrincipal('bedrock-agentcore.amazonaws.com')
+            ),
             description='Execution role for Visualization Agent runtime'
         )
 
-        # Grant ECR permissions
-        docker_image.repository.grant_pull(execution_role)
+        # Grant ECR permissions for BedrockAgentCore to pull Docker image
+        # Based on AWS documentation and BedrockAgentCore requirements
+        
+        # Statement 1: ECR Auth and Image Download (requires * resource)
+        execution_role.add_to_policy(iam.PolicyStatement(
+            sid='AllowECRAuthAndImageDownload',
+            effect=iam.Effect.ALLOW,
+            actions=[
+                'ecr:GetAuthorizationToken',
+                'ecr:BatchGetImage',
+                'ecr:GetDownloadUrlForLayer'
+            ],
+            resources=['*']
+        ))
+        
+        # Statement 2: ECR Repository Read Access (specific repository)
+        execution_role.add_to_policy(iam.PolicyStatement(
+            sid='AllowECRRepositoryReadAccess',
+            effect=iam.Effect.ALLOW,
+            actions=[
+                'ecr:BatchCheckLayerAvailability',
+                'ecr:DescribeRepositories',
+                'ecr:DescribeImages',
+                'ecr:ListImages'
+            ],
+            resources=[
+                f'arn:aws:ecr:{self.region}:{self.account}:repository/*'
+            ]
+        ))
 
         # Grant Bedrock model access
         execution_role.add_to_policy(iam.PolicyStatement(
@@ -102,25 +132,26 @@ class VizAgentStack(Stack):
         env_vars['AGENT_NAME'] = agent_name
 
         # Create Bedrock AgentCore Runtime (L1 construct)
+        # Using correct structure from CDK documentation
         runtime = bedrockagentcore.CfnRuntime(
             self,
             'VizAgentRuntime',
             agent_runtime_name=runtime_name,
             role_arn=execution_role.role_arn,
-            agent_runtime_artifact={
-                'containerImage': {
-                    'imageUri': docker_image.image_uri
-                }
-            },
-            network_configuration={
-                'networkMode': 'awsvpc',  # Required: awsvpc or bridge
-                'assignPublicIp': False
-            },
+            agent_runtime_artifact=bedrockagentcore.CfnRuntime.AgentRuntimeArtifactProperty(
+                container_configuration=bedrockagentcore.CfnRuntime.ContainerConfigurationProperty(
+                    container_uri=docker_image.image_uri
+                )
+            ),
+            network_configuration=bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
+                network_mode='PUBLIC'  # Valid values: PUBLIC or VPC
+            ),
             description=f'Visualization Agent Runtime for FAQ path',
             environment_variables=env_vars
         )
 
         runtime.node.add_dependency(docker_image.repository)
+        runtime.node.add_dependency(execution_role)  # Ensure role is fully created before runtime
 
         # Create CloudWatch Log Group
         log_group = logs.LogGroup(

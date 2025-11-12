@@ -15,12 +15,6 @@ COPY agents/__init__.py ${LAMBDA_TASK_ROOT}/agents/
 # Copy prompts for Claude
 COPY prompts/viz/ ${LAMBDA_TASK_ROOT}/prompts/viz/
 
-# Copy MCP server for Redshift tool
-COPY mcp/ ${LAMBDA_TASK_ROOT}/mcp/
-
-# Copy shared utilities if needed
-COPY shared/ ${LAMBDA_TASK_ROOT}/shared/
-
 # Install Python dependencies
 COPY agents/viz/requirements.txt ${LAMBDA_TASK_ROOT}/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
