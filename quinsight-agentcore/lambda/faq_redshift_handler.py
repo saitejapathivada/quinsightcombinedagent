@@ -207,38 +207,30 @@ def _invoke_viz_agent_agentcore(
         }
     }
     
-    logger.info("Calling AgentCore runtime: %s", VIZ_AGENT_ENDPOINT_ID)
+    logger.info("Calling Viz Agent directly (imported module)")
     
-    # Invoke AgentCore runtime using invoke_agent with runtime ID
-    # For BedrockAgentCore Runtimes, use runtime ID as agentId and DRAFT as alias
-    response = _bedrock_agent_runtime.invoke_agent(
-        agentId=VIZ_AGENT_ENDPOINT_ID,  # Runtime ID (e.g., viz_runtime-8zM1ns8v0c)
-        agentAliasId="DRAFT",  # Use DRAFT alias for runtime endpoints
-        sessionId=f"faq-session-{question_id}",
-        inputText=json.dumps(viz_request),
-        enableTrace=False,
-        endSession=False
-    )
-    
-    # Parse AgentCore streaming response
-    result_text = ""
-    if "completion" in response:
-        for event in response["completion"]:
-            if "chunk" in event:
-                chunk = event["chunk"]
-                if "bytes" in chunk:
-                    result_text += chunk["bytes"].decode("utf-8")
-    
-    # Parse visualization spec from response
+    # Import viz agent locally (since we packaged the entire project)
     try:
-        viz_output = json.loads(result_text)
+        from agents.viz import agent_graph
+        
+        # Call viz agent's generate_visualization function directly
+        viz_output = agent_graph.generate_visualization(
+            sql_query=sql_query,
+            result_rows=rows,
+            question_id=question_id
+        )
+        
         return viz_output
-    except json.JSONDecodeError:
-        logger.error("Failed to parse viz agent response as JSON: %s", result_text[:500])
+        
+    except Exception as e:
+        logger.error(f"Failed to invoke viz agent: {str(e)}", exc_info=True)
         return {
             "status": "error",
-            "error": "Failed to parse visualization response",
-            "raw_response": result_text[:1000]
+            "error": f"Viz agent invocation failed: {str(e)}",
+            "data": {
+                "columns": list(rows[0].keys()) if rows else [],
+                "rows": rows
+            }
         }
 
 
