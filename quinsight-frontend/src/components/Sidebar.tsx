@@ -16,7 +16,7 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
   const allSavedQueries = savedQueries;
 
   return (
-    <aside className="w-72 bg-card border-r border-border h-full overflow-y-auto">
+    <aside className="w-72 bg-card border-r border-border h-full overflow-y-auto overscroll-contain scroll-thin">
       <div className="p-4 space-y-6">
         {/* FAQ Section */}
         <div>
@@ -48,11 +48,12 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
           <div className="flex items-center gap-2 mb-3">
             <Save className="w-4 h-4 text-muted-foreground" />
             <h3 className="text-sm font-medium text-foreground">Saved Queries</h3>
-            {savedQueries.length > 0 && (
+            {/* Count badge hidden for now - can be enabled if needed */}
+            {/* {savedQueries.length > 0 && (
               <span className="text-xs bg-primary/20 text-primary px-1.5 py-0.5 rounded-full">
                 {savedQueries.length}
               </span>
-            )}
+            )} */}
           </div>
           <div className="space-y-1">
             {allSavedQueries.map((query, index) => (

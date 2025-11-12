@@ -109,7 +109,19 @@ export default function App() {
         console.log('Fetching FAQ queries...');
         const faq = await getFaqQueries();
         console.log('FAQ queries received:', faq);
-        setFaqQueries(faq);
+        // Sort FAQ queries by ID (numeric if possible, otherwise alphabetical)
+        const sortedFaq = [...faq].sort((a, b) => {
+          const idA = parseInt(a.id, 10);
+          const idB = parseInt(b.id, 10);
+          // If both IDs are numeric, sort numerically
+          if (!isNaN(idA) && !isNaN(idB)) {
+            return idA - idB;
+          }
+          // Otherwise, sort alphabetically
+          return a.id.localeCompare(b.id);
+        });
+        console.log('FAQ queries sorted by ID:', sortedFaq);
+        setFaqQueries(sortedFaq);
         
         // Fetch recent queries
         const recent = await getRecentQueries();
@@ -340,10 +352,10 @@ export default function App() {
     
     setTimeout(() => {
       addConversationMessage('assistant-visualization', 'Visualization', { 
-            description: response.data.visualization?.description || 'Data visualization',
+            description: response.data.visualization?.visualization?.title || 'Data visualization',
             query: currentQuery,
-            type: response.data.visualization?.type || 'default_bar',
-            chartData: response.data.visualization?.chartData || []
+            type: response.data.visualization?.visualization?.type || 'default_bar',
+            chartData: response.data.visualization?.visualization?.chart_data || []
       });
     }, 450);
     
@@ -978,8 +990,8 @@ export default function App() {
         />
         
         {/* Left Sidebar with Collapse Functionality */}
-        <div className={`transition-all duration-300 ease-in-out ${isLeftSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0`}>
-          <div className={`${isLeftSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300`}>
+        <div className={`transition-all duration-300 ease-in-out ${isLeftSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0 h-full`}>
+          <div className={`${isLeftSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300 h-full`}>
             <Sidebar 
             onFaqClick={handleFaqClick} 
             savedQueries={savedQueries}
@@ -1105,25 +1117,42 @@ export default function App() {
                     )}
                     
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-2xl mx-auto">
-                      <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" onClick={() => executeQuery("Revenue this month")}>
+                      {/* Revenue Analysis - Uses 1st FAQ question (index 0) */}
+                      <Card 
+                        className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" 
+                        onClick={() => {
+                          if (faqQueries.length > 0 && faqQueries[0]) {
+                            handleFaqClick(faqQueries[0].id, faqQueries[0].question);
+                          } else {
+                            // Fallback if FAQ not loaded yet
+                            executeQuery("Revenue this month");
+                          }
+                        }}
+                      >
                         <h3 className="text-primary mb-2">Revenue Analysis</h3>
                         <p className="text-sm text-muted-foreground">Analyze monthly revenue performance</p>
                       </Card>
-                      <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" onClick={() => executeQuery("Top 5 publishers by Media Margin$")}>
+                      {/* Publisher Performance - Uses 8th FAQ question (index 7) */}
+                      <Card 
+                        className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" 
+                        onClick={() => {
+                          if (faqQueries.length > 7 && faqQueries[7]) {
+                            handleFaqClick(faqQueries[7].id, faqQueries[7].question);
+                          } else {
+                            // Fallback if FAQ not loaded yet
+                            executeQuery("Top 5 publishers by Media Margin$");
+                          }
+                        }}
+                      >
                         <h3 className="text-primary mb-2">Publisher Performance</h3>
                         <p className="text-sm text-muted-foreground">Discover top performing publishers</p>
                       </Card>
+                      {/* Demographics Impact - Leave as is for now */}
                       <Card className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" onClick={() => executeQuery("How are consumer demographics impacting mm%")}>
                         <h3 className="text-primary mb-2">Demographics Impact</h3>
                         <p className="text-sm text-muted-foreground">Understand demographic effects on margins</p>
                       </Card>
                     </div>
-                    
-                    {!apiError && (
-                      <p className="text-xs text-muted-foreground mt-8">
-                        Click a card above or type a query to get started. Backend API connection required.
-                      </p>
-                    )}
                   </div>
                 )}
 

@@ -44,9 +44,58 @@ export interface QueryResponse {
     tableData: any[];
     summary: any;
     visualization?: {
-      type: string;
-      description: string;
-      chartData?: any[];
+      status: string;
+      kpis?: Array<{
+        label: string;
+        value: string;
+        icon: string;
+        trend: string | null;
+      }>;
+      data?: {
+        columns: string[];
+        rows: any[];
+      };
+      visualization?: {
+        type: string;
+        title: string;
+        chart_data: {
+          labels: string[];
+          datasets: Array<{
+            label: string;
+            data: number[];
+            borderColor?: string;
+            backgroundColor?: string;
+            fill?: boolean;
+            tension?: number;
+            pointRadius?: number;
+            pointHoverRadius?: number;
+            pointBackgroundColor?: string;
+            pointBorderColor?: string;
+            pointBorderWidth?: number;
+          }>;
+        };
+        config?: any;
+        alternative_views?: Array<{
+          type: string;
+          description: string;
+        }>;
+      };
+      insights?: {
+        key_findings?: string[];
+        recommendations?: Array<{
+          category: string;
+          text: string;
+          color: string;
+        }>;
+      };
+      metadata?: {
+        row_count?: number;
+        column_count?: number;
+        columns?: string[];
+        chart_reasoning?: string;
+        question_id?: string;
+        source?: string;
+      };
     };
     insights?: string[];
   };
@@ -313,6 +362,60 @@ export interface FaqQuestion {
 interface FaqApiResponse {
   query: string;
   result: any[];
+  visualization?: {
+    status: string;
+    kpis?: Array<{
+      label: string;
+      value: string;
+      icon: string;
+      trend: string | null;
+    }>;
+    data?: {
+      columns: string[];
+      rows: any[];
+    };
+    visualization?: {
+      type: string;
+      title: string;
+      chart_data: {
+        labels: string[];
+        datasets: Array<{
+          label: string;
+          data: number[];
+          borderColor?: string;
+          backgroundColor?: string;
+          fill?: boolean;
+          tension?: number;
+          pointRadius?: number;
+          pointHoverRadius?: number;
+          pointBackgroundColor?: string;
+          pointBorderColor?: string;
+          pointBorderWidth?: number;
+        }>;
+      };
+      config?: any;
+      alternative_views?: Array<{
+        type: string;
+        description: string;
+      }>;
+    };
+    insights?: {
+      key_findings?: string[];
+      recommendations?: Array<{
+        category: string;
+        text: string;
+        color: string;
+      }>;
+    };
+    metadata?: {
+      row_count?: number;
+      column_count?: number;
+      columns?: string[];
+      chart_reasoning?: string;
+      question_id?: string;
+      source?: string;
+    };
+  };
 }
 
 /**
@@ -400,7 +503,17 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
         sqlQuery: apiData.query || '',
         tableData: apiData.result || [],
         summary: {},
-        // Optional: Add visualization and insights if needed
+        // Include visualization data if available
+        visualization: apiData.visualization ? {
+          status: apiData.visualization.status || 'complete',
+          kpis: apiData.visualization.kpis,
+          data: apiData.visualization.data,
+          visualization: apiData.visualization.visualization,
+          insights: apiData.visualization.insights,
+          metadata: apiData.visualization.metadata,
+        } : undefined,
+        // Extract key findings as insights array for backward compatibility
+        insights: apiData.visualization?.insights?.key_findings || [],
       },
       metadata: {
         executionTime: 0,
