@@ -1,0 +1,10 @@
+# Lambda Dependencies for FAQ Handler with Viz Agent
+
+# AWS SDK (usually pre-installed in Lambda, but specifying for completeness)
+boto3>=1.28.0
+botocore>=1.31.0
+
+# Viz Agent Dependencies
+# Note: PyYAML is needed for loading viz agent config
+PyYAML>=6.0.0
+

@@ -46,9 +46,72 @@ class QuinsightRouterStack(Stack):
         faq_lambda = lambda_.Function(
             self, 'FAQHandler',
             runtime=lambda_.Runtime.PYTHON_3_12,
-            handler='faq_redshift_handler.lambda_handler',
-            code=lambda_.Code.from_asset(str(lambda_dir)),  # Only lambda folder (no agents)
-            timeout=Duration.seconds(300),  # 5 minutes to allow for Redshift + AgentCore
+            handler='lambda.faq_redshift_handler.lambda_handler',  # Updated handler path
+            code=lambda_.Code.from_asset(
+                str(project_root),  # Package from project root to include agents/viz/
+                exclude=[
+                    # CDK and build artifacts (MOST IMPORTANT - cdk folder is 1GB!)
+                    'cdk',
+                    'cdk/*',
+                    'cdk.out',
+                    'cdk.out/*',
+                    '*/cdk.out/*',
+                    'node_modules',
+                    'node_modules/*',
+                    '*/node_modules/*',
+                    # Virtual environments (CRITICAL - can be huge)
+                    'env',
+                    'env/*',
+                    'venv',
+                    'venv/*',
+                    '.env',
+                    '.venv',
+                    '.venv/*',
+                    '*/env/*',
+                    '*/.venv/*',
+                    '**/.venv',
+                    '**/.venv/*',
+                    # Git and IDE
+                    '.git/*',
+                    '.gitignore',
+                    '.vscode/*',
+                    '.idea/*',
+                    # Documentation
+                    '*.md',
+                    'README*',
+                    'docs/*',
+                    # Config and infrastructure
+                    'config/*',
+                    'mcp/*',
+                    'scripts/*',
+                    'infrastructure/*',
+                    # Tests
+                    'test_*',
+                    'tests/*',
+                    '*/tests/*',
+                    '*_test.py',
+                    # Other agents and prompts (we only need viz)
+                    'agents/metadata/*',
+                    'agents/queryexec/*',
+                    'agents/viz/Dockerfile',
+                    'agents/viz/requirements.txt',
+                    'prompts/queryexec/*',
+                    'prompts/metadata/*',
+                    'prompts/roles/*',
+                    # Python cache
+                    '**/__pycache__',
+                    '**/*.pyc',
+                    '**/*.pyo',
+                    '**/*.pyd',
+                    '.pytest_cache/*',
+                    # Large data files
+                    '*.json',  # Exclude all JSON (we don't need sample payloads in Lambda)
+                    '*.log',
+                    '*.zip',
+                    '*.tar.gz'
+                ]
+            ),
+            timeout=Duration.seconds(300),  # 5 minutes to allow for Redshift + viz agent
             environment=lambda_env
         )
 
