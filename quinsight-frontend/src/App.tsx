@@ -282,22 +282,143 @@ export default function App() {
     setIsRightSidebarCollapsed(prev => !prev);
   };
 
+  // Convert Chart.js format (labels + datasets) to Recharts format (array of objects)
+  const convertChartDataToRechartsFormat = (chartData: any, chartType?: string): any[] => {
+    if (!chartData || !chartData.labels || !chartData.datasets) {
+      return [];
+    }
+
+    const { labels, datasets } = chartData;
+    
+    if (!Array.isArray(labels) || !Array.isArray(datasets) || datasets.length === 0) {
+      return [];
+    }
+    
+    // Format date labels (e.g., "2025-06-02 00:00:00" -> "Jun 02" or "week_start2025-06-02 00:00:00" -> "Jun 02")
+    const formatDateLabel = (dateString: string) => {
+      try {
+        // Handle "week_start" prefix
+        let cleanDateString = dateString;
+        if (dateString.startsWith('week_start')) {
+          cleanDateString = dateString.replace('week_start', '');
+        }
+        const date = new Date(cleanDateString);
+        if (isNaN(date.getTime())) {
+          return dateString;
+        }
+        const month = date.toLocaleDateString('en-US', { month: 'short' });
+        const day = date.getDate();
+        return `${month} ${day}`;
+      } catch {
+        return dateString;
+      }
+    };
+
+    // Check if labels look like dates (for timeseries/line charts)
+    const isDateLabel = (label: string) => {
+      return /^\d{4}-\d{2}-\d{2}/.test(label) || label.startsWith('week_start');
+    };
+
+    // Auto-detect chart type if not provided or if labels are dates
+    const detectedType = chartType || (labels.length > 0 && isDateLabel(labels[0]) ? 'line_chart' : 'default_bar');
+
+    // For line charts, area charts, or timeseries - combine all datasets
+    if (detectedType === 'line_chart' || detectedType === 'area_chart' || detectedType === 'timeseries' || detectedType === 'revenue_timeseries' || isDateLabel(labels[0])) {
+      const result: any[] = [];
+      labels.forEach((label: string, index: number) => {
+        const dataPoint: any = {
+          name: formatDateLabel(label),
+          label: formatDateLabel(label)
+        };
+        datasets.forEach((dataset: any) => {
+          if (dataset && dataset.data && dataset.data[index] !== undefined) {
+            // Use dataset label if available, otherwise use 'value' or dataset index
+            // Make sure the key is a valid identifier (no spaces, special chars)
+            const rawLabel = dataset.label || (datasets.length === 1 ? 'value' : `dataset_${datasets.indexOf(dataset)}`);
+            const key = rawLabel.replace(/\s+/g, '_'); // Replace spaces with underscores
+            dataPoint[key] = dataset.data[index];
+          }
+        });
+        result.push(dataPoint);
+      });
+      console.log('Converted line chart data:', result);
+      return result;
+    }
+
+    // For bar charts - use first dataset
+    if (detectedType === 'bar' || detectedType === 'default_bar' || detectedType === 'client_bar') {
+      const dataset = datasets[0];
+      if (!dataset || !dataset.data) return [];
+      
+      return labels.map((label: string, index: number) => ({
+        name: label,
+        value: dataset.data[index] || 0
+      }));
+    }
+
+    // For pie/donut charts
+    if (detectedType === 'pie' || detectedType === 'donut' || detectedType === 'publisher_donut') {
+      const dataset = datasets[0];
+      if (!dataset || !dataset.data) return [];
+      
+      return labels.map((label: string, index: number) => ({
+        name: label,
+        value: dataset.data[index] || 0
+      }));
+    }
+
+    // For combo charts (inquiries_revenue_rpi_combo) - combine multiple datasets
+    if (detectedType === 'inquiries_revenue_rpi_combo') {
+      const result: any[] = [];
+      labels.forEach((label: string, index: number) => {
+        const dataPoint: any = {
+          month: label,
+          name: label
+        };
+        datasets.forEach((dataset: any) => {
+          if (dataset && dataset.data && dataset.data[index] !== undefined) {
+            dataPoint[dataset.label || 'value'] = dataset.data[index];
+          }
+        });
+        result.push(dataPoint);
+      });
+      return result;
+    }
+
+    // Default: combine all datasets
+    const result: any[] = [];
+    labels.forEach((label: string, index: number) => {
+      const dataPoint: any = { name: label };
+      datasets.forEach((dataset: any) => {
+        if (dataset && dataset.data && dataset.data[index] !== undefined) {
+          dataPoint[dataset.label || 'value'] = dataset.data[index];
+        }
+      });
+      result.push(dataPoint);
+    });
+    return result;
+  };
+
   // Convert API response data to conversation format
   const convertApiDataToConversationFormat = (apiData: QueryResponse['data']) => {
+    if (!apiData || !apiData.tableData || !Array.isArray(apiData.tableData)) {
+      return [];
+    }
+    
     return apiData.tableData.map((row: any) => {
       // Handle different data structures from API
       if (row.metric && row.value) {
         return { metric: row.metric, value: row.value, change: row.change || '' };
       } else if (row.week && row.revenue) {
-        return { metric: row.week, value: formatCurrency(row.revenue), change: `${formatNumber(row.loans)} loans` };
+        return { metric: row.week, value: formatCurrency(row.revenue), change: row.loans ? `${formatNumber(row.loans)} loans` : '' };
       } else if (row.month && row.revenue) {
-        return { metric: row.month, value: formatCurrency(row.revenue), change: `${formatNumber(row.loans || row.inquiries)} ${row.loans ? 'loans' : 'inquiries'}` };
+        return { metric: row.month, value: formatCurrency(row.revenue), change: row.loans ? `${formatNumber(row.loans)} loans` : (row.inquiries ? `${formatNumber(row.inquiries)} inquiries` : '') };
       } else if (row.client && row.revenue) {
-        return { metric: row.client, value: formatCurrency(row.revenue), change: `${formatNumber(row.loans)} loans` };
+        return { metric: row.client, value: formatCurrency(row.revenue), change: row.loans ? `${formatNumber(row.loans)} loans` : '' };
       } else if (row.publisher && row.mediaMargin) {
-        return { metric: row.publisher, value: formatCurrency(row.mediaMargin), change: `${formatNumber(row.leads)} leads` };
+        return { metric: row.publisher, value: formatCurrency(row.mediaMargin), change: row.leads ? `${formatNumber(row.leads)} leads` : '' };
       } else if (row.demographic && row.mediaMargin) {
-        return { metric: row.demographic, value: formatPercentage(row.mediaMargin / 100), change: `${formatNumber(row.volume)} volume` };
+        return { metric: row.demographic, value: formatPercentage(row.mediaMargin / 100), change: row.volume ? `${formatNumber(row.volume)} volume` : '' };
       } else if (row.actual && row.target) {
         return { 
           metric: row.metric, 
@@ -306,9 +427,13 @@ export default function App() {
         };
       } else {
         // Default handling for any other structure
-        const firstKey = Object.keys(row)[0];
-        const firstValue = Object.values(row)[0];
-        return { metric: firstKey, value: String(firstValue), change: '' };
+        const keys = Object.keys(row);
+        if (keys.length > 0) {
+          const firstKey = keys[0];
+          const firstValue = Object.values(row)[0];
+          return { metric: firstKey, value: String(firstValue), change: '' };
+        }
+        return { metric: 'Unknown', value: '', change: '' };
       }
     });
   };
@@ -338,7 +463,8 @@ export default function App() {
       });
       
       if (response.success && response.data) {
-        // Convert API data to conversation format
+        // Use raw tableData for full table display, but also keep converted format for summary view
+        const rawTableData = response.data.tableData || [];
         const conversationData = convertApiDataToConversationFormat(response.data);
     
     // Add response messages in sequence with delays
@@ -347,15 +473,40 @@ export default function App() {
     }, 150);
     
     setTimeout(() => {
-          addConversationMessage('assistant-data', 'Data', { tableData: conversationData });
+          // Pass both raw and converted data - raw for full table, converted for summary
+          addConversationMessage('assistant-data', 'Data', { 
+            tableData: rawTableData,  // Full raw data for table display
+            convertedData: conversationData  // Converted format for summary view
+          });
     }, 300);
     
     setTimeout(() => {
+      // Convert Chart.js format to Recharts format
+      const chartType = response.data.visualization?.visualization?.type || 'default_bar';
+      const rawChartData = response.data.visualization?.visualization?.chart_data;
+      
+      console.log('=== Chart Conversion Debug ===');
+      console.log('Chart Type:', chartType);
+      console.log('Raw Chart Data:', JSON.stringify(rawChartData, null, 2));
+      console.log('Full Visualization Object:', response.data.visualization?.visualization);
+      
+      let convertedChartData: any[] = [];
+      if (rawChartData) {
+        convertedChartData = convertChartDataToRechartsFormat(rawChartData, chartType);
+        console.log('Converted Chart Data:', JSON.stringify(convertedChartData, null, 2));
+      } else {
+        console.warn('No chart_data found in visualization object');
+      }
+      
+      if (convertedChartData.length === 0) {
+        console.warn('Converted chart data is empty!');
+      }
+      
       addConversationMessage('assistant-visualization', 'Visualization', { 
             description: response.data.visualization?.visualization?.title || 'Data visualization',
             query: currentQuery,
-            type: response.data.visualization?.visualization?.type || 'default_bar',
-            chartData: response.data.visualization?.visualization?.chart_data || []
+            type: chartType,
+            chartData: convertedChartData
       });
     }, 450);
     
@@ -569,6 +720,89 @@ export default function App() {
   };
 
   const handleFaqClick = async (questionId: string, questionText: string) => {
+    // Check if we're in conversation mode
+    if (viewMode === 'conversation') {
+      // Handle FAQ in conversation mode
+      setIsProcessingConversation(true);
+      setCurrentQuery(questionText);
+      
+      // Clear any existing timers
+      clearConversationTimers();
+      
+      // Reset steps for conversation
+      resetConversationSteps();
+      
+      // Force SessionTracing reset by changing key
+      setConversationSessionKey(prev => prev + 1);
+      
+      // Add user message
+      addConversationMessage('user', questionText);
+      
+      // Add pipeline progress message
+      addConversationMessage('assistant-pipeline', 'Processing Pipeline', { 
+        steps: conversationSteps,
+        query: questionText
+      });
+      
+      // Create session if needed
+      if (!sessionId) {
+        try {
+          const sessionResponse = await createSession();
+          setSessionId(sessionResponse.sessionId);
+        } catch (error) {
+          console.error('Failed to create session:', error);
+          // Continue without session ID
+        }
+      }
+      
+      // Simulate processing delay before starting pipeline
+      await new Promise(resolve => setTimeout(resolve, 100));
+      
+      // Start execution steps pipeline for conversation
+      let currentStepIndex = 0;
+      
+      conversationStepIntervalRef.current = setInterval(() => {
+        if (currentStepIndex >= executionSteps.length) {
+          clearConversationTimers();
+          return;
+        }
+
+        setConversationSteps(prevSteps => {
+          const newSteps = [...prevSteps];
+          if (currentStepIndex < newSteps.length) {
+            newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'running' };
+          }
+          return newSteps;
+        });
+
+        const stepTimeout = setTimeout(() => {
+          setConversationSteps(prevSteps => {
+            const newSteps = [...prevSteps];
+            if (currentStepIndex < newSteps.length) {
+              newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'completed' };
+            }
+            return newSteps;
+          });
+
+          currentStepIndex++;
+          
+          if (currentStepIndex >= executionSteps.length) {
+            clearConversationTimers();
+            const resultsTimeout = setTimeout(() => {
+              // Call FAQ API endpoint
+              handleFaqConversationComplete(questionId, questionText);
+            }, 250);
+            conversationStepTimeoutRefs.current.add(resultsTimeout);
+          }
+        }, 150);
+        
+        conversationStepTimeoutRefs.current.add(stepTimeout);
+      }, 200);
+      
+      return;
+    }
+    
+    // Dashboard mode handling
     // Execute FAQ query using the ID-based endpoint
     clearAllTimers();
     setCurrentQuery(questionText);
@@ -618,6 +852,115 @@ export default function App() {
       setIsAnimating(false);
       setAppState('empty');
       clearAllTimers();
+    }
+  };
+
+  const handleFaqConversationComplete = async (questionId: string, questionText: string) => {
+    // Call FAQ API endpoint for conversation mode
+    try {
+      setIsLoading(true);
+      setApiError(null);
+      
+      console.log('Calling executeFaqById with questionId:', questionId);
+      const response = await executeFaqById(questionId);
+      console.log('FAQ execution response:', response);
+      console.log('FAQ response data structure:', JSON.stringify(response.data, null, 2));
+      
+      if (response.success && response.data) {
+        // Convert API data to conversation format (with error handling)
+        let conversationData: any[] = [];
+        try {
+          conversationData = convertApiDataToConversationFormat(response.data);
+        } catch (error) {
+          console.error('Error converting API data to conversation format:', error);
+          conversationData = [];
+        }
+    
+        // Add response messages in sequence with delays
+        setTimeout(() => {
+          try {
+            addConversationMessage('assistant-query', 'Query', { sql: response.data.sqlQuery || '' });
+          } catch (error) {
+            console.error('Error adding query message:', error);
+          }
+        }, 150);
+        
+        setTimeout(() => {
+          try {
+            // Pass both raw and converted data - raw for full table, converted for summary
+            const rawTableData = response.data.tableData || [];
+            addConversationMessage('assistant-data', 'Data', { 
+              tableData: rawTableData,  // Full raw data for table display
+              convertedData: conversationData  // Converted format for summary view
+            });
+          } catch (error) {
+            console.error('Error adding data message:', error);
+          }
+        }, 300);
+        
+        setTimeout(() => {
+          try {
+            // Convert Chart.js format to Recharts format
+            const chartType = response.data.visualization?.visualization?.type || 'default_bar';
+            const rawChartData = response.data.visualization?.visualization?.chart_data;
+            
+            console.log('=== FAQ Chart Conversion Debug ===');
+            console.log('Chart Type:', chartType);
+            console.log('Raw Chart Data:', JSON.stringify(rawChartData, null, 2));
+            console.log('Full visualization object:', response.data.visualization);
+            
+            let convertedChartData: any[] = [];
+            if (rawChartData) {
+              convertedChartData = convertChartDataToRechartsFormat(rawChartData, chartType);
+              console.log('Converted Chart Data:', JSON.stringify(convertedChartData, null, 2));
+            } else {
+              console.warn('No chart_data found in FAQ visualization object');
+            }
+            
+            if (convertedChartData.length === 0) {
+              console.warn('Converted FAQ chart data is empty!');
+            }
+            
+            addConversationMessage('assistant-visualization', 'Visualization', { 
+              description: response.data.visualization?.visualization?.title || 'Data visualization',
+              query: questionText,
+              type: chartType,
+              chartData: convertedChartData
+            });
+          } catch (error) {
+            console.error('Error adding visualization message:', error);
+          }
+        }, 450);
+        
+        setTimeout(() => {
+          try {
+            const insights = response.data.insights || 
+                           response.data.visualization?.insights?.key_findings || 
+                           ['Analysis completed successfully'];
+            addConversationMessage('assistant-insights', 'Insights', { insights });
+            setIsProcessingConversation(false);
+            setIsLoading(false);
+          } catch (error) {
+            console.error('Error adding insights message:', error);
+            setIsProcessingConversation(false);
+            setIsLoading(false);
+          }
+        }, 600);
+      } else {
+        throw new Error(response.error || 'Failed to execute FAQ query');
+      }
+    } catch (error) {
+      console.error('FAQ execution error:', error);
+      const errorMessage = handleApiError(error);
+      setApiError(errorMessage);
+      setIsProcessingConversation(false);
+      setIsLoading(false);
+      
+      // Add error message to conversation
+      addConversationMessage('assistant-query', 'Error', { 
+        error: errorMessage,
+        message: 'Unable to process FAQ query. Please check your connection and try again.'
+      });
     }
   };
 
@@ -729,28 +1072,76 @@ export default function App() {
             {message.type === 'assistant-data' && (
               <div>
                 <h4 className="font-medium mb-2 text-primary">📊 Data</h4>
-                <div className="space-y-2">
-                  {message.data?.tableData?.map((row: any, index: number) => (
-                    <div key={index} className="flex justify-between p-2 bg-muted/20 rounded">
-                      <span>{row.metric}</span>
-                      <div className="text-right">
-                        <span className="font-medium">{row.value}</span>
-                        {row.change && <span className="text-sm text-green-400 ml-2">{row.change}</span>}
-                      </div>
+                <div className="bg-muted/20 p-4 rounded w-full overflow-x-auto">
+                  {message.data?.tableData && message.data.tableData.length > 0 ? (
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="border-b border-muted">
+                          {Object.keys(message.data.tableData[0]).map((key) => (
+                            <th 
+                              key={key} 
+                              className="text-left p-2 text-sm font-medium text-muted-foreground"
+                            >
+                              {key.charAt(0).toUpperCase() + key.slice(1).replace(/([A-Z])/g, ' $1')}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {message.data.tableData.map((row: any, index: number) => (
+                          <tr key={index} className="border-b border-muted/50 hover:bg-muted/30">
+                            {Object.entries(row).map(([key, value]: [string, any]) => (
+                              <td key={key} className="p-2 text-sm">
+                                {typeof value === 'number' 
+                                  ? (key.toLowerCase().includes('revenue') || 
+                                     key.toLowerCase().includes('rpi') || 
+                                     key.toLowerCase().includes('margin') || 
+                                     key.toLowerCase().includes('cost') ||
+                                     key.toLowerCase().includes('price') ||
+                                     key.toLowerCase().includes('amount') ||
+                                     key.toLowerCase().includes('total'))
+                                    ? formatCurrency(value)
+                                    : formatNumber(value)
+                                  : String(value)
+                                }
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : message.data?.convertedData ? (
+                    // Fallback to converted format if raw data not available
+                    <div className="space-y-2">
+                      {message.data.convertedData.map((row: any, index: number) => (
+                        <div key={index} className="flex justify-between p-2 bg-muted/30 rounded">
+                          <span className="text-sm">{row.metric}</span>
+                          <div className="text-right">
+                            <span className="font-medium text-sm">{row.value}</span>
+                            {row.change && <span className="text-xs text-green-400 ml-2">{row.change}</span>}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  ) : (
+                    <div className="text-center text-muted-foreground text-sm py-4">
+                      No data available
+                    </div>
+                  )}
                 </div>
               </div>
             )}
             
             {message.type === 'assistant-visualization' && (
-              <div>
+              <div className="w-full">
                 <h4 className="font-medium mb-2 text-primary">📈 Visualization</h4>
-                <div className="bg-muted/20 p-4 rounded">
-                  <ConversationVisualization 
-                    query={message.data?.query || ''} 
-                    data={message.data}
-                  />
+                <div className="bg-muted/20 p-4 rounded w-full overflow-x-auto">
+                  <div className="w-full" style={{ minWidth: '400px' }}>
+                    <ConversationVisualization 
+                      query={message.data?.query || ''} 
+                      data={message.data}
+                    />
+                  </div>
                   <p className="text-sm mt-2 text-center text-muted-foreground">
                     {message.data?.description}
                   </p>
@@ -788,10 +1179,10 @@ export default function App() {
   };
 
   const renderConversationView = () => (
-    <div className="flex flex-1 min-h-0 relative">
+    <div className="flex flex-1 min-h-0 relative h-full">
       {/* Left Sidebar with Collapse Functionality */}
-      <div className={`transition-all duration-300 ease-in-out ${isLeftSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0`}>
-        <div className={`${isLeftSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300`}>
+      <div className={`transition-all duration-300 ease-in-out ${isLeftSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0 h-full`}>
+        <div className={`${isLeftSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300 h-full`}>
           <Sidebar 
             onFaqClick={handleFaqClick} 
             savedQueries={savedQueries}
@@ -816,9 +1207,9 @@ export default function App() {
         </div>
       )}
       
-      <main className="flex-1 flex flex-col min-h-0 relative z-10">
+      <main className="flex-1 flex flex-col min-h-0 relative z-10 h-full overflow-hidden">
         {/* Conversation Header with Sidebar Controls */}
-        <div className="border-b border-border/50 bg-background/98 backdrop-blur-sm p-4">
+        <div className="border-b border-border/50 bg-background/98 backdrop-blur-sm p-4 flex-shrink-0">
           <div className="flex items-center justify-between max-w-4xl mx-auto">
             <div className="flex items-center gap-3">
               {!isLeftSidebarCollapsed && (
@@ -867,7 +1258,7 @@ export default function App() {
         </div>
 
         {/* Conversation Messages */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto scroll-thin">
           <div className="max-w-4xl mx-auto p-6">
             {conversation.length === 0 ? (
               <div className="text-center py-24">
@@ -908,7 +1299,7 @@ export default function App() {
         </div>
 
         {/* Query Input at Bottom */}
-        <div className="border-t border-border/50 bg-background/98 backdrop-blur-sm p-4">
+        <div className="border-t border-border/50 bg-background/98 backdrop-blur-sm p-4 flex-shrink-0">
           <div className="max-w-4xl mx-auto">
             <QueryInput
               value={query}
