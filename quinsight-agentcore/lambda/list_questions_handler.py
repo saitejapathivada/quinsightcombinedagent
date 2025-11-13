@@ -136,4 +136,3 @@ def _response(status, body):
         },
         "body": json.dumps(body),
     }
-
