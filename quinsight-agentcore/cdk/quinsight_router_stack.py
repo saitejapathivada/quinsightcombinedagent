@@ -3,17 +3,25 @@ from pathlib import Path
 
 from aws_cdk import (
     Stack,
+    Tags,
     Duration,
     CfnOutput,
+    BundlingOptions,
+    RemovalPolicy,
     aws_apigateway as apigw,
     aws_lambda as lambda_,
     aws_dynamodb as dynamodb,
     aws_iam as iam,
+    aws_logs as logs,
+    aws_cloudwatch as cloudwatch,
+    aws_cloudwatch_actions as cw_actions,
 )
 from constructs import Construct
 
 
-class QuinsightRouterStack(Stack):
+class QuinsightRouterStackV2(Stack):
+    """Stack V2 for FAQ Router with AgentCore HTTP invocation."""
+    
     def __init__(
         self, 
         scope: Construct, 
@@ -22,6 +30,13 @@ class QuinsightRouterStack(Stack):
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
+        
+        # Apply tags for cost allocation and resource management (per AWS best practices)
+        Tags.of(self).add("Environment", "development")
+        Tags.of(self).add("Project", "Quinsight-BedrockAgent")
+        Tags.of(self).add("Component", "Router")
+        Tags.of(self).add("ManagedBy", "CDK")
+        Tags.of(self).add("Version", "V2")
 
         # 📊 Reference existing DynamoDB Table
         query_cache_table = dynamodb.Table.from_table_name(
@@ -39,80 +54,29 @@ class QuinsightRouterStack(Stack):
             'REDSHIFT_DATABASE': 'dev'
         }
         
-        # Add viz agent endpoint if provided
+        # Pass viz agent runtime ID for AgentCore API invocation
         if viz_agent_endpoint_id:
-            lambda_env['VIZ_AGENT_ENDPOINT_ID'] = viz_agent_endpoint_id
+            lambda_env['VIZ_AGENT_RUNTIME_ID'] = viz_agent_endpoint_id
         
         faq_lambda = lambda_.Function(
-            self, 'FAQHandler',
+            self, 'FAQHandlerV2',
             runtime=lambda_.Runtime.PYTHON_3_12,
-            handler='lambda.faq_redshift_handler.lambda_handler',  # Updated handler path
+            handler='faq_redshift_handler.lambda_handler',
             code=lambda_.Code.from_asset(
-                str(project_root),  # Package from project root to include agents/viz/
-                exclude=[
-                    # CDK and build artifacts (MOST IMPORTANT - cdk folder is 1GB!)
-                    'cdk',
-                    'cdk/*',
-                    'cdk.out',
-                    'cdk.out/*',
-                    '*/cdk.out/*',
-                    'node_modules',
-                    'node_modules/*',
-                    '*/node_modules/*',
-                    # Virtual environments (CRITICAL - can be huge)
-                    'env',
-                    'env/*',
-                    'venv',
-                    'venv/*',
-                    '.env',
-                    '.venv',
-                    '.venv/*',
-                    '*/env/*',
-                    '*/.venv/*',
-                    '**/.venv',
-                    '**/.venv/*',
-                    # Git and IDE
-                    '.git/*',
-                    '.gitignore',
-                    '.vscode/*',
-                    '.idea/*',
-                    # Documentation
-                    '*.md',
-                    'README*',
-                    'docs/*',
-                    # Config and infrastructure
-                    'config/*',
-                    'mcp/*',
-                    'scripts/*',
-                    'infrastructure/*',
-                    # Tests
-                    'test_*',
-                    'tests/*',
-                    '*/tests/*',
-                    '*_test.py',
-                    # Other agents and prompts (we only need viz)
-                    'agents/metadata/*',
-                    'agents/queryexec/*',
-                    'agents/viz/Dockerfile',
-                    'agents/viz/requirements.txt',
-                    'prompts/queryexec/*',
-                    'prompts/metadata/*',
-                    'prompts/roles/*',
-                    # Python cache
-                    '**/__pycache__',
-                    '**/*.pyc',
-                    '**/*.pyo',
-                    '**/*.pyd',
-                    '.pytest_cache/*',
-                    # Large data files
-                    '*.json',  # Exclude all JSON (we don't need sample payloads in Lambda)
-                    '*.log',
-                    '*.zip',
-                    '*.tar.gz'
-                ]
+                str(lambda_dir),
+                bundling=BundlingOptions(
+                    image=lambda_.Runtime.PYTHON_3_12.bundling_image,
+                    command=[
+                        'bash', '-c',
+                        'pip install -r requirements.txt -t /asset-output && ' +
+                        'cp -r *.py /asset-output/'
+                    ]
+                )
             ),
             timeout=Duration.seconds(300),  # 5 minutes to allow for Redshift + viz agent
-            environment=lambda_env
+            environment=lambda_env,
+            insights_version=lambda_.LambdaInsightsVersion.VERSION_1_0_229_0,  # Enable Lambda Insights (per AWS best practices)
+            log_retention=logs.RetentionDays.ONE_MONTH,  # 30-day log retention (per AWS best practices)
         )
 
         # Grant DynamoDB permissions
@@ -132,23 +96,24 @@ class QuinsightRouterStack(Stack):
             resources=['*']
         ))
         
-        # Grant Bedrock AgentCore permissions to invoke viz agent
+        # Grant Bedrock AgentCore permissions to invoke viz agent runtime
         if viz_agent_endpoint_id:
             faq_lambda.add_to_role_policy(iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
                 actions=[
-                    'bedrock:InvokeAgentEndpoint',
-                    'bedrock:InvokeAgent'
+                    'bedrock-agentcore:InvokeAgentRuntime',
+                    'bedrock-agentcore:GetRuntime'
                 ],
                 resources=[
-                    f'arn:aws:bedrock:{self.region}:{self.account}:agent-runtime/*'
+                    f'arn:aws:bedrock-agentcore:{self.region}:{self.account}:runtime/{viz_agent_endpoint_id}',
+                    f'arn:aws:bedrock-agentcore:{self.region}:{self.account}:runtime/*'
                 ]
-        ))
+            ))
 
-        # 🔹 Create API Gateway
+        # 🔹 Create API Gateway V2
         api = apigw.RestApi(
-            self, 'QuinsightRouterAPI',
-            rest_api_name='Quinsight Router API',
+            self, 'QuinsightRouterAPIV2',
+            rest_api_name='Quinsight Router API V2',
             description='Routes FAQ queries to Redshift',
             deploy_options=apigw.StageOptions(
                 stage_name='dev',
@@ -178,6 +143,35 @@ class QuinsightRouterStack(Stack):
             faq_integration,
         )
 
+        # CloudWatch Alarms (per AWS best practices)
+        # Alarm on Lambda errors
+        error_alarm = cloudwatch.Alarm(
+            self, 'FAQLambdaErrorAlarm',
+            metric=faq_lambda.metric_errors(
+                statistic='Sum',
+                period=Duration.minutes(5),
+            ),
+            threshold=5,  # Alert if 5+ errors in 5 minutes
+            evaluation_periods=1,
+            alarm_description='FAQ Lambda V2 has high error rate',
+            alarm_name='FAQ-Lambda-V2-Errors',
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
+        
+        # Alarm on Lambda duration (latency)
+        duration_alarm = cloudwatch.Alarm(
+            self, 'FAQLambdaDurationAlarm',
+            metric=faq_lambda.metric_duration(
+                statistic='Average',
+                period=Duration.minutes(5),
+            ),
+            threshold=20000,  # Alert if avg > 20 seconds
+            evaluation_periods=2,
+            alarm_description='FAQ Lambda V2 has high latency',
+            alarm_name='FAQ-Lambda-V2-Duration',
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
+        
         # Outputs
         CfnOutput(
             self, 'APIEndpoint',

@@ -1,13 +1,33 @@
 """
-Single Lambda that:
-1. Reads SQL template from DynamoDB using question_id
-2. Executes the SQL against Redshift Serverless (Data API)
-3. Returns the query result rows
+FAQ Lambda Handler - Executes FAQ queries and generates visualizations.
 
-Expected event (API Gateway proxy style):
-{
-  "body": "{\"question_id\": \"123\"}"
-}
+This Lambda function:
+1. Receives question_id from API Gateway
+2. Retrieves SQL template from DynamoDB
+3. Executes SQL query on Redshift Serverless
+4. Invokes Viz Agent via Bedrock AgentCore API
+5. Returns query results with Claude-generated visualizations
+
+Architecture:
+    API Gateway → Lambda → DynamoDB (SQL template)
+                         → Redshift (execute query)
+                         → Bedrock AgentCore API (generate visualization)
+                         → Return combined response
+
+Expected API Gateway event:
+    GET /faq/{question_id}
+
+Returns:
+    {
+        "query": "SELECT ...",
+        "result": [{...}],
+        "visualization": {
+            "status": "complete",
+            "kpis": [...],
+            "visualization": {...},
+            "insights": {...}
+        }
+    }
 """
 
 import os
@@ -20,6 +40,8 @@ import boto3
 # AWS clients
 _dynamodb = boto3.resource("dynamodb")
 _redshift_data = boto3.client("redshift-data")
+# Note: Using bedrock-agent-runtime client (standard agents) 
+# AgentCore may need different client or updated boto3
 _bedrock_agent_runtime = boto3.client("bedrock-agent-runtime", region_name="us-west-2")
 
 logger = logging.getLogger()
@@ -29,12 +51,31 @@ logger.setLevel(logging.INFO)
 FAQ_TABLE_NAME = os.getenv("FAQ_TABLE", "quinstreet_query_cache")
 REDSHIFT_WORKGROUP = os.getenv("REDSHIFT_WORKGROUP", "quinstreet-redshift-serverless-workgroup")
 REDSHIFT_DATABASE = os.getenv("REDSHIFT_DATABASE", "dev")
-VIZ_AGENT_ENDPOINT_ID = os.getenv("VIZ_AGENT_ENDPOINT_ID", "")  # Set by CDK
+VIZ_AGENT_RUNTIME_ID = os.getenv("VIZ_AGENT_RUNTIME_ID", "")  # Set by CDK
 
 _faq_table = _dynamodb.Table(FAQ_TABLE_NAME)
 
+logger.info(f"Configuration: VIZ_AGENT_RUNTIME_ID={VIZ_AGENT_RUNTIME_ID}")
+
 
 def lambda_handler(event, context):
+    """
+    Main Lambda handler for FAQ queries with visualization generation.
+    
+    Process:
+        1. Extract question_id from API Gateway event
+        2. Fetch SQL template from DynamoDB
+        3. Execute SQL on Redshift Data API
+        4. Invoke Viz Agent via Bedrock AgentCore
+        5. Return combined results + visualization
+    
+    Args:
+        event: API Gateway proxy event
+        context: Lambda context object
+        
+    Returns:
+        API Gateway response with statusCode, headers, and body
+    """
     logger.info("API request received: %s", json.dumps(event))
 
     question_id = _extract_question_id(event)
@@ -45,6 +86,7 @@ def lambda_handler(event, context):
     logger.info("Resolved question_id=%s", question_id)
 
     try:
+        # Step 1: Fetch SQL template from DynamoDB
         sql_query = _get_sql_query(question_id)
         if not sql_query:
             logger.warning("No SQL found in DynamoDB for question_id=%s", question_id)
@@ -55,9 +97,11 @@ def lambda_handler(event, context):
             question_id,
             sql_query,
         )
+        
+        # Step 2: Execute SQL on Redshift
         logger.info("Invoking Redshift Data API for question_id=%s", question_id)
-
         rows = _run_redshift_query(sql_query)
+        
         if not rows:
             logger.info(
                 "Redshift returned no rows for question_id=%s",
@@ -71,10 +115,10 @@ def lambda_handler(event, context):
             question_id,
         )
         
-        # Generate visualization via AgentCore
-        logger.info("Invoking Viz Agent via AgentCore for question_id=%s", question_id)
+        # Step 3: Generate visualization via Bedrock AgentCore
+        logger.info("Invoking Viz Agent via Bedrock AgentCore for question_id=%s", question_id)
         try:
-            visualization = _invoke_viz_agent_agentcore(
+            visualization = _invoke_viz_agent_via_agentcore_api(
                 question_id=question_id,
                 sql_query=sql_query,
                 rows=rows
@@ -82,7 +126,6 @@ def lambda_handler(event, context):
             logger.info("Visualization generated successfully via AgentCore for question_id=%s", question_id)
         except Exception as viz_error:
             logger.exception("Error invoking viz agent for question_id=%s", question_id)
-            # Fallback: Return data without visualization
             visualization = {
                 "status": "error",
                 "error": str(viz_error),
@@ -101,6 +144,10 @@ def lambda_handler(event, context):
 
 
 def _extract_question_id(event):
+    """
+    Extract question_id from API Gateway event.
+    Checks both path parameters and query string parameters.
+    """
     if not isinstance(event, dict):
         return None
     path_params = event.get("pathParameters") or {}
@@ -109,12 +156,39 @@ def _extract_question_id(event):
 
 
 def _get_sql_query(question_id):
+    """
+    Retrieve SQL query template from DynamoDB.
+    
+    Args:
+        question_id: The FAQ question identifier
+        
+    Returns:
+        SQL query string or None if not found
+    """
     response = _faq_table.get_item(Key={"question_id": str(question_id)})
     item = response.get("Item")
     return item.get("sql_query") if item else None
 
 
 def _run_redshift_query(sql):
+    """
+    Execute SQL query on Redshift Serverless using Data API.
+    
+    Handles:
+        - Async query execution with polling
+        - Pagination of large result sets
+        - Type conversion from Redshift Data API format to Python dicts
+    
+    Args:
+        sql: SQL query string to execute
+        
+    Returns:
+        List of dictionaries representing result rows
+        
+    Raises:
+        RuntimeError: If query fails or is aborted
+    """
+    # Start async query execution
     response = _redshift_data.execute_statement(
         WorkgroupName=REDSHIFT_WORKGROUP,
         Database=REDSHIFT_DATABASE,
@@ -122,6 +196,7 @@ def _run_redshift_query(sql):
     )
     statement_id = response["Id"]
 
+    # Poll until query completes
     while True:
         status_resp = _redshift_data.describe_statement(Id=statement_id)
         status = status_resp["Status"]
@@ -131,6 +206,7 @@ def _run_redshift_query(sql):
             raise RuntimeError(status_resp.get("Error", f"Query {status}"))
         time.sleep(2)
 
+    # Fetch results with pagination support
     rows = []
     columns = None
     next_token = None
@@ -156,6 +232,12 @@ def _run_redshift_query(sql):
 
 
 def _field_value(field):
+    """
+    Extract value from Redshift Data API field object.
+    
+    Redshift Data API returns values in typed format:
+        {"stringValue": "foo"} or {"longValue": 123} etc.
+    """
     for key in ("stringValue", "longValue", "doubleValue", "booleanValue"):
         if key in field:
             return field[key]
@@ -165,19 +247,47 @@ def _field_value(field):
 
 
 def _records_to_dicts(records, columns):
+    """
+    Convert Redshift Data API records to Python dictionaries.
+    
+    Args:
+        records: List of record arrays from Redshift
+        columns: List of column names
+        
+    Returns:
+        List of dictionaries with column names as keys
+    """
     return [
         dict(zip(columns, [_field_value(field) for field in record]))
         for record in records
     ]
 
 
-def _invoke_viz_agent_agentcore(
+def _invoke_viz_agent_via_agentcore_api(
     question_id: str,
     sql_query: str,
     rows: list
 ) -> dict:
     """
-    Invoke Visualization Agent via Bedrock AgentCore.
+    Invoke Visualization Agent via Bedrock AgentCore Runtime.
+    
+    Uses official AWS boto3 client method per AWS Support guidance.
+    This is the correct method as of AgentCore GA (October 2025).
+    
+    Method: boto3.client('bedrock-agentcore').invoke_agent_runtime()
+    
+    Authentication:
+        - Lambda execution role credentials (automatic)
+        - No manual SigV4 signing needed (boto3 handles it)
+    
+    IAM Required:
+        - bedrock-agentcore:InvokeAgentRuntime
+    
+    Configuration:
+        - Runtime ID from environment variable (CDK sets this)
+        - Region from Lambda environment (automatic)
+        - Account ID from STS (automatic)
+        - All values dynamic, no hardcoding
     
     Args:
         question_id: FAQ question ID
@@ -185,57 +295,119 @@ def _invoke_viz_agent_agentcore(
         rows: Query results from Redshift
         
     Returns:
-        Visualization specification from viz agent
+        Visualization specification generated by Claude in AgentCore container
+        
+    Raises:
+        ValueError: If VIZ_AGENT_RUNTIME_ID not configured
+        Exception: If invocation fails
     """
-    if not VIZ_AGENT_ENDPOINT_ID:
-        logger.warning("VIZ_AGENT_ENDPOINT_ID not configured, skipping visualization")
-        return {
-            "status": "skipped",
-            "message": "Visualization agent not configured"
-        }
+    if not VIZ_AGENT_RUNTIME_ID:
+        raise ValueError("VIZ_AGENT_RUNTIME_ID not configured. Runtime must be deployed.")
     
-    # Prepare request for viz agent
+    import time
+    
+    # Prepare request payload for viz agent
     viz_request = {
         "action": "generate_visualization",
         "question_id": question_id,
         "sql_query": sql_query,
         "result": rows,
         "metadata": {
-            "source": "faq_path",
+            "source": "faq_path_agentcore",
             "row_count": len(rows),
             "columns": list(rows[0].keys()) if rows else []
         }
     }
     
-    logger.info("Calling Viz Agent directly (imported module)")
+    # Get AWS context (automatic - no hardcoding)
+    region = os.environ.get('AWS_REGION', 'us-west-2')
+    account_id = boto3.client('sts').get_caller_identity()['Account']
     
-    # Import viz agent locally (since we packaged the entire project)
+    # Build full runtime ARN (required by API - per AWS Support)
+    runtime_arn = f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/{VIZ_AGENT_RUNTIME_ID}"
+    
+    # Generate unique session ID (required per AWS Support)
+    # Must be at least 33 characters (AWS validation requirement)
+    import uuid
+    runtime_session_id = f"faq-{question_id}-{int(time.time())}-{str(uuid.uuid4())}"
+    
+    # Encode payload as binary (required per AWS Support)
+    payload = json.dumps(viz_request).encode('utf-8')
+    
+    logger.info(f"Invoking AgentCore Runtime via boto3 client")
+    logger.info(f"Runtime ARN: {runtime_arn}")
+    logger.info(f"Session ID: {runtime_session_id}")
+    logger.info(f"Request: question_id={question_id}, rows={len(rows)}")
+    
     try:
-        from agents.viz import agent_graph
+        # Create bedrock-agentcore client (per AWS Support guidance)
+        agent_core_client = boto3.client('bedrock-agentcore', region_name=region)
         
-        # Call viz agent's generate_visualization function directly
-        # Function signature: generate_visualization(query, result, metadata=None)
-        viz_output = agent_graph.generate_visualization(
-            query=sql_query,  # Correct parameter name
-            result=rows,  # Correct parameter name
-            metadata={
-                "question_id": question_id,
-                "source": "faq_path"
-            }
+        # Invoke agent runtime using correct method (per AWS Support)
+        response = agent_core_client.invoke_agent_runtime(
+            agentRuntimeArn=runtime_arn,
+            runtimeSessionId=runtime_session_id,
+            payload=payload
         )
         
-        return viz_output
+        logger.info(f"AgentCore response received: {response.keys()}")
+        logger.info(f"Content type: {response.get('contentType', 'unknown')}")
         
+        # Process streaming response (per AWS Documentation)
+        # Reference: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-invoke-agent.html
+        content_type = response.get('contentType', '')
+        
+        if "text/event-stream" in content_type:
+            # Handle streaming response (per AWS docs)
+            logger.info("Processing text/event-stream response")
+            content = []
+            for line in response["response"].iter_lines(chunk_size=10):
+                if line:
+                    line = line.decode("utf-8")
+                    if line.startswith("data: "):
+                        line = line[6:]
+                    logger.debug(f"Stream line: {line[:100]}")
+                    content.append(line)
+            
+            # Combine and parse
+            full_response = "\n".join(content)
+            logger.info(f"Received {len(content)} lines from stream")
+            
+            if full_response:
+                viz_output = json.loads(full_response)
+                logger.info("✅ Visualization generated successfully by Claude via AgentCore")
+                return viz_output
+            else:
+                logger.error("Empty streaming response from AgentCore")
+                raise Exception("Empty response from AgentCore runtime")
+                
+        elif content_type == "application/json":
+            # Handle standard JSON response (per AWS docs)
+            logger.info("Processing application/json response")
+            content = []
+            for chunk in response.get("response", []):
+                content.append(chunk.decode('utf-8'))
+            
+            full_response = ''.join(content)
+            logger.info(f"Received JSON response: {len(full_response)} bytes")
+            
+            if full_response:
+                viz_output = json.loads(full_response)
+                logger.info("✅ Visualization generated successfully by Claude via AgentCore")
+                return viz_output
+            else:
+                logger.error("Empty JSON response from AgentCore")
+                raise Exception("Empty response from AgentCore runtime")
+        else:
+            logger.error(f"Unexpected content type: {content_type}")
+            logger.error(f"Response keys: {response.keys()}")
+            logger.error(f"Full response: {str(response)[:500]}")
+            raise Exception(f"Unexpected content type from AgentCore: {content_type}")
+            
     except Exception as e:
-        logger.error(f"Failed to invoke viz agent: {str(e)}", exc_info=True)
-        return {
-            "status": "error",
-            "error": f"Viz agent invocation failed: {str(e)}",
-            "data": {
-                "columns": list(rows[0].keys()) if rows else [],
-                "rows": rows
-            }
-        }
+        logger.exception(f"Failed to invoke AgentCore runtime: {str(e)}")
+        logger.error(f"Exception type: {type(e).__name__}")
+        raise
 
 
 def _response(status, body):

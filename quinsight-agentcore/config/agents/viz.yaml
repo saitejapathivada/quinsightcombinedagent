@@ -44,5 +44,5 @@ resources:
 runtime:
   type: container
   image_uri: ""  # Will be set by CDK
-  port: 8080
+  port: 8080  # HTTP server port for AgentCore invocation
 
