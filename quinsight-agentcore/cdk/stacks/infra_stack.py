@@ -59,12 +59,12 @@ class AgentCoreInfraStack(Stack):
                 owner="sashi-kumar-dt",
                 repo="quinsight-bedrock-agentcore",
                 branch_or_ref="feature/faq-with-supervisor",
-                webhook=True,  # Auto-trigger on push
-                webhook_filters=[
-                    codebuild.FilterGroup.in_event_of(
-                        codebuild.EventAction.PUSH
-                    ).and_branch_is("feature/faq-with-supervisor")
-                ],
+                # webhook=True,  # Auto-trigger on push
+                # webhook_filters=[
+                #     codebuild.FilterGroup.in_event_of(
+                #         codebuild.EventAction.PUSH
+                #     ).and_branch_is("feature/faq-with-supervisor")
+                # ],
             ),
             environment=codebuild.BuildEnvironment(
                 build_image=codebuild.LinuxArmBuildImage.AMAZON_LINUX_2_STANDARD_3_0,
