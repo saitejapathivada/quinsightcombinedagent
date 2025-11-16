@@ -277,7 +277,7 @@ cdk destroy --all
 - `FAQ_LAMBDA_ARN`: ARN of the FAQ Lambda function
 
 **FAQ Lambda:**
-- `DYNAMODB_TABLE`: DynamoDB table name (default: `quinstreet_query_cache`)
+- `DYNAMODB_TABLE`: DynamoDB table name (default: `quinstreet_FAQ`)
 - `REDSHIFT_WORKGROUP`: Redshift Serverless workgroup
 - `REDSHIFT_DATABASE`: Database name
 
@@ -337,7 +337,7 @@ aws ecr describe-images \
 Check DynamoDB table:
 ```bash
 aws dynamodb scan \
-  --table-name quinstreet_query_cache \
+  --table-name quinstreet_FAQ \
   --limit 5
 ```
 

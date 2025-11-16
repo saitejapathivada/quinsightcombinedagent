@@ -46,7 +46,7 @@ class AgentCoreRuntimeStack(Stack):
         faq_table = dynamodb.Table(
             self,
             "FAQTable",
-            table_name="quinstreet_query_cache",
+            table_name="quinstreet_FAQ",
             partition_key=dynamodb.Attribute(
                 name="question_id",
                 type=dynamodb.AttributeType.STRING

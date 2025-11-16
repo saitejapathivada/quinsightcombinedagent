@@ -8,7 +8,7 @@ import boto3
 import json
 
 dynamodb = boto3.resource('dynamodb')
-table = dynamodb.Table('quinstreet_query_cache')
+table = dynamodb.Table('quinstreet_FAQ')
 
 # Sample FAQ questions
 sample_faqs = [
