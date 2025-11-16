@@ -1,0 +1,150 @@
+"""
+Infrastructure Stack - CodeBuild and ECR
+
+Creates:
+1. ECR repository for Supervisor agent Docker images
+2. CodeBuild project to build and push Docker images (ARM64)
+3. S3 bucket for build artifacts
+
+This stack rarely changes.
+Based on: https://github.com/aws-samples/sample-amazon-bedrock-agentcore-fullstack-webapp
+"""
+
+from aws_cdk import (
+    Stack,
+    Duration,
+    RemovalPolicy,
+    CfnOutput,
+    aws_ecr as ecr,
+    aws_codebuild as codebuild,
+    aws_s3 as s3,
+    aws_iam as iam,
+    aws_logs as logs,
+)
+from constructs import Construct
+
+
+class AgentCoreInfraStack(Stack):
+    """Infrastructure stack for CodeBuild and ECR."""
+
+    def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
+        super().__init__(scope, construct_id, **kwargs)
+
+        # ECR Repository for Supervisor agent images
+        self.ecr_repository = ecr.Repository(
+            self,
+            "SupervisorAgentRepository",
+            repository_name="quinstreet-supervisor-agent",
+            removal_policy=RemovalPolicy.DESTROY,
+            empty_on_delete=True,
+            image_scan_on_push=True,
+            image_tag_mutability=ecr.TagMutability.MUTABLE,
+        )
+
+        # S3 bucket for CodeBuild artifacts
+        artifacts_bucket = s3.Bucket(
+            self,
+            "BuildArtifactsBucket",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+        )
+
+        # CodeBuild project for building Docker images (ARM64)
+        build_project = codebuild.Project(
+            self,
+            "SupervisorAgentBuildProject",
+            project_name="quinstreet-supervisor-agent-build",
+            source=codebuild.Source.git_hub(
+                owner="sashi-kumar-dt",
+                repo="quinsight-bedrock-agentcore",
+                branch_or_ref="feature/faq-with-supervisor",
+                webhook=True,  # Auto-trigger on push
+                webhook_filters=[
+                    codebuild.FilterGroup.in_event_of(
+                        codebuild.EventAction.PUSH
+                    ).and_branch_is("feature/faq-with-supervisor")
+                ],
+            ),
+            environment=codebuild.BuildEnvironment(
+                build_image=codebuild.LinuxArmBuildImage.AMAZON_LINUX_2_STANDARD_3_0,
+                compute_type=codebuild.ComputeType.SMALL,
+                privileged=True,  # Required for Docker builds
+            ),
+            environment_variables={
+                "ECR_REPOSITORY_URI": codebuild.BuildEnvironmentVariable(
+                    value=self.ecr_repository.repository_uri
+                ),
+                "AWS_DEFAULT_REGION": codebuild.BuildEnvironmentVariable(
+                    value=self.region
+                ),
+                "IMAGE_TAG": codebuild.BuildEnvironmentVariable(
+                    value="latest"
+                ),
+            },
+            build_spec=codebuild.BuildSpec.from_object({
+                "version": "0.2",
+                "phases": {
+                    "pre_build": {
+                        "commands": [
+                            "echo Logging in to Amazon ECR...",
+                            "aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $ECR_REPOSITORY_URI",
+                            "echo Build started on `date`",
+                            "COMMIT_HASH=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c 1-7)",
+                            "IMAGE_TAG=${COMMIT_HASH:-latest}",
+                        ]
+                    },
+                    "build": {
+                        "commands": [
+                            "echo Building Supervisor Agent Docker image for ARM64...",
+                            "cd quinsight-agentcore",
+                            "docker build --platform linux/arm64 -f agents/supervisor/Dockerfile -t $ECR_REPOSITORY_URI:latest -t $ECR_REPOSITORY_URI:$IMAGE_TAG .",
+                        ]
+                    },
+                    "post_build": {
+                        "commands": [
+                            "echo Pushing Docker image...",
+                            "docker push $ECR_REPOSITORY_URI:latest",
+                            "docker push $ECR_REPOSITORY_URI:$IMAGE_TAG",
+                            "echo Build completed on `date`",
+                        ]
+                    }
+                }
+            }),
+            artifacts=codebuild.Artifacts.s3(
+                bucket=artifacts_bucket,
+                include_build_id=True,
+                package_zip=False,
+            ),
+            logging=codebuild.LoggingOptions(
+                cloud_watch=codebuild.CloudWatchLoggingOptions(
+                    log_group=logs.LogGroup(
+                        self,
+                        "BuildLogGroup",
+                        retention=logs.RetentionDays.ONE_WEEK,
+                        removal_policy=RemovalPolicy.DESTROY,
+                    )
+                )
+            ),
+        )
+
+        # Grant ECR permissions to CodeBuild
+        self.ecr_repository.grant_pull_push(build_project)
+
+        # Outputs
+        CfnOutput(
+            self,
+            "ECRRepositoryUri",
+            value=self.ecr_repository.repository_uri,
+            description="ECR Repository URI for Supervisor agent images",
+            export_name="SupervisorAgentECRUri",
+        )
+
+        CfnOutput(
+            self,
+            "CodeBuildProjectName",
+            value=build_project.project_name,
+            description="CodeBuild project for building Supervisor agent images",
+            export_name="SupervisorAgentBuildProject",
+        )
+
