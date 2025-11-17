@@ -14,77 +14,23 @@ table = dynamodb.Table('quinstreet_FAQ')
 sample_faqs = [
     {
         'question_id': 'faq_001',
-        'question_text': 'What is our total revenue this quarter?',
+        'question_text': 'Revenue this month',
         'sql_query': '''
-            SELECT 
-                SUM(revenue) as total_revenue,
-                COUNT(*) as transaction_count,
-                AVG(revenue) as avg_transaction
-            FROM sales
-            WHERE date >= CURRENT_DATE - INTERVAL '90 days'
-        ''',
-        'category': 'revenue',
-    },
-    {
-        'question_id': 'faq_002',
-        'question_text': 'Top 10 customers by revenue',
-        'sql_query': '''
-            SELECT 
-                customer_id,
-                customer_name,
-                SUM(revenue) as total_revenue,
-                COUNT(*) as order_count
-            FROM sales
-            GROUP BY customer_id, customer_name
-            ORDER BY total_revenue DESC
-            LIMIT 10
-        ''',
-        'category': 'customers',
-    },
-    {
-        'question_id': 'faq_003',
-        'question_text': 'Monthly revenue trend',
-        'sql_query': '''
-            SELECT 
-                DATE_TRUNC('month', date) as month,
-                SUM(revenue) as monthly_revenue,
-                COUNT(*) as transaction_count
-            FROM sales
-            WHERE date >= CURRENT_DATE - INTERVAL '12 months'
-            GROUP BY DATE_TRUNC('month', date)
-            ORDER BY month
-        ''',
-        'category': 'trends',
-    },
-    {
-        'question_id': 'faq_004',
-        'question_text': 'Product performance breakdown',
-        'sql_query': '''
-            SELECT 
-                product_category,
-                COUNT(DISTINCT product_id) as product_count,
-                SUM(revenue) as category_revenue,
-                AVG(revenue) as avg_product_revenue
-            FROM sales
-            GROUP BY product_category
-            ORDER BY category_revenue DESC
-        ''',
-        'category': 'products',
-    },
-    {
-        'question_id': 'faq_005',
-        'question_text': 'Regional sales distribution',
-        'sql_query': '''
-            SELECT 
-                region,
-                SUM(revenue) as regional_revenue,
-                COUNT(*) as transaction_count,
-                AVG(revenue) as avg_transaction
-            FROM sales
-            GROUP BY region
-            ORDER BY regional_revenue DESC
-        ''',
-        'category': 'geography',
+WITH recent_month AS (
+    SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month
+    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+)
+SELECT 
+    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week_start,
+    SUM(COALESCE(revenue, 0)) AS revenue
+FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+WHERE 
+    DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = (
+        SELECT max_month FROM recent_month
+    )
+GROUP BY 1
+ORDER BY 1;
+        '''
     },
 ]
 

@@ -69,7 +69,7 @@ class AgentCoreRuntimeStack(Stack):
                 str(Path(__file__).parent.parent.parent / "lambda"),
                 exclude=["*.pyc", "__pycache__", "*.md"]
             ),
-            handler="faq_redshift_handler.handler",
+            handler="faq_redshift_handler.lambda_handler",
             timeout=Duration.seconds(60),
             memory_size=512,
             environment={
