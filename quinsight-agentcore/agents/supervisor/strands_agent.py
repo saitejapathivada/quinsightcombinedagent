@@ -18,6 +18,7 @@ Architecture:
 
 from strands import Agent, tool
 from typing import Dict, Any, Optional
+from pathlib import Path
 import json
 import boto3
 import os
@@ -41,7 +42,7 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
     This tool invokes a Lambda function that:
     1. Retrieves SQL template from DynamoDB using question_id
     2. Executes SQL query on Redshift Serverless
-    3. Returns query results
+    3. Returns only query and data (no visualization)
     
     Args:
         question_id: The FAQ question identifier
@@ -49,11 +50,9 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
     Returns:
         Dictionary containing:
         {
-            "question_id": str,
-            "question_text": str,
             "sql_query": str,
             "results": List[Dict],
-            "row_count": int
+            "question_id": str
         }
     """
     try:
@@ -82,9 +81,17 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         # Extract body if it's a Lambda proxy response
         if 'body' in payload:
             body = json.loads(payload['body']) if isinstance(payload['body'], str) else payload['body']
-            return body
+        else:
+            body = payload
         
-        return payload
+        # Extract only query + data (no visualization)
+        # FAQ Lambda returns: {query, result, visualization}
+        # We need: {sql_query, results}
+        return {
+            "sql_query": body.get("query", ""),
+            "results": body.get("result", []),
+            "question_id": question_id
+        }
         
     except Exception as e:
         logger.exception("Error fetching FAQ data")
@@ -93,37 +100,35 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         }
 
 
+# Load system prompt from file
+_prompt_path = Path(__file__).parent.parent.parent / 'prompts' / 'supervisor' / 'system.md'
+_system_prompt = ""
+if _prompt_path.exists():
+    with open(_prompt_path, 'r') as f:
+        _system_prompt = f.read()
+else:
+    _system_prompt = """You are the Supervisor Agent for Quinstreet data analytics platform.
+
+For FAQ requests (question_id provided):
+- Use fetch_faq_data tool
+- Return structured JSON: {"query": "<sql>", "data": [...]}
+
+For custom questions (question provided):
+- Return: {"query": null, "data": [], "message": "Coming soon"}
+"""
+
 # Initialize Supervisor Agent
 supervisor_agent = Agent(
     model="us.anthropic.claude-3-5-sonnet-20241022-v2:0",
     name="supervisor_agent",
-    system_prompt="""You are the Supervisor Agent for Quinstreet data analytics platform.
-
-Your role:
-1. Analyze user requests to determine the appropriate path
-2. For FAQ requests (when question_id is provided):
-   - Use the fetch_faq_data tool to retrieve data
-   - Present results in a clear, business-friendly format
-   - Provide insights about the data
-   - Highlight key metrics and trends
-3. For custom questions (future):
-   - Route to appropriate specialized agents
-
-Communication style:
-- Clear and concise for business users
-- Data-driven with specific numbers
-- Insightful about trends and patterns
-- Actionable recommendations when appropriate
-
-Always use tools when data is needed - never make up numbers.
-""",
+    system_prompt=_system_prompt,
     tools=[fetch_faq_data]
 )
 
 
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """
-    Lambda handler for AgentCore Runtime.
+    Handler for AgentCore Runtime.
     
     Expected input:
     {
@@ -137,7 +142,11 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     }
     
     Returns:
-        AgentCore response with agent's analysis and data
+        Structured JSON response:
+        {
+            "query": "<SQL query string>",
+            "data": [<array of result rows>]
+        }
     """
     try:
         logger.info(f"Supervisor agent received event: {json.dumps(event)}")
@@ -148,52 +157,50 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         
         # Route based on input
         if question_id:
-            # FAQ Path
-            user_message = f"Please fetch and analyze FAQ data for question_id: {question_id}"
+            # FAQ Path - fetch data and return structured response
             logger.info(f"Routing to FAQ path for question_id: {question_id}")
+            
+            # Directly call tool to get data
+            faq_result = fetch_faq_data(question_id)
+            
+            # Check for errors
+            if "error" in faq_result:
+                logger.error(f"FAQ data fetch failed: {faq_result['error']}")
+                return {
+                    "query": None,
+                    "data": [],
+                    "error": faq_result["error"]
+                }
+            
+            # Return structured response
+            return {
+                "query": faq_result.get("sql_query", ""),
+                "data": faq_result.get("results", [])
+            }
+            
         elif question:
-            # Non-FAQ Path (future)
-            user_message = f"User question: {question}"
+            # Non-FAQ Path (future - will route to SQL generation agent)
             logger.info(f"Routing to custom question path: {question}")
+            
+            # For now, return placeholder
+            return {
+                "query": None,
+                "data": [],
+                "message": "Natural language query processing coming soon. Please use question_id for now."
+            }
         else:
             logger.error("Neither question_id nor question provided")
             return {
-                "statusCode": 400,
-                "body": json.dumps({
-                    "error": "Either question_id or question must be provided"
-                })
+                "query": None,
+                "data": [],
+                "error": "Either question_id or question must be provided"
             }
-        
-        # Invoke supervisor agent
-        logger.info("Invoking Strands Agent...")
-        response = supervisor_agent.invoke(user_message)
-        
-        # Extract response content
-        response_text = ""
-        if hasattr(response, 'message') and hasattr(response.message, 'content'):
-            for block in response.message.content:
-                if hasattr(block, 'text'):
-                    response_text += block.text
-        
-        logger.info(f"Agent response generated successfully ({len(response_text)} chars)")
-        
-        return {
-            "statusCode": 200,
-            "body": json.dumps({
-                "status": "success",
-                "question_id": question_id,
-                "question": question,
-                "response": response_text,
-                "agent": "supervisor"
-            })
-        }
         
     except Exception as e:
         logger.exception("Supervisor agent error")
         return {
-            "statusCode": 500,
-            "body": json.dumps({
-                "error": f"Supervisor agent error: {str(e)}"
-            })
+            "query": None,
+            "data": [],
+            "error": f"Supervisor agent error: {str(e)}"
         }
 
