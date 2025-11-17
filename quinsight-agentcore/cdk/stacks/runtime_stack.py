@@ -181,10 +181,11 @@ class AgentCoreRuntimeStack(Stack):
         supervisor_runtime.node.add_dependency(agentcore_role)
         
         # Create Runtime Endpoint (provides HTTPS endpoint)
+        # Note: Name must match pattern: ^[a-zA-Z][a-zA-Z0-9_]{0,47}$ (no hyphens!)
         supervisor_endpoint = bedrockagentcore.CfnRuntimeEndpoint(
             self,
             "SupervisorAgentEndpoint",
-            name="quinstreet-supervisor-endpoint",
+            name="quinstreet_supervisor_endpoint",
             agent_runtime_id=supervisor_runtime.attr_agent_runtime_id
         )
         
