@@ -38,8 +38,8 @@ import logging
 import boto3
 
 # AWS clients
-_dynamodb = boto3.resource("dynamodb")
-_redshift_data = boto3.client("redshift-data")
+_dynamodb = boto3.resource("dynamodb", region_name="us-west-2")
+_redshift_data = boto3.client("redshift-data", region_name="us-west-2")
 # Note: Using bedrock-agent-runtime client (standard agents) 
 # AgentCore may need different client or updated boto3
 _bedrock_agent_runtime = boto3.client("bedrock-agent-runtime", region_name="us-west-2")

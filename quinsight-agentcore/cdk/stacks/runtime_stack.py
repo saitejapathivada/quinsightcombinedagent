@@ -74,7 +74,7 @@ class AgentCoreRuntimeStack(Stack):
             memory_size=512,
             environment={
                 "DYNAMODB_TABLE": faq_table.table_name,
-                "REDSHIFT_WORKGROUP": "quinstreet-workgroup",  # TODO: Make configurable
+                "REDSHIFT_WORKGROUP": "quinstreet-redshift-serverless-workgroup", 
                 "REDSHIFT_DATABASE": "dev",
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
