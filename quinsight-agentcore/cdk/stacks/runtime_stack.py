@@ -173,7 +173,7 @@ class AgentCoreRuntimeStack(Stack):
             protocol_configuration='HTTP',
             environment_variables={
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
-                "IMAGE_VERSION": "20251117-2220"  # Update this to force runtime refresh
+                "IMAGE_VERSION": "20251117-2225"  # Update this to force runtime refresh
             },
             description="Supervisor Agent Runtime for Quinstreet data analytics"
         )

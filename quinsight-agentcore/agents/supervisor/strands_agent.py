@@ -128,18 +128,18 @@ For custom questions (question provided):
 - Return: {"query": null, "data": [], "message": "Coming soon"}
 """
 
-# Initialize BedrockModel and Agent (COMMENTED OUT FOR DEBUGGING)
-# model = BedrockModel(
-#     model_id="us.anthropic.claude-3-5-sonnet-20241022-v2:0"
-# )
-# 
-# supervisor_agent = Agent(
-#     model=model,
-#     name="supervisor_agent",
-#     system_prompt=_system_prompt,
-#     tools=[fetch_faq_data],
-#     callback_handler=None
-# )
+# Initialize BedrockModel and Agent
+model = BedrockModel(
+    model_id="anthropic.claude-3-5-sonnet-20241022-v2:0"  # Standard Bedrock model ID (no region prefix)
+)
+
+supervisor_agent = Agent(
+    model=model,
+    name="supervisor_agent",
+    system_prompt=_system_prompt,
+    tools=[fetch_faq_data],
+    callback_handler=None
+)
 
 
 @app.entrypoint
