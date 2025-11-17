@@ -32,11 +32,17 @@ logger.setLevel(logging.INFO)
 # Initialize BedrockAgentCoreApp
 app = BedrockAgentCoreApp()
 
-# AWS clients
-lambda_client = boto3.client('lambda')
-
 # Environment variables
 FAQ_LAMBDA_ARN = os.environ.get('FAQ_LAMBDA_ARN', '')
+
+# AWS clients (initialized lazily to avoid module-level failures)
+_lambda_client = None
+
+def get_lambda_client():
+    global _lambda_client
+    if _lambda_client is None:
+        _lambda_client = boto3.client('lambda')
+    return _lambda_client
 
 
 @tool
@@ -64,7 +70,7 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         logger.info(f"Fetching FAQ data for question_id: {question_id}")
         
         # Invoke FAQ Lambda
-        response = lambda_client.invoke(
+        response = get_lambda_client().invoke(
             FunctionName=FAQ_LAMBDA_ARN,
             InvocationType='RequestResponse',
             Payload=json.dumps({
