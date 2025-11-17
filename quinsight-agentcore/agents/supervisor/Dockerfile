@@ -22,9 +22,8 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 # Create non-root user for security
 RUN useradd -m -u 1000 bedrock_agentcore
 
-# Copy application code
+# Copy application code (from build context root)
 COPY agents/supervisor/strands_agent.py .
-COPY agents/supervisor/__init__.py .
 COPY prompts/supervisor/ ./prompts/supervisor/
 
 # Switch to non-root user
