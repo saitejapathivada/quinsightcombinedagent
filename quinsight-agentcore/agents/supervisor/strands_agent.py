@@ -24,6 +24,7 @@ import json
 import boto3
 import os
 import logging
+import time
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
 # Configure logging to output to stdout (for CloudWatch)
@@ -33,6 +34,9 @@ logging.basicConfig(
     handlers=[logging.StreamHandler()]
 )
 logger = logging.getLogger(__name__)
+
+# Log startup
+logger.info("Supervisor Agent initializing")
 
 # Initialize BedrockAgentCoreApp
 app = BedrockAgentCoreApp()
@@ -73,10 +77,12 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
             "question_id": str
         }
     """
+    start_time = time.time()
     try:
-        logger.info(f"Fetching FAQ data for question_id: {question_id}")
+        logger.info(f"Tool invoked: fetch_faq_data, question_id={question_id}")
         
         # Invoke FAQ Lambda
+        lambda_start = time.time()
         response = get_lambda_client().invoke(
             FunctionName=FAQ_LAMBDA_ARN,
             InvocationType='RequestResponse',
@@ -84,14 +90,18 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
                 'question_id': question_id
             })
         )
+        lambda_duration = time.time() - lambda_start
         
         # Parse response
         payload_str = response['Payload'].read().decode('utf-8')
         payload = json.loads(payload_str)
         
-        if response['StatusCode'] != 200:
+        status_code = response['StatusCode']
+        logger.info(f"Lambda responded: status={status_code}, duration={lambda_duration:.2f}s")
+        
+        if status_code != 200:
             error_msg = payload.get('errorMessage', 'Unknown error')
-            logger.error(f"Lambda invocation failed: {error_msg}")
+            logger.error(f"Lambda invocation failed: status={status_code}, error={error_msg}")
             return {
                 "error": f"Lambda invocation failed: {error_msg}"
             }
@@ -102,17 +112,28 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         else:
             body = payload
         
-        # Extract only query + data (no visualization)
-        # FAQ Lambda returns: {query, result, visualization}
-        # We need: {sql_query, results}
+        # Check for errors in body
+        if 'error' in body:
+            logger.error(f"FAQ Lambda returned error: {body['error']}")
+            return {"error": body['error']}
+        
+        # Extract data
+        sql_query = body.get("query", "")
+        results = body.get("result", [])
+        row_count = len(results)
+        
+        total_duration = time.time() - start_time
+        logger.info(f"FAQ data fetched successfully: question_id={question_id}, rows={row_count}, total_duration={total_duration:.2f}s")
+        
         return {
-            "sql_query": body.get("query", ""),
-            "results": body.get("result", []),
+            "sql_query": sql_query,
+            "results": results,
             "question_id": question_id
         }
         
     except Exception as e:
-        logger.exception("Error fetching FAQ data")
+        total_duration = time.time() - start_time
+        logger.error(f"Error fetching FAQ data: question_id={question_id}, error={str(e)}, duration={total_duration:.2f}s", exc_info=True)
         return {
             "error": f"Failed to fetch FAQ data: {str(e)}"
         }
@@ -122,9 +143,11 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
 _prompt_path = Path(__file__).parent.parent.parent / 'prompts' / 'supervisor' / 'system.md'
 _system_prompt = ""
 if _prompt_path.exists():
+    logger.info(f"Loading system prompt from: {_prompt_path}")
     with open(_prompt_path, 'r') as f:
         _system_prompt = f.read()
 else:
+    logger.warning(f"System prompt file not found at: {_prompt_path}, using default prompt")
     _system_prompt = """You are the Supervisor Agent for Quinstreet data analytics platform.
 
 For FAQ requests (question_id provided):
@@ -136,10 +159,11 @@ For custom questions (question provided):
 """
 
 # Initialize BedrockModel and Agent
-model = BedrockModel(
-    model_id="anthropic.claude-3-5-sonnet-20241022-v2:0"  # Standard Bedrock model ID (no region prefix)
-)
+model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+logger.info(f"Initializing BedrockModel: {model_id}")
+model = BedrockModel(model_id=model_id)
 
+logger.info("Initializing Supervisor Agent with tools: [fetch_faq_data]")
 supervisor_agent = Agent(
     model=model,
     name="supervisor_agent",
@@ -147,6 +171,8 @@ supervisor_agent = Agent(
     tools=[fetch_faq_data],
     callback_handler=None
 )
+
+logger.info("Supervisor Agent initialization complete")
 
 
 @app.entrypoint
@@ -172,50 +198,63 @@ async def handler(payload: Dict[str, Any]):
     Yields:
         Structured JSON response as text stream
     """
+    request_start = time.time()
+    request_id = f"req-{int(request_start * 1000)}"
+    
     try:
+        logger.info(f"Request received: id={request_id}")
+        
         # Handle string payload
         if isinstance(payload, str):
+            logger.debug(f"Parsing string payload: id={request_id}")
             payload = json.loads(payload)
-        
-        logger.info(f"Supervisor agent received payload: {json.dumps(payload)}")
         
         # Handle AWS SDK format: {"input": {...}} or direct format: {...}
         if isinstance(payload, dict) and "input" in payload:
+            logger.debug(f"Extracting payload from SDK wrapper: id={request_id}")
             payload = payload["input"]
         
         # Extract request parameters
         question_id = payload.get('question_id')
         question = payload.get('question')
         
+        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}")
+        
         # Route based on input
         if question_id:
             # FAQ Path - fetch data and return structured response
-            logger.info(f"Routing to FAQ path for question_id: {question_id}")
+            logger.info(f"Routing decision: FAQ path selected for question_id={question_id}, id={request_id}")
             
             # Directly call tool to get data
             faq_result = fetch_faq_data(question_id)
             
             # Check for errors
             if "error" in faq_result:
-                logger.error(f"FAQ data fetch failed: {faq_result['error']}")
+                logger.error(f"FAQ processing failed: id={request_id}, error={faq_result['error']}")
                 result = {
                     "query": None,
                     "data": [],
                     "error": faq_result["error"]
                 }
             else:
-                # Return structured response
+                row_count = len(faq_result.get("results", []))
+                query_length = len(faq_result.get("sql_query", ""))
+                logger.info(f"FAQ processing succeeded: id={request_id}, rows={row_count}, query_length={query_length}")
+                
                 result = {
                     "query": faq_result.get("sql_query", ""),
                     "data": faq_result.get("results", [])
                 }
             
             # Return as JSON string
+            response_size = len(json.dumps(result))
+            total_duration = time.time() - request_start
+            logger.info(f"Request completed: id={request_id}, path=faq, duration={total_duration:.2f}s, response_size={response_size} bytes")
             yield json.dumps(result)
             
         elif question:
             # Non-FAQ Path (future - will route to SQL generation agent)
-            logger.info(f"Routing to custom question path: {question}")
+            logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question[:50]}...'")
             
             # For now, return placeholder
             result = {
@@ -223,18 +262,25 @@ async def handler(payload: Dict[str, Any]):
                 "data": [],
                 "message": "Natural language query processing coming soon. Please use question_id for now."
             }
+            
+            total_duration = time.time() - request_start
+            logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=placeholder")
             yield json.dumps(result)
         else:
-            logger.error("Neither question_id nor question provided")
+            logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
             result = {
                 "query": None,
                 "data": [],
                 "error": "Either question_id or question must be provided"
             }
+            
+            total_duration = time.time() - request_start
+            logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
             yield json.dumps(result)
         
     except Exception as e:
-        logger.exception("Supervisor agent error")
+        total_duration = time.time() - request_start
+        logger.error(f"Request failed: id={request_id}, duration={total_duration:.2f}s, error={str(e)}", exc_info=True)
         result = {
             "query": None,
             "data": [],
