@@ -193,7 +193,7 @@ class AgentCoreRuntimeStack(Stack):
             environment_variables={
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
                 "LOG_LEVEL": "INFO",  # Enable detailed logging
-                "IMAGE_VERSION": "20251117-2235"  # Update this to force runtime refresh
+                "IMAGE_VERSION": "20251117-2240"  # Update this to force runtime refresh
             },
             description="Supervisor Agent Runtime for Quinstreet data analytics"
         )

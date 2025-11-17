@@ -46,7 +46,9 @@ _lambda_client = None
 def get_lambda_client():
     global _lambda_client
     if _lambda_client is None:
-        _lambda_client = boto3.client('lambda')
+        # Get region from environment variable or default to us-west-2
+        region = os.environ.get('AWS_REGION', os.environ.get('AWS_DEFAULT_REGION', 'us-west-2'))
+        _lambda_client = boto3.client('lambda', region_name=region)
     return _lambda_client
 
 
