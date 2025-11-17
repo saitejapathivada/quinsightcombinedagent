@@ -36,6 +36,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/ping', timeout=3)" || exit 1
 
-# Run agent with OpenTelemetry instrumentation (direct execution)
-CMD ["opentelemetry-instrument", "python", "strands_agent.py"]
+# Run agent WITHOUT OpenTelemetry (for debugging)
+CMD ["python", "strands_agent.py"]
 

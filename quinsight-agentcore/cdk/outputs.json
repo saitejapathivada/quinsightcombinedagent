@@ -1,0 +1,19 @@
+{
+  "QuinstreetAgentCoreInfra": {
+    "CodeBuildProjectName": "quinstreet-supervisor-agent-build",
+    "ExportsOutputRefSupervisorAgentRepositoryB38E8E42A45E220E": "quinstreet-supervisor-agent",
+    "ECRRepositoryUri": "651706758254.dkr.ecr.us-west-2.amazonaws.com/quinstreet-supervisor-agent",
+    "ExportsOutputFnGetAttSupervisorAgentRepositoryB38E8E42Arn6DAB620B": "arn:aws:ecr:us-west-2:651706758254:repository/quinstreet-supervisor-agent"
+  },
+  "QuinstreetAgentCoreRuntime": {
+    "ECRImageUri": "651706758254.dkr.ecr.us-west-2.amazonaws.com/quinstreet-supervisor-agent:latest",
+    "FAQLambdaArn": "arn:aws:lambda:us-west-2:651706758254:function:quinstreet-faq-handler",
+    "AgentCoreRuntimeId": "quinstreet_supervisor-xDJN4M3k6R",
+    "AgentCoreRuntimeArn": "arn:aws:bedrock-agentcore:us-west-2:651706758254:runtime/quinstreet_supervisor-xDJN4M3k6R",
+    "SupervisorEndpoint": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtime/quinstreet_supervisor-xDJN4M3k6R/endpoint/quinstreet_supervisor_endpoint",
+    "FAQTableName": "quinstreet_FAQ",
+    "AgentCoreRoleArn": "arn:aws:iam::651706758254:role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-BsTRQ3kxQ6A7",
+    "AgentCoreRuntimeEndpointArn": "arn:aws:bedrock-agentcore:us-west-2:651706758254:runtime/quinstreet_supervisor-xDJN4M3k6R/runtime-endpoint/quinstreet_supervisor_endpoint",
+    "AgentCoreRuntimeEndpointName": "quinstreet_supervisor_endpoint"
+  }
+}
