@@ -10,6 +10,11 @@ urllib3>=1.26.0
 # Visualization Agent Dependencies
 # Strands AI Agent Framework (for AgentCore integration)
 strands-agents>=0.1.0
+bedrock-agentcore>=0.1.0
+
+# OpenTelemetry for observability and CloudWatch logs
+opentelemetry-distro>=0.40b0
+opentelemetry-instrumentation>=0.40b0
 
 # For MCP tool integration
 pydantic>=2.0.0

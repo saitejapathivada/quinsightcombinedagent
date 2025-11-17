@@ -23,9 +23,13 @@ import json
 import boto3
 import os
 import logging
+from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+
+# Initialize BedrockAgentCoreApp
+app = BedrockAgentCoreApp()
 
 # AWS clients
 lambda_client = boto3.client('lambda')
@@ -126,7 +130,8 @@ supervisor_agent = Agent(
 )
 
 
-def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
+@app.entrypoint
+def handler(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     Handler for AgentCore Runtime.
     
@@ -149,11 +154,11 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         }
     """
     try:
-        logger.info(f"Supervisor agent received event: {json.dumps(event)}")
+        logger.info(f"Supervisor agent received payload: {json.dumps(payload)}")
         
         # Extract request parameters
-        question_id = event.get('question_id')
-        question = event.get('question')
+        question_id = payload.get('question_id')
+        question = payload.get('question')
         
         # Route based on input
         if question_id:
@@ -203,4 +208,10 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             "data": [],
             "error": f"Supervisor agent error: {str(e)}"
         }
+
+
+
+if __name__ == "__main__":
+    # Run the BedrockAgentCoreApp server
+    app.run()
 

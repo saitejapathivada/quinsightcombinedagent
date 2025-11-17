@@ -1,25 +1,32 @@
 # Supervisor Agent - Docker Container for Bedrock AgentCore Runtime
 # ARM64 architecture for better performance and cost efficiency
 
-FROM public.ecr.aws/lambda/python:3.12-arm64
+FROM public.ecr.aws/docker/library/python:3.12-slim-bookworm
 
 # Install system dependencies
-RUN dnf update -y && \
-    dnf install -y gcc python3-devel && \
-    dnf clean all
+RUN apt-get update && \
+    apt-get install -y gcc python3-dev && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
 # Set working directory
-WORKDIR /var/task
+WORKDIR /app
 
-# Copy agent code
-COPY agents/supervisor/strands_agent.py .
-COPY agents/supervisor/__init__.py ./agents/supervisor/
-COPY prompts/supervisor/ ./prompts/supervisor/
-
-# Copy root requirements
+# Copy root requirements first for better caching
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Set handler
-CMD ["strands_agent.handler"]
+# Copy agent code
+COPY agents/supervisor/strands_agent.py .
+COPY agents/supervisor/__init__.py .
+COPY prompts/supervisor/ ./prompts/supervisor/
+
+# Expose port for HTTP server
+EXPOSE 8080
+
+# Set environment variables for AgentCore
+ENV PYTHONUNBUFFERED=1
+
+# Run the Strands agent with BedrockAgentCoreApp
+CMD ["opentelemetry-instrument", "python", "strands_agent.py"]
 
