@@ -145,14 +145,24 @@ def lambda_handler(event, context):
 
 def _extract_question_id(event):
     """
-    Extract question_id from API Gateway event.
-    Checks both path parameters and query string parameters.
+    Extract question_id from event.
+    Checks: direct event, path parameters, and query string parameters.
     """
     if not isinstance(event, dict):
         return None
+    
+    # Check direct event (for Lambda-to-Lambda invocation)
+    if "question_id" in event:
+        return event.get("question_id")
+    
+    # Check path parameters (for API Gateway)
     path_params = event.get("pathParameters") or {}
+    if "question_id" in path_params:
+        return path_params.get("question_id")
+    
+    # Check query string parameters (for API Gateway)
     query_params = event.get("queryStringParameters") or {}
-    return path_params.get("question_id") or query_params.get("question_id")
+    return query_params.get("question_id")
 
 
 def _get_sql_query(question_id):

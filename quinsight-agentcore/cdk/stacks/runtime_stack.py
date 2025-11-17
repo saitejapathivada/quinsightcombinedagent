@@ -234,7 +234,7 @@ def handler(event, context):
             response = lambda_client.invoke(
                 FunctionName=os.environ['FAQ_LAMBDA_ARN'],
                 InvocationType='RequestResponse',
-                Payload=json.dumps({'question_id': body.get('question_id')})
+                Payload=json.dumps(body)
             )
             
             payload_str = response['Payload'].read().decode('utf-8')
