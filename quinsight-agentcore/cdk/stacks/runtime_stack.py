@@ -138,16 +138,35 @@ class AgentCoreRuntimeStack(Stack):
         # Grant ECR permissions for pulling Docker image
         ecr_repository.grant_pull(agentcore_role)
 
-        # Grant CloudWatch Logs permissions
+        # Grant CloudWatch Logs permissions (matching AWS sample repo pattern)
+        # https://github.com/aws-samples/sample-amazon-bedrock-agentcore-fullstack-webapp
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
                 actions=[
+                    "logs:DescribeLogStreams",
                     "logs:CreateLogGroup",
+                ],
+                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*"],
+            )
+        )
+        
+        agentcore_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["logs:DescribeLogGroups"],
+                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:*"],
+            )
+        )
+        
+        agentcore_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
                     "logs:CreateLogStream",
                     "logs:PutLogEvents",
                 ],
-                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock/agentcore/*"],
+                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"],
             )
         )
 
@@ -173,7 +192,8 @@ class AgentCoreRuntimeStack(Stack):
             protocol_configuration='HTTP',
             environment_variables={
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
-                "IMAGE_VERSION": "20251117-2225"  # Update this to force runtime refresh
+                "LOG_LEVEL": "INFO",  # Enable detailed logging
+                "IMAGE_VERSION": "20251117-2235"  # Update this to force runtime refresh
             },
             description="Supervisor Agent Runtime for Quinstreet data analytics"
         )

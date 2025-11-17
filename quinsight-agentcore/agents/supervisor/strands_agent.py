@@ -26,8 +26,13 @@ import os
 import logging
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
+# Configure logging to output to stdout (for CloudWatch)
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[logging.StreamHandler()]
+)
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
 
 # Initialize BedrockAgentCoreApp
 app = BedrockAgentCoreApp()
