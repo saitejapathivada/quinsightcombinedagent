@@ -3,30 +3,40 @@
 
 FROM public.ecr.aws/docker/library/python:3.12-slim-bookworm
 
-# Install system dependencies
+WORKDIR /app
+
+# Environment variables
+ENV PYTHONUNBUFFERED=1
+
+# Install system dependencies and AWS OpenTelemetry
 RUN apt-get update && \
     apt-get install -y gcc python3-dev && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Set working directory
-WORKDIR /app
-
-# Copy root requirements first for better caching
+# Copy requirements and install dependencies
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir aws-opentelemetry-distro>=0.10.1
 
-# Copy agent code
+# Create non-root user for security
+RUN useradd -m -u 1000 bedrock_agentcore
+
+# Copy application code
 COPY agents/supervisor/strands_agent.py .
 COPY agents/supervisor/__init__.py .
 COPY prompts/supervisor/ ./prompts/supervisor/
 
-# Expose port for HTTP server
+# Switch to non-root user
+USER bedrock_agentcore
+
+# AgentCore HTTP endpoint
 EXPOSE 8080
 
-# Set environment variables for AgentCore
-ENV PYTHONUNBUFFERED=1
+# Health check using AgentCore /ping endpoint
+HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/ping', timeout=3)" || exit 1
 
-# Run the Strands agent with BedrockAgentCoreApp
+# Run agent with OpenTelemetry instrumentation
 CMD ["opentelemetry-instrument", "python", "strands_agent.py"]
 
