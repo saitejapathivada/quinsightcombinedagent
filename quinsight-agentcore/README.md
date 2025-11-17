@@ -153,7 +153,7 @@ FAQ_LAMBDA_ARN=$(aws cloudformation describe-stacks \
 
 # Create AgentCore Runtime
 aws bedrock-agentcore create-agent-runtime \
-  --name quinstreet-supervisor \
+  --name quinstreet_supervisor \
   --model-id us.anthropic.claude-3-5-sonnet-20241022-v2:0 \
   --image-uri $ECR_URI \
   --execution-role-arn $ROLE_ARN \
@@ -165,7 +165,7 @@ Get the HTTPS endpoint:
 
 ```bash
 aws bedrock-agentcore describe-agent-runtime \
-  --agent-runtime-name quinstreet-supervisor \
+  --agent-runtime-name quinstreet_supervisor \
   --region us-west-2 \
   --query 'agentRuntime.httpsEndpoint' \
   --output text
@@ -301,7 +301,7 @@ environment={
 
 **Supervisor Agent:**
 ```bash
-aws logs tail /aws/bedrock/agentcore/quinstreet-supervisor --follow
+aws logs tail /aws/bedrock/agentcore/quinstreet_supervisor --follow
 ```
 
 **FAQ Lambda:**
@@ -323,7 +323,7 @@ aws logs tail /aws/lambda/quinstreet-agentcore-proxy --follow
 1. Check AgentCore Runtime status:
 ```bash
 aws bedrock-agentcore describe-agent-runtime \
-  --agent-runtime-name quinstreet-supervisor
+  --agent-runtime-name quinstreet_supervisor
 ```
 
 2. Verify Docker image exists:

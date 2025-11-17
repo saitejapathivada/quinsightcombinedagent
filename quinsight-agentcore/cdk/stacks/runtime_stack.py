@@ -156,10 +156,11 @@ class AgentCoreRuntimeStack(Stack):
         # ========================================
         
         # Create AgentCore Runtime using CDK construct
+        # Note: agent_runtime_name must match pattern: [a-zA-Z][a-zA-Z0-9_]{0,47} (no hyphens!)
         supervisor_runtime = bedrockagentcore.CfnRuntime(
             self,
             "SupervisorAgentRuntime",
-            agent_runtime_name="quinstreet-supervisor",
+            agent_runtime_name="quinstreet_supervisor",
             role_arn=agentcore_role.role_arn,
             agent_runtime_artifact=bedrockagentcore.CfnRuntime.AgentRuntimeArtifactProperty(
                 container_configuration=bedrockagentcore.CfnRuntime.ContainerConfigurationProperty(
