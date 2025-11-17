@@ -1,24 +1,8 @@
-# CDK Dependencies
-aws-cdk-lib>=2.156.0
-constructs>=10.3.0
+# Minimal dependencies (matches AWS sample repo pattern)
+# OpenTelemetry will be installed via Dockerfile: aws-opentelemetry-distro>=0.10.1
 
-# Lambda Dependencies
-boto3>=1.35.0
-botocore>=1.35.0
-urllib3>=1.26.0
-
-# Visualization Agent Dependencies
-# Strands AI Agent Framework (for AgentCore integration)
-strands-agents>=0.1.0
-bedrock-agentcore>=0.1.0
-
-# OpenTelemetry for observability and CloudWatch logs (installed via Dockerfile)
-# aws-opentelemetry-distro>=0.10.1
-
-# For MCP tool integration
-pydantic>=2.0.0
-httpx>=0.24.0
-
-# Utilities
-python-dateutil>=2.8.0
-
+strands-agents
+strands-agents-tools
+boto3
+bedrock-agentcore
+bedrock-agentcore-starter-toolkit

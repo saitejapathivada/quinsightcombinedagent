@@ -17,6 +17,7 @@ Architecture:
 """
 
 from strands import Agent, tool
+from strands.models import BedrockModel
 from typing import Dict, Any, Optional
 from pathlib import Path
 import json
@@ -121,19 +122,29 @@ For custom questions (question provided):
 - Return: {"query": null, "data": [], "message": "Coming soon"}
 """
 
+# Initialize BedrockModel
+model = BedrockModel(
+    model_id="us.anthropic.claude-3-5-sonnet-20241022-v2:0"
+)
+
 # Initialize Supervisor Agent
 supervisor_agent = Agent(
-    model="us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+    model=model,
     name="supervisor_agent",
     system_prompt=_system_prompt,
-    tools=[fetch_faq_data]
+    tools=[fetch_faq_data],
+    callback_handler=None
 )
 
 
 @app.entrypoint
-def handler(payload: Dict[str, Any]) -> Dict[str, Any]:
+async def handler(payload: Dict[str, Any]):
     """
-    Handler for AgentCore Runtime.
+    Handler for AgentCore Runtime (ASYNC required for streaming).
+    
+    Handles both payload formats:
+    - Direct: {"question_id": "...", "question": "..."}
+    - AWS SDK: {"input": {"question_id": "...", "question": "..."}}
     
     Expected input:
     {
@@ -146,15 +157,19 @@ def handler(payload: Dict[str, Any]) -> Dict[str, Any]:
         "question": "What is our revenue trend?"  # For non-FAQ path (future)
     }
     
-    Returns:
-        Structured JSON response:
-        {
-            "query": "<SQL query string>",
-            "data": [<array of result rows>]
-        }
+    Yields:
+        Structured JSON response as text stream
     """
     try:
+        # Handle string payload
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        
         logger.info(f"Supervisor agent received payload: {json.dumps(payload)}")
+        
+        # Handle AWS SDK format: {"input": {...}} or direct format: {...}
+        if isinstance(payload, dict) and "input" in payload:
+            payload = payload["input"]
         
         # Extract request parameters
         question_id = payload.get('question_id')
@@ -171,43 +186,49 @@ def handler(payload: Dict[str, Any]) -> Dict[str, Any]:
             # Check for errors
             if "error" in faq_result:
                 logger.error(f"FAQ data fetch failed: {faq_result['error']}")
-                return {
+                result = {
                     "query": None,
                     "data": [],
                     "error": faq_result["error"]
                 }
+            else:
+                # Return structured response
+                result = {
+                    "query": faq_result.get("sql_query", ""),
+                    "data": faq_result.get("results", [])
+                }
             
-            # Return structured response
-            return {
-                "query": faq_result.get("sql_query", ""),
-                "data": faq_result.get("results", [])
-            }
+            # Return as JSON string
+            yield json.dumps(result)
             
         elif question:
             # Non-FAQ Path (future - will route to SQL generation agent)
             logger.info(f"Routing to custom question path: {question}")
             
             # For now, return placeholder
-            return {
+            result = {
                 "query": None,
                 "data": [],
                 "message": "Natural language query processing coming soon. Please use question_id for now."
             }
+            yield json.dumps(result)
         else:
             logger.error("Neither question_id nor question provided")
-            return {
+            result = {
                 "query": None,
                 "data": [],
                 "error": "Either question_id or question must be provided"
             }
+            yield json.dumps(result)
         
     except Exception as e:
         logger.exception("Supervisor agent error")
-        return {
+        result = {
             "query": None,
             "data": [],
             "error": f"Supervisor agent error: {str(e)}"
         }
+        yield json.dumps(result)
 
 
 
