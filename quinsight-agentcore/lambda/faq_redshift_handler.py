@@ -48,7 +48,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 # Environment variables
-FAQ_TABLE_NAME = os.getenv("FAQ_TABLE", "quinsight_faq_queries")
+FAQ_TABLE_NAME = os.getenv("DYNAMODB_TABLE", "quinstreet_FAQ")
 REDSHIFT_WORKGROUP = os.getenv("REDSHIFT_WORKGROUP", "quinstreet-redshift-serverless-workgroup")
 REDSHIFT_DATABASE = os.getenv("REDSHIFT_DATABASE", "dev")
 VIZ_AGENT_RUNTIME_ID = os.getenv("VIZ_AGENT_RUNTIME_ID", "")  # Set by CDK
