@@ -169,6 +169,7 @@ class AgentCoreRuntimeStack(Stack):
             network_configuration=bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
                 network_mode='PUBLIC'
             ),
+            protocol_configuration='HTTP',
             environment_variables={
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn
             },
@@ -178,6 +179,16 @@ class AgentCoreRuntimeStack(Stack):
         # Add dependency on ECR repository (image must exist)
         supervisor_runtime.node.add_dependency(ecr_repository)
         supervisor_runtime.node.add_dependency(agentcore_role)
+        
+        # Create Runtime Endpoint (provides HTTPS endpoint)
+        supervisor_endpoint = bedrockagentcore.CfnRuntimeEndpoint(
+            self,
+            "SupervisorAgentEndpoint",
+            name="quinstreet-supervisor-endpoint",
+            agent_runtime_id=supervisor_runtime.attr_agent_runtime_id
+        )
+        
+        supervisor_endpoint.node.add_dependency(supervisor_runtime)
 
         # ========================================
         # Outputs
@@ -232,16 +243,28 @@ class AgentCoreRuntimeStack(Stack):
 
         CfnOutput(
             self,
-            "AgentCoreHTTPSEndpoint",
-            value=supervisor_runtime.attr_https_endpoint,
-            description="AgentCore Runtime HTTPS endpoint (direct access)",
-            export_name="SupervisorAgentHTTPSEndpoint",
+            "AgentCoreRuntimeEndpointArn",
+            value=supervisor_endpoint.attr_agent_runtime_endpoint_arn,
+            description="AgentCore Runtime Endpoint ARN",
+            export_name="SupervisorAgentEndpointArn",
         )
 
         CfnOutput(
             self,
+            "AgentCoreRuntimeEndpointName",
+            value=supervisor_endpoint.name,
+            description="AgentCore Runtime Endpoint Name",
+            export_name="SupervisorAgentEndpointName",
+        )
+
+        # Construct HTTPS endpoint URL (standard AgentCore pattern)
+        # Format: https://bedrock-agentcore.{region}.amazonaws.com/runtime/{runtime-id}/endpoint/{endpoint-name}
+        https_endpoint_url = f"https://bedrock-agentcore.{self.region}.amazonaws.com/runtime/{supervisor_runtime.attr_agent_runtime_id}/endpoint/{supervisor_endpoint.name}"
+        
+        CfnOutput(
+            self,
             "SupervisorEndpoint",
-            value=supervisor_runtime.attr_https_endpoint,
+            value=https_endpoint_url,
             description="Direct HTTPS endpoint for Supervisor Agent (POST requests here)",
             export_name="SupervisorAgentEndpoint",
         )
