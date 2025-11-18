@@ -254,18 +254,35 @@ async def handler(payload: Dict[str, Any]):
             yield json.dumps(result)
             
         elif question:
-            # Non-FAQ Path (future - will route to SQL generation agent)
+            # Non-FAQ Path - Use agent to respond to question
             logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question[:50]}...'")
             
-            # For now, return placeholder
-            result = {
-                "query": None,
-                "data": [],
-                "message": "Natural language query processing coming soon. Please use question_id for now."
-            }
+            try:
+                # Call the agent with the user's question
+                agent_start = time.time()
+                agent_response = supervisor_agent(question)
+                agent_duration = time.time() - agent_start
+                
+                # Extract the text response from the agent
+                response_text = agent_response.message['content'][0]['text']
+                logger.info(f"Agent responded successfully: id={request_id}, agent_duration={agent_duration:.2f}s, response_length={len(response_text)}")
+                
+                result = {
+                    "query": None,
+                    "data": [],
+                    "message": response_text
+                }
+            except Exception as e:
+                logger.error(f"Agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
+                result = {
+                    "query": None,
+                    "data": [],
+                    "message": "I apologize, but I encountered an error processing your question. Please try again or use a question_id for FAQ queries.",
+                    "error": str(e)
+                }
             
             total_duration = time.time() - request_start
-            logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=placeholder")
+            logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s")
             yield json.dumps(result)
         else:
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
