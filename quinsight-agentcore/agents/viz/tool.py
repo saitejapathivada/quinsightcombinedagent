@@ -5,7 +5,7 @@ Implements the Visualization Agent as a callable tool function for the Superviso
 Uses the Strands Agents SDK "Agents as Tools" pattern to provide visualization
 generation capabilities.
 
-The tool analyzes SQL query results and generates Chart.js-compatible visualizations
+The tool analyzes SQL query results and generates Recharts-compatible visualizations
 with KPIs, insights, and recommendations using Claude 3.5 Sonnet v2.
 """
 
@@ -73,7 +73,7 @@ def _create_viz_agent() -> Agent:
                 Path('./prompts/viz/system.md')
             ])
             
-            # Try to load from file
+            # Try to load system prompt from file
             system_prompt = None
             loaded = False
             for prompt_path in prompt_paths:
@@ -114,6 +114,44 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             # Ensure system_prompt is set (defensive check)
             if not system_prompt:
                 raise ValueError("system_prompt is not set - this should never happen")
+            
+            # Load fewshots examples
+            fewshots_prompt = None
+            fewshots_paths = []
+            
+            # Try multiple paths for fewshots.md
+            try:
+                tool_file = Path(__file__).resolve()
+                relative_fewshots_path = tool_file.parent.parent.parent / 'prompts' / 'viz' / 'fewshots.md'
+                fewshots_paths.append(relative_fewshots_path)
+            except Exception as e:
+                logger.debug("Could not resolve fewshots path from __file__: %s", str(e))
+            
+            # Add Docker and relative paths
+            fewshots_paths.extend([
+                Path('/app/prompts/viz/fewshots.md'),  # Docker container path
+                Path('prompts/viz/fewshots.md'),
+                Path('./prompts/viz/fewshots.md')
+            ])
+            
+            # Try to load fewshots from file
+            for fewshots_path in fewshots_paths:
+                try:
+                    if fewshots_path.exists() and fewshots_path.is_file():
+                        with open(fewshots_path, 'r', encoding='utf-8') as f:
+                            fewshots_prompt = f.read()
+                        logger.info("Loaded fewshots from file: %s", fewshots_path)
+                        break
+                except Exception as e:
+                    logger.debug("Failed to load fewshots from %s: %s", fewshots_path, str(e))
+                    continue
+            
+            # Append fewshots to system prompt if loaded
+            if fewshots_prompt:
+                system_prompt = system_prompt + "\n\n" + fewshots_prompt
+                logger.info("Fewshots examples appended to system prompt")
+            else:
+                logger.warning("Fewshots file not found in any location - continuing without examples")
             
             _viz_agent_singleton = Agent(
                 model="anthropic.claude-3-5-sonnet-20241022-v2:0",
@@ -308,7 +346,7 @@ def visualization_agent_tool(
     """
     Generate data visualizations from SQL query results.
     
-    Analyzes query results and generates Chart.js-compatible visualizations with
+    Analyzes query results and generates Recharts-compatible visualizations with
     KPIs, insights, and recommendations using Claude 3.5 Sonnet v2.
     
     Args:
@@ -373,7 +411,7 @@ Query Results ({len(results)} rows):
 
 Generate a structured visualization response with:
 - chart_type: The most appropriate chart type (bar, line, pie, etc.)
-- chart_data: Chart.js compatible data structure
+- chart_data: Recharts compatible data structure (array of objects with named properties)
 - kpis: Key performance indicators extracted from the data
 - insights: Data-driven insights
 - recommendations: Actionable recommendations

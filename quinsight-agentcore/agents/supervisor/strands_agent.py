@@ -167,8 +167,7 @@ Available Tools:
 
 2. visualization_agent_tool: Generate visualizations, charts, KPIs, and insights from query results
    - Use when: You have SQL query results that need visualization
-   - Parameters: sql_query (str), results (List[Dict]), metadata (Optional[Dict])
-   - Returns: JSON string with visualization, KPIs, insights, and recommendations
+   - Returns: JSON string with {"query": str, "result": List[Dict], "visualization": Dict}
 
 Workflow for FAQ Path:
 1. When question_id is provided:
