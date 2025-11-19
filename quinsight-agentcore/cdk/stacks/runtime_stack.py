@@ -236,7 +236,7 @@ def handler(event, context):
         # ========================================
         # DynamoDB Table for FAQ Cache
         # ========================================
-        faq_table = dynamodb.Table(
+        self.faq_table = dynamodb.Table(
             self,
             "FAQTable",
             table_name="quinstreet_FAQ",
@@ -266,7 +266,7 @@ def handler(event, context):
             timeout=Duration.seconds(60),
             memory_size=512,
             environment={
-                "DYNAMODB_TABLE": faq_table.table_name,
+                "DYNAMODB_TABLE": self.faq_table.table_name,
                 "REDSHIFT_WORKGROUP": "quinstreet-redshift-serverless-workgroup", 
                 "REDSHIFT_DATABASE": "dev",
             },
@@ -274,7 +274,7 @@ def handler(event, context):
         )
 
         # Grant permissions to FAQ Lambda
-        faq_table.grant_read_data(faq_lambda)
+        self.faq_table.grant_read_data(faq_lambda)
         
         faq_lambda.add_to_role_policy(
             iam.PolicyStatement(
@@ -403,16 +403,8 @@ def handler(event, context):
         supervisor_runtime.node.add_dependency(agentcore_role)
         supervisor_runtime.node.add_dependency(trigger_build)  # Wait for Docker image build
         
-        # Create Runtime Endpoint (provides HTTPS endpoint)
-        # Note: Name must match pattern: ^[a-zA-Z][a-zA-Z0-9_]{0,47}$ (no hyphens!)
-        supervisor_endpoint = bedrockagentcore.CfnRuntimeEndpoint(
-            self,
-            "SupervisorAgentEndpoint",
-            name="quinstreet_supervisor_endpoint",
-            agent_runtime_id=supervisor_runtime.attr_agent_runtime_id
-        )
-        
-        supervisor_endpoint.node.add_dependency(supervisor_runtime)
+        # Note: Using DEFAULT qualifier - no separate endpoint needed
+        # DEFAULT qualifier automatically uses the latest active version
         
         # ========================================
         # Outputs
@@ -420,7 +412,7 @@ def handler(event, context):
         CfnOutput(
             self,
             "FAQTableName",
-            value=faq_table.table_name,
+            value=self.faq_table.table_name,
             description="DynamoDB table for FAQ queries",
             export_name="FAQTableName",
         )
@@ -465,31 +457,15 @@ def handler(event, context):
             export_name="SupervisorAgentRuntimeId",
         )
 
-        CfnOutput(
-            self,
-            "AgentCoreRuntimeEndpointArn",
-            value=supervisor_endpoint.attr_agent_runtime_endpoint_arn,
-            description="AgentCore Runtime Endpoint ARN",
-            export_name="SupervisorAgentEndpointArn",
-        )
-
-        CfnOutput(
-            self,
-            "AgentCoreRuntimeEndpointName",
-            value=supervisor_endpoint.name,
-            description="AgentCore Runtime Endpoint Name",
-            export_name="SupervisorAgentEndpointName",
-        )
-
-        # Construct HTTPS endpoint URL (standard AgentCore pattern)
-        # Format: https://bedrock-agentcore.{region}.amazonaws.com/runtime/{runtime-id}/endpoint/{endpoint-name}
-        https_endpoint_url = f"https://bedrock-agentcore.{self.region}.amazonaws.com/runtime/{supervisor_runtime.attr_agent_runtime_id}/endpoint/{supervisor_endpoint.name}"
+        # Construct HTTPS endpoint URL using DEFAULT qualifier (automatically uses latest version)
+        # Format: https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{runtime-arn}/invocations?qualifier=DEFAULT
+        https_endpoint_url = f"https://bedrock-agentcore.{self.region}.amazonaws.com/runtimes/{supervisor_runtime.attr_agent_runtime_arn}/invocations?qualifier=DEFAULT"
         
         CfnOutput(
             self,
             "SupervisorEndpoint",
             value=https_endpoint_url,
-            description="Direct HTTPS endpoint for Supervisor Agent (POST requests here)",
+            description="Direct HTTPS endpoint for Supervisor Agent using DEFAULT qualifier (POST requests here)",
             export_name="SupervisorAgentEndpoint",
         )
 

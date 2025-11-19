@@ -2,9 +2,10 @@
 """
 CDK App - Quinstreet Supervisor with FAQ
 
-Deploys two stacks:
+Deploys three stacks:
 1. AgentCoreInfra - CodeBuild pipeline for Docker image (ECR)
 2. AgentCoreRuntime - Supervisor Agent + FAQ Lambda + DynamoDB
+3. API - Standalone REST APIs for frontend (API Gateway)
 
 Auth will be added later.
 Based on: https://github.com/aws-samples/sample-amazon-bedrock-agentcore-fullstack-webapp
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import aws_cdk as cdk
 from stacks.infra_stack import AgentCoreInfraStack
 from stacks.runtime_stack import AgentCoreRuntimeStack
+from stacks.api_stack import QuinstreetAPIStack
 
 # Environment
 env = cdk.Environment(region='us-west-2')
@@ -44,5 +46,17 @@ runtime_stack = AgentCoreRuntimeStack(
 
 # Add dependency
 runtime_stack.add_dependency(infra_stack)
+
+# Stack 3: API Gateway for standalone REST APIs
+api_stack = QuinstreetAPIStack(
+    app,
+    "QuinstreetAPI",
+    faq_table_name=runtime_stack.faq_table.table_name,  # Get table name from Runtime stack
+    env=env,
+    description="Quinstreet Analytics - API Gateway for standalone REST APIs"
+)
+
+# Add dependency on Runtime stack (to ensure DynamoDB table exists)
+api_stack.add_dependency(runtime_stack)
 
 app.synth()
