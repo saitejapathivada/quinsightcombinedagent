@@ -13,19 +13,15 @@ Based on [AWS AgentCore Sample](https://github.com/aws-samples/sample-amazon-bed
 ### New Flow (Supervisor-based)
 
 ```
-User Request (POST /supervisor)
+User Request (HTTPS POST with AWS SigV4)
   ↓
-API Gateway (Cognito Auth)
-  ↓
-Proxy Lambda
-  ↓
-Supervisor AgentCore Runtime (HTTPS)
+Supervisor AgentCore Runtime (Direct HTTPS endpoint)
   ↓
 Supervisor Agent (Strands Agent + Claude 3.5 Sonnet)
   ├─ FAQ Path (if question_id provided)
   │   └─ @tool fetch_faq_data() → FAQ Lambda → DynamoDB + Redshift
-  └─ Custom Path (if question provided) [Future]
-      └─ Route to specialized agents
+  └─ Custom Path (if question provided)
+      └─ Conversational responses (uses agent's LLM)
 ```
 
 ### Request Format
@@ -70,8 +66,8 @@ Supervisor Agent (Strands Agent + Claude 3.5 Sonnet)
 
 ### 4. CDK Infrastructure (`cdk/`)
 Two-stack pattern following AWS best practices:
-- **Infra Stack**: CodeBuild + ECR
-- **Runtime Stack**: AgentCore + Lambda + DynamoDB + API Gateway
+- **Infra Stack**: CodeBuild + ECR + S3 (source bucket)
+- **Runtime Stack**: AgentCore + Lambda + DynamoDB (automated build & deploy)
 - **Auth Stack**: (To be added later - Cognito)
 
 ---
@@ -103,87 +99,24 @@ cd quinsight-agentcore
 This will:
 1. Install dependencies
 2. Bootstrap CDK
-3. Deploy 2 stacks (Infra, Runtime)
-4. Output API endpoints and creation commands
+3. Deploy Infra Stack (ECR, CodeBuild, S3)
+4. Deploy Runtime Stack (automatically builds Docker image, creates AgentCore Runtime)
+5. Output HTTPS endpoint
 
-**Note**: API is currently **open** (no authentication) for development. Auth will be added later.
+**Deployment Process:**
+- CDK bundles agent code and uploads to S3
+- Lambda custom resource triggers CodeBuild
+- CodeBuild builds ARM64 Docker image and pushes to ECR
+- AgentCore Runtime is created with the built image
+- **Total time: 10-15 minutes** (mostly Docker build)
+
+**Note**: Currently uses AWS SigV4 authentication for direct HTTPS access. Cognito auth will be added later.
 
 ---
 
 ## Post-Deployment Steps
 
-### 1. Build and Push Docker Image
-
-Trigger CodeBuild to build Supervisor agent image:
-
-```bash
-aws codebuild start-build \
-  --project-name quinstreet-supervisor-agent-build
-```
-
-Monitor the build:
-
-```bash
-aws codebuild batch-get-builds \
-  --ids $(aws codebuild list-builds-for-project \
-    --project-name quinstreet-supervisor-agent-build \
-    --query 'ids[0]' --output text)
-```
-
-### 2. Create AgentCore Runtime
-
-After the Docker image is built, create the AgentCore Runtime:
-
-```bash
-# Get outputs from CDK
-ECR_URI=$(aws cloudformation describe-stacks \
-  --stack-name QuinstreetAgentCoreRuntime \
-  --query 'Stacks[0].Outputs[?OutputKey==`ECRImageUri`].OutputValue' \
-  --output text)
-
-ROLE_ARN=$(aws cloudformation describe-stacks \
-  --stack-name QuinstreetAgentCoreRuntime \
-  --query 'Stacks[0].Outputs[?OutputKey==`AgentCoreRoleArn`].OutputValue' \
-  --output text)
-
-FAQ_LAMBDA_ARN=$(aws cloudformation describe-stacks \
-  --stack-name QuinstreetAgentCoreRuntime \
-  --query 'Stacks[0].Outputs[?OutputKey==`FAQLambdaArn`].OutputValue' \
-  --output text)
-
-# Create AgentCore Runtime
-aws bedrock-agentcore create-agent-runtime \
-  --name quinstreet_supervisor \
-  --model-id us.anthropic.claude-3-5-sonnet-20241022-v2:0 \
-  --image-uri $ECR_URI \
-  --execution-role-arn $ROLE_ARN \
-  --environment Variables="{FAQ_LAMBDA_ARN=$FAQ_LAMBDA_ARN}" \
-  --region us-west-2
-```
-
-Get the HTTPS endpoint:
-
-```bash
-aws bedrock-agentcore describe-agent-runtime \
-  --agent-runtime-name quinstreet_supervisor \
-  --region us-west-2 \
-  --query 'agentRuntime.httpsEndpoint' \
-  --output text
-```
-
-### 3. Update Proxy Lambda
-
-Update the proxy Lambda with the AgentCore endpoint:
-
-```bash
-AGENTCORE_ENDPOINT="<https-endpoint-from-above>"
-
-aws lambda update-function-configuration \
-  --function-name quinstreet-agentcore-proxy \
-  --environment Variables={AGENTCORE_ENDPOINT=$AGENTCORE_ENDPOINT,FAQ_LAMBDA_ARN=$FAQ_LAMBDA_ARN}
-```
-
-### 4. Populate DynamoDB
+### 1. Populate DynamoDB
 
 Seed the FAQ table with sample questions:
 
@@ -195,40 +128,40 @@ python scripts/seed_dynamodb.py
 
 ## Usage
 
-### Test FAQ Request
+### Test the Supervisor Agent
 
-Get the API endpoint:
+Use the provided test scripts that handle AWS SigV4 authentication:
 
+**Test FAQ path:**
 ```bash
-API_ENDPOINT=$(aws cloudformation describe-stacks \
+python test_faq_http.py
+```
+
+**Test conversational path:**
+```bash
+python test_conversational_http.py
+```
+
+**Manual testing with AWS CLI:**
+```bash
+# Get the runtime ARN
+RUNTIME_ARN=$(aws cloudformation describe-stacks \
   --stack-name QuinstreetAgentCoreRuntime \
-  --query 'Stacks[0].Outputs[?OutputKey==`SupervisorEndpoint`].OutputValue' \
+  --query 'Stacks[0].Outputs[?OutputKey==`AgentCoreRuntimeArn`].OutputValue' \
   --output text)
+
+# Test FAQ path
+aws bedrock-agentcore invoke-agent-runtime \
+  --agent-runtime-arn "$RUNTIME_ARN" \
+  --runtime-session-id "test-session-$(uuidgen)" \
+  --input '{"question_id": "faq_001", "question": null}' \
+  --region us-west-2 \
+  output.json
+
+cat output.json
 ```
 
-Test FAQ path:
-
-```bash
-curl -X POST $API_ENDPOINT \
-  -H "Content-Type: application/json" \
-  -d '{
-    "question_id": "faq_001",
-    "question": null
-  }'
-```
-
-Test with different FAQ:
-
-```bash
-curl -X POST $API_ENDPOINT \
-  -H "Content-Type: application/json" \
-  -d '{
-    "question_id": "faq_003",
-    "question": null
-  }'
-```
-
-**Note**: API is open for now (no auth). Authentication will be added later.
+**Note**: Requires AWS credentials with `bedrock-agentcore:InvokeAgentRuntime` permission.
 
 ---
 
@@ -301,7 +234,7 @@ environment={
 
 **Supervisor Agent:**
 ```bash
-aws logs tail /aws/bedrock/agentcore/quinstreet_supervisor --follow
+aws logs tail /aws/bedrock-agentcore/runtimes/quinstreet_supervisor --follow
 ```
 
 **FAQ Lambda:**
@@ -309,9 +242,9 @@ aws logs tail /aws/bedrock/agentcore/quinstreet_supervisor --follow
 aws logs tail /aws/lambda/quinstreet-faq-handler --follow
 ```
 
-**Proxy Lambda:**
+**CodeBuild (Docker builds):**
 ```bash
-aws logs tail /aws/lambda/quinstreet-agentcore-proxy --follow
+aws logs tail /aws/codebuild/quinstreet-supervisor-agent-build --follow
 ```
 
 ---
@@ -322,14 +255,21 @@ aws logs tail /aws/lambda/quinstreet-agentcore-proxy --follow
 
 1. Check AgentCore Runtime status:
 ```bash
-aws bedrock-agentcore describe-agent-runtime \
-  --agent-runtime-name quinstreet_supervisor
+aws bedrock-agentcore-control get-agent-runtime \
+  --agent-runtime-id quinstreet_supervisor \
+  --region us-west-2
 ```
 
 2. Verify Docker image exists:
 ```bash
 aws ecr describe-images \
-  --repository-name quinstreet-supervisor-agent
+  --repository-name quinstreet-supervisor-agent \
+  --region us-west-2
+```
+
+3. Check CloudWatch logs for errors:
+```bash
+aws logs tail /aws/bedrock-agentcore/runtimes/quinstreet_supervisor --follow
 ```
 
 ### FAQ Lambda errors
@@ -367,10 +307,41 @@ Monthly costs with light usage (100-500 requests):
 
 ---
 
+## Redeploy After Code Changes
+
+The deployment is **fully automated**. To update after code changes:
+
+```bash
+# Single command to deploy everything
+cd quinsight-agentcore/cdk
+cdk deploy QuinstreetAgentCoreRuntime --require-approval never
+```
+
+CDK automatically:
+1. **Detects code changes** (via source hash)
+2. **Uploads new code to S3** (via BucketDeployment)
+3. **Triggers CodeBuild** (via Lambda Custom Resource)
+4. **Waits for build completion** (10-15 min)
+5. **Updates AgentCore Runtime** (new IMAGE_VERSION env var)
+6. **Runtime pulls fresh Docker image** (automatically restarts)
+
+**Timeline:**
+- Upload to S3: ~10s
+- Docker build (ARM64): ~10-15 min
+- Runtime update: ~2-3 min
+- **Total: ~15-20 minutes**
+
+**No manual steps, no git push required!** Just `cdk deploy` and wait.
+
+---
+
 ## Next Steps
 
-- [ ] Implement custom question path with query generation
-- [ ] Add streaming responses for better UX
+- [x] Supervisor agent with FAQ and conversational paths
+- [x] Direct HTTPS endpoint with AWS SigV4 auth
+- [x] Automated deployment via CDK
+- [ ] Add Cognito authentication layer
+- [ ] Implement custom SQL generation path
 - [ ] Integrate Viz agent for automatic visualizations
 - [ ] Build frontend UI (React + Cloudscape)
 - [ ] Add monitoring dashboards

@@ -49,22 +49,28 @@ class AgentCoreInfraStack(Stack):
             auto_delete_objects=True,
             encryption=s3.BucketEncryption.S3_MANAGED,
         )
+        
+        # S3 bucket for agent source code (populated by Runtime stack's CDK Asset)
+        self.source_bucket = s3.Bucket(
+            self,
+            "AgentSourceBucket",
+            bucket_name=f"quinstreet-agent-source-{self.account}-{self.region}",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            versioned=True,  # Track source code versions
+        )
 
         # CodeBuild project for building Docker images (ARM64)
+        # Source will be uploaded by Runtime stack deployment
+        # S3 BucketDeployment extracts files to bucket root (no zip)
         build_project = codebuild.Project(
             self,
             "SupervisorAgentBuildProject",
             project_name="quinstreet-supervisor-agent-build",
-            source=codebuild.Source.git_hub(
-                owner="sashi-kumar-dt",
-                repo="quinsight-bedrock-agentcore",
-                branch_or_ref="feature/faq-with-supervisor",
-                # webhook=True,  # Auto-trigger on push
-                # webhook_filters=[
-                #     codebuild.FilterGroup.in_event_of(
-                #         codebuild.EventAction.PUSH
-                #     ).and_branch_is("feature/faq-with-supervisor")
-                # ],
+            source=codebuild.Source.s3(
+                bucket=self.source_bucket,
+                path="",  # Use bucket root (files are extracted, not zipped)
             ),
             environment=codebuild.BuildEnvironment(
                 build_image=codebuild.LinuxArmBuildImage.AMAZON_LINUX_2_STANDARD_3_0,
@@ -97,16 +103,21 @@ class AgentCoreInfraStack(Stack):
                     "build": {
                         "commands": [
                             "echo Building Supervisor Agent Docker image for ARM64...",
-                            "cd quinsight-agentcore",
-                            "docker build --platform linux/arm64 -f agents/supervisor/Dockerfile -t $ECR_REPOSITORY_URI:latest -t $ECR_REPOSITORY_URI:$IMAGE_TAG .",
+                            "ls -la",  # Debug: show what's in the source directory
+                            "# Use SOURCE_HASH if provided (from CDK), otherwise use commit hash",
+                            "HASH_TAG=${SOURCE_HASH:-${IMAGE_TAG}}",
+                            "echo Using image tag: $HASH_TAG",
+                            "docker build --platform linux/arm64 -f agents/supervisor/Dockerfile -t $ECR_REPOSITORY_URI:latest -t $ECR_REPOSITORY_URI:$HASH_TAG .",
                         ]
                     },
                     "post_build": {
                         "commands": [
                             "echo Pushing Docker image...",
+                            "HASH_TAG=${SOURCE_HASH:-${IMAGE_TAG}}",
                             "docker push $ECR_REPOSITORY_URI:latest",
-                            "docker push $ECR_REPOSITORY_URI:$IMAGE_TAG",
+                            "docker push $ECR_REPOSITORY_URI:$HASH_TAG",
                             "echo Build completed on `date`",
+                            "echo Image tagged as: latest and $HASH_TAG",
                         ]
                     }
                 }
@@ -130,6 +141,9 @@ class AgentCoreInfraStack(Stack):
 
         # Grant ECR permissions to CodeBuild
         self.ecr_repository.grant_pull_push(build_project)
+        
+        # Grant S3 read permissions to CodeBuild for source bucket
+        self.source_bucket.grant_read(build_project)
 
         # Outputs
         CfnOutput(
@@ -145,6 +159,14 @@ class AgentCoreInfraStack(Stack):
             "CodeBuildProjectName",
             value=build_project.project_name,
             description="CodeBuild project for building Supervisor agent images",
-            export_name="SupervisorAgentBuildProject",
+            export_name="SupervisorAgentBuildProject",  # Keep same export name
+        )
+        
+        CfnOutput(
+            self,
+            "SourceBucketName",
+            value=self.source_bucket.bucket_name,
+            description="S3 bucket for agent source code",
+            export_name="SupervisorAgentSourceBucket",
         )
 

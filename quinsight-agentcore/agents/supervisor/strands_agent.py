@@ -14,6 +14,8 @@ Architecture:
     Supervisor Agent (this file)
     ↓
     FAQ Tool (Lambda) → DynamoDB + Redshift
+
+Version: 1.2.0 - Testing 
 """
 
 from strands import Agent, tool

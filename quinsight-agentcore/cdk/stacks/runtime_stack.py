@@ -17,12 +17,17 @@ from aws_cdk import (
     Duration,
     RemovalPolicy,
     CfnOutput,
+    Fn,
+    CustomResource,
     aws_dynamodb as dynamodb,
     aws_lambda as lambda_,
     aws_iam as iam,
     aws_ecr as ecr,
     aws_logs as logs,
     aws_bedrockagentcore as bedrockagentcore,
+    aws_s3 as s3,
+    aws_s3_deployment as s3deploy,
+    custom_resources as cr,
 )
 from constructs import Construct
 
@@ -38,6 +43,195 @@ class AgentCoreRuntimeStack(Stack):
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
+        
+        # ========================================
+        # Agent Source Code Asset & Build Trigger
+        # ========================================
+        
+        # Import source bucket from Infra stack
+        source_bucket_name = Fn.import_value("SupervisorAgentSourceBucket")
+        source_bucket = s3.Bucket.from_bucket_name(
+            self, "SourceBucket", source_bucket_name
+        )
+        
+        # Deploy agent code to source bucket
+        # CDK will automatically upload to S3 when code changes
+        agent_source_path = str(Path(__file__).parent.parent.parent)  # quinsight-agentcore/
+        
+        agent_deployment = s3deploy.BucketDeployment(
+            self,
+            "DeployAgentSource",
+            sources=[
+                s3deploy.Source.asset(
+                    agent_source_path,
+                    exclude=[
+                        # Exclude CDK and build artifacts
+                        "cdk/**",
+                        "cdk.out/**",
+                        ".git/**",
+                        ".venv/**",
+                        "venv/**",
+                        "__pycache__/**",
+                        "*.pyc",
+                        ".pytest_cache/**",
+                        "node_modules/**",
+                        "*.egg-info/**",
+                        
+                        # Exclude test files
+                        "test_*.py",
+                        
+                        # Everything else is included:
+                        # - agents/** (all agents)
+                        # - prompts/** (all prompts)  
+                        # - lambda/** (Lambda code)
+                        # - requirements.txt
+                        # - scripts/**
+                    ]
+                )
+            ],
+            destination_bucket=source_bucket,
+            destination_key_prefix="",  # Root of bucket
+            prune=False,  # Keep previous versions
+        )
+        
+        # Compute a hash from the source directory mtime to detect changes
+        import hashlib
+        import os
+        
+        def compute_source_hash(directory: str) -> str:
+            """Compute hash of directory based on file modification times"""
+            hash_md5 = hashlib.md5()
+            for root, _, files in os.walk(directory):
+                # Skip excluded directories
+                if any(x in root for x in ['cdk', '.git', 'venv', '__pycache__', 'node_modules', 'cdk.out']):
+                    continue
+                for file in sorted(files):
+                    if file.endswith(('.py', '.md', '.txt', '.yaml', '.yml', '.json')):
+                        filepath = os.path.join(root, file)
+                        try:
+                            mtime = str(os.path.getmtime(filepath))
+                            hash_md5.update(f"{file}:{mtime}".encode())
+                        except:
+                            pass
+            return hash_md5.hexdigest()[:16]
+        
+        source_hash = compute_source_hash(agent_source_path)
+        
+        # Import CodeBuild project name from Infra stack
+        codebuild_project_name = Fn.import_value("SupervisorAgentBuildProject")
+        
+        # Custom Resource Provider for CodeBuild trigger with waiter
+        # This Lambda function will trigger the build AND wait for completion
+        trigger_build_lambda = lambda_.Function(
+            self,
+            "TriggerBuildLambda",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            handler="index.handler",
+            code=lambda_.Code.from_inline("""
+import boto3
+import time
+import cfnresponse
+
+codebuild = boto3.client('codebuild')
+
+def handler(event, context):
+    try:
+        request_type = event['RequestType']
+        project_name = event['ResourceProperties']['ProjectName']
+        source_hash = event['ResourceProperties']['SourceHash']
+        
+        # Physical resource ID includes source hash to trigger updates
+        physical_id = f"build-{source_hash}"
+        
+        if request_type == 'Delete':
+            cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physical_id)
+            return
+        
+        # Start the build with source_hash as environment variable
+        # CodeBuild will use this to tag the Docker image
+        print(f"Starting CodeBuild project: {project_name}")
+        print(f"Source hash: {source_hash}")
+        response = codebuild.start_build(
+            projectName=project_name,
+            environmentVariablesOverride=[
+                {
+                    'name': 'SOURCE_HASH',
+                    'value': source_hash,
+                    'type': 'PLAINTEXT'
+                }
+            ]
+        )
+        build_id = response['build']['id']
+        print(f"Build started: {build_id}")
+        
+        # Wait for build to complete (with timeout)
+        max_wait_time = 900  # 15 minutes (Lambda max timeout)
+        poll_interval = 30   # Check every 30 seconds
+        elapsed = 0
+        
+        while elapsed < max_wait_time:
+            time.sleep(poll_interval)
+            elapsed += poll_interval
+            
+            # Get build status
+            build_response = codebuild.batch_get_builds(ids=[build_id])
+            build = build_response['builds'][0]
+            status = build['buildStatus']
+            phase = build.get('currentPhase', 'UNKNOWN')
+            
+            print(f"Build status: {status}, phase: {phase}, elapsed: {elapsed}s")
+            
+            if status == 'SUCCEEDED':
+                print(f"Build completed successfully: {build_id}")
+                cfnresponse.send(event, context, cfnresponse.SUCCESS, 
+                               {'BuildId': build_id, 'Status': status, 'SourceHash': source_hash}, physical_id)
+                return
+            elif status in ['FAILED', 'FAULT', 'TIMED_OUT', 'STOPPED']:
+                error_msg = f"Build failed with status: {status}"
+                print(error_msg)
+                cfnresponse.send(event, context, cfnresponse.FAILED, 
+                               {'Error': error_msg}, physical_id)
+                return
+        
+        # Timeout reached
+        error_msg = f"Build did not complete within {max_wait_time}s"
+        print(error_msg)
+        cfnresponse.send(event, context, cfnresponse.FAILED, 
+                       {'Error': error_msg}, physical_id)
+        
+    except Exception as e:
+        print(f"Error: {str(e)}")
+        cfnresponse.send(event, context, cfnresponse.FAILED, 
+                       {'Error': str(e)}, physical_id)
+"""),
+            timeout=Duration.minutes(15),  # Maximum Lambda timeout
+            memory_size=256,
+        )
+        
+        # Grant permissions to trigger and monitor CodeBuild
+        trigger_build_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["codebuild:StartBuild", "codebuild:BatchGetBuilds"],
+                resources=[
+                    f"arn:aws:codebuild:{self.region}:{self.account}:project/{codebuild_project_name}"
+                ],
+            )
+        )
+        
+        # Custom Resource to invoke the Lambda
+        trigger_build = CustomResource(
+            self,
+            "TriggerCodeBuild",
+            service_token=trigger_build_lambda.function_arn,
+            resource_type="Custom::CodeBuildTrigger",
+            properties={
+                "ProjectName": codebuild_project_name,
+                "SourceHash": source_hash,  # Changes trigger rebuild
+            },
+        )
+        
+        # Add explicit dependency on asset deployment
+        trigger_build.node.add_dependency(agent_deployment)
 
         # ========================================
         # DynamoDB Table for FAQ Cache
@@ -176,6 +370,11 @@ class AgentCoreRuntimeStack(Stack):
         
         # Create AgentCore Runtime using CDK construct
         # Note: agent_runtime_name must match pattern: [a-zA-Z][a-zA-Z0-9_]{0,47} (no hyphens!)
+        # IMPORTANT: Use source_hash as Docker image tag to trigger version creation
+        # Runtime Versions are automatically created when the container URI changes
+        # Using :latest doesn't trigger version creation, so we use the source hash tag
+        image_tag = source_hash  # Use hash as tag to force version creation
+        
         supervisor_runtime = bedrockagentcore.CfnRuntime(
             self,
             "SupervisorAgentRuntime",
@@ -183,7 +382,8 @@ class AgentCoreRuntimeStack(Stack):
             role_arn=agentcore_role.role_arn,
             agent_runtime_artifact=bedrockagentcore.CfnRuntime.AgentRuntimeArtifactProperty(
                 container_configuration=bedrockagentcore.CfnRuntime.ContainerConfigurationProperty(
-                    container_uri=f"{ecr_repository.repository_uri}:latest"
+                    # Use source_hash tag instead of :latest to trigger version creation
+                    container_uri=f"{ecr_repository.repository_uri}:{image_tag}"
                 )
             ),
             network_configuration=bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
@@ -193,7 +393,7 @@ class AgentCoreRuntimeStack(Stack):
             environment_variables={
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
                 "LOG_LEVEL": "INFO",  # Enable detailed logging
-                "IMAGE_VERSION": "20251117-2240"  # Update this to force runtime refresh
+                "IMAGE_VERSION": f"v{source_hash}"  # Also track in env var
             },
             description="Supervisor Agent Runtime for Quinstreet data analytics"
         )
@@ -201,6 +401,7 @@ class AgentCoreRuntimeStack(Stack):
         # Add dependency on ECR repository (image must exist)
         supervisor_runtime.node.add_dependency(ecr_repository)
         supervisor_runtime.node.add_dependency(agentcore_role)
+        supervisor_runtime.node.add_dependency(trigger_build)  # Wait for Docker image build
         
         # Create Runtime Endpoint (provides HTTPS endpoint)
         # Note: Name must match pattern: ^[a-zA-Z][a-zA-Z0-9_]{0,47}$ (no hyphens!)
@@ -212,7 +413,7 @@ class AgentCoreRuntimeStack(Stack):
         )
         
         supervisor_endpoint.node.add_dependency(supervisor_runtime)
-
+        
         # ========================================
         # Outputs
         # ========================================
