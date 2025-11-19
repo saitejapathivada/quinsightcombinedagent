@@ -1,15 +1,20 @@
 """
-Pydantic schema for structured output from Claude.
+Pydantic Schema for Visualization Output
 
-This defines the exact output format we expect from Claude,
-allowing Strands to automatically parse and validate the response.
+Defines the structured output schema for the Visualization Agent using Pydantic
+models. Ensures type safety and validation of agent responses. The schema
+matches the JSON format expected by the React frontend.
 """
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 
 
 class KPI(BaseModel):
-    """Individual KPI card"""
+    """
+    Individual KPI (Key Performance Indicator) card.
+    
+    Represents a single metric displayed as a KPI card in the UI.
+    """
     label: str
     value: str
     icon: str
@@ -84,7 +89,9 @@ class VisualizationOutput(BaseModel):
     """
     Complete visualization output structure.
     
-    This matches the exact JSON schema expected by the React frontend.
+    Root model for all visualization responses. Contains status, KPIs,
+    original data, visualization specification, insights, and metadata.
+    Matches the JSON format expected by the React frontend.
     """
     status: str = "complete"
     kpis: List[KPI]

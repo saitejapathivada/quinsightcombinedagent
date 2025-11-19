@@ -29,6 +29,13 @@ import logging
 import time
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
+# Import visualization agent tool
+try:
+    from agents.viz import visualization_agent_tool
+except ImportError as e:
+    logging.warning(f"Failed to import visualization_agent_tool: {e}")
+    visualization_agent_tool = None
+
 # Configure logging to output to stdout (for CloudWatch)
 logging.basicConfig(
     level=logging.INFO,
@@ -153,25 +160,45 @@ else:
     logger.warning(f"System prompt file not found at: {_prompt_path}, using default prompt")
     _system_prompt = """You are the Supervisor Agent for Quinstreet data analytics platform.
 
-For FAQ requests (question_id provided):
-- Use fetch_faq_data tool
-- Return structured JSON: {"query": "<sql>", "data": [...]}
+Available Tools:
+1. fetch_faq_data: Fetch FAQ data from DynamoDB and execute SQL query on Redshift
+   - Use when: question_id is provided
+   - Returns: {"sql_query": str, "results": List[Dict], "question_id": str}
+
+2. visualization_agent_tool: Generate visualizations, charts, KPIs, and insights from query results
+   - Use when: You have SQL query results that need visualization
+   - Parameters: sql_query (str), results (List[Dict]), metadata (Optional[Dict])
+   - Returns: JSON string with visualization, KPIs, insights, and recommendations
+
+Workflow for FAQ Path:
+1. When question_id is provided:
+   - Call fetch_faq_data(question_id) to get SQL query and results
+   - If results are returned successfully, call visualization_agent_tool(sql_query, results, {"question_id": question_id})
+   - Return the visualization response
 
 For custom questions (question provided):
 - Return: {"query": null, "data": [], "message": "Coming soon"}
 """
+
+# Collect tools list
+_tools = [fetch_faq_data]
+if visualization_agent_tool:
+    _tools.append(visualization_agent_tool)
+    logger.info("Visualization agent tool added to supervisor tools")
+else:
+    logger.warning("Visualization agent tool not available - supervisor will work without visualization capability")
 
 # Initialize BedrockModel and Agent
 model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
 logger.info(f"Initializing BedrockModel: {model_id}")
 model = BedrockModel(model_id=model_id)
 
-logger.info("Initializing Supervisor Agent with tools: [fetch_faq_data]")
+logger.info(f"Initializing Supervisor Agent with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
 supervisor_agent = Agent(
     model=model,
     name="supervisor_agent",
     system_prompt=_system_prompt,
-    tools=[fetch_faq_data],
+    tools=_tools,
     callback_handler=None
 )
 
@@ -240,14 +267,64 @@ async def handler(payload: Dict[str, Any]):
                     "error": faq_result["error"]
                 }
             else:
-                row_count = len(faq_result.get("results", []))
-                query_length = len(faq_result.get("sql_query", ""))
+                sql_query = faq_result.get("sql_query", "")
+                results = faq_result.get("results", [])
+                row_count = len(results)
+                query_length = len(sql_query)
                 logger.info(f"FAQ processing succeeded: id={request_id}, rows={row_count}, query_length={query_length}")
                 
-                result = {
-                    "query": faq_result.get("sql_query", ""),
-                    "data": faq_result.get("results", [])
-                }
+                # Step 2: Generate visualization if we have data and visualization tool is available
+                if results and visualization_agent_tool:
+                    try:
+                        logger.info(f"Generating visualization: id={request_id}, rows={row_count}")
+                        viz_start = time.time()
+                        
+                        # Call visualization tool with SQL query and results
+                        metadata = {"question_id": question_id, "source": "faq_path"}
+                        viz_response_str = visualization_agent_tool(
+                            sql_query=sql_query,
+                            results=results,
+                            metadata=metadata
+                        )
+                        
+                        viz_duration = time.time() - viz_start
+                        logger.info(f"Visualization generated: id={request_id}, duration={viz_duration:.2f}s")
+                        
+                        # Parse visualization response
+                        try:
+                            viz_response = json.loads(viz_response_str)
+                            # Return the full visualization response (includes query, data, and visualization)
+                            viz_obj = viz_response.get("visualization", {})
+                            result = {
+                                "query": viz_response.get("query", sql_query),
+                                "data": viz_response.get("result", results),
+                                "visualization": viz_obj
+                            }
+                        except json.JSONDecodeError as e:
+                            logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}")
+                            # Fallback to basic response
+                            result = {
+                                "query": sql_query,
+                                "data": results
+                            }
+                    except Exception as e:
+                        logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
+                        # Fallback to basic response without visualization
+                        result = {
+                            "query": sql_query,
+                            "data": results
+                        }
+                else:
+                    # No data or visualization tool not available - return basic response
+                    if not results:
+                        logger.warning(f"No results returned from FAQ query: id={request_id}")
+                    if not visualization_agent_tool:
+                        logger.warning(f"Visualization tool not available: id={request_id}")
+                    
+                    result = {
+                        "query": sql_query,
+                        "data": results
+                    }
             
             # Return as JSON string
             response_size = len(json.dumps(result))
