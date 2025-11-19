@@ -19,7 +19,8 @@ Supervisor AgentCore Runtime (Direct HTTPS endpoint)
   ↓
 Supervisor Agent (Strands Agent + Claude 3.5 Sonnet)
   ├─ FAQ Path (if question_id provided)
-  │   └─ @tool fetch_faq_data() → FAQ Lambda → DynamoDB + Redshift
+  │   ├─ @tool fetch_faq_data() → FAQ Lambda → DynamoDB + Redshift
+  │   └─ @tool visualization_agent_tool() → Recharts visualization + KPIs + Insights
   └─ Custom Path (if question provided)
       └─ Conversational responses (uses agent's LLM)
 ```
@@ -33,6 +34,11 @@ Supervisor Agent (Strands Agent + Claude 3.5 Sonnet)
   "question": null
 }
 ```
+
+Response includes:
+- `query`: SQL query executed
+- `data`: Query results array
+- `visualization`: Recharts-compatible visualization with KPIs, insights, and recommendations
 
 **Custom Question Path (Future):**
 ```json
@@ -60,7 +66,10 @@ Supervisor Agent (Strands Agent + Claude 3.5 Sonnet)
 - Returns results to agent
 
 ### 3. Specialized Agents (Existing)
-- **Viz Agent** (`agents/viz/`): Visualization generation
+- **Viz Agent** (`agents/viz/`): Visualization generation tool (Recharts-compatible)
+  - Integrated as a tool within Supervisor Agent
+  - Generates charts, KPIs, and insights from query results
+  - Uses pandas, numpy, scipy for data analysis
 - **Metadata Agent** (`agents/metadata/`): Schema discovery
 - **QueryExec Agent** (`agents/queryexec/`): SQL execution
 
@@ -132,14 +141,15 @@ python scripts/seed_dynamodb.py
 
 Use the provided test scripts that handle AWS SigV4 authentication:
 
-**Test FAQ path:**
+**Test FAQ path (with visualization):**
 ```bash
-python test_faq_http.py
+python scripts/test_faq_http.py [question_id]
+# Example: python scripts/test_faq_http.py faq_006
 ```
 
 **Test conversational path:**
 ```bash
-python test_conversational_http.py
+python scripts/test_conversational_http.py
 ```
 
 **Manual testing with AWS CLI:**
@@ -269,7 +279,19 @@ aws ecr describe-images \
 
 3. Check CloudWatch logs for errors:
 ```bash
-aws logs tail /aws/bedrock-agentcore/runtimes/quinstreet_supervisor --follow
+aws logs tail "/aws/bedrock-agentcore/runtimes/quinstreet_supervisor-Oj1amQ252F-DEFAULT" --follow
+```
+
+### Visualization not generating
+
+If visualizations are not being generated, check logs for:
+- Missing dependencies (pandas, numpy, scipy should be in requirements.txt)
+- Import errors for `visualization_agent_tool`
+- Ensure the Docker image includes all dependencies from requirements.txt
+
+Check logs:
+```bash
+aws logs tail "/aws/bedrock-agentcore/runtimes/quinstreet_supervisor-Oj1amQ252F-DEFAULT" --follow | grep -i "visualization\|pandas"
 ```
 
 ### FAQ Lambda errors
@@ -340,10 +362,10 @@ CDK automatically:
 - [x] Supervisor agent with FAQ and conversational paths
 - [x] Direct HTTPS endpoint with AWS SigV4 auth
 - [x] Automated deployment via CDK
+- [x] Integrate Viz agent for automatic visualizations (Recharts-compatible)
 - [ ] Add Cognito authentication layer
 - [ ] Implement custom SQL generation path
-- [ ] Integrate Viz agent for automatic visualizations
-- [ ] Build frontend UI (React + Cloudscape)
+- [ ] Build frontend UI (React + Recharts)
 - [ ] Add monitoring dashboards
 - [ ] Implement conversation memory
 - [ ] Add multi-turn dialogue support

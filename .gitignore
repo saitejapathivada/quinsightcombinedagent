@@ -1,17 +1,120 @@
 # macOS artifacts
 .DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv/
+env.bak/
+venv.bak/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+*.sublime-project
+*.sublime-workspace
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+*.cover
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+*.env
+
+# AWS
+.aws-sam/
+aws-exports.js
+
+# CDK
+cdk.out/
+cdk.context.json
+*.stack.history
+
+# Node.js (for CDK)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+# Note: package-lock.json should be tracked for CDK projects
+
+# Docker
+.dockerignore
+docker-compose.override.yml
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# Test outputs
+test_output.json
+output.json
+sample_*.json
+payload.json
 
 # Legacy infrastructure paths
 infrastructure/
 
-# Root-level Python caches
-**/__pycache__/
-**/*.pyc
-
-# Temporary test/documentation files at root
+# Documentation temp files
 *_GUIDE.md
-sample_*.json
-test_output.json
+*_PLAN.md
 
-# Legacy lambda handlers (if any at root level)
-# lambda/ - Removed to allow quinsight-agentcore/lambda/ to be tracked
+# Secrets and credentials
+secrets/
+*.pem
+*.key
+*.crt
+credentials.json
+config/local.json
