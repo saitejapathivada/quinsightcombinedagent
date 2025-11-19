@@ -142,8 +142,8 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
 
 
 # Load system prompt from file
-# In Docker: /app/strands_agent.py -> /app/prompts/supervisor/system.md
-_prompt_path = Path(__file__).parent / 'prompts' / 'supervisor' / 'system.md'
+# In Docker: /app/agents/supervisor/strands_agent.py -> /app/prompts/supervisor/system.md
+_prompt_path = Path(__file__).parent.parent.parent / 'prompts' / 'supervisor' / 'system.md'
 _system_prompt = ""
 if _prompt_path.exists():
     logger.info(f"Loading system prompt from: {_prompt_path}")

@@ -23,8 +23,8 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 RUN useradd -m -u 1000 bedrock_agentcore
 
 # Copy application code (from build context root)
-COPY agents/supervisor/strands_agent.py .
-COPY prompts/supervisor/ ./prompts/supervisor/
+COPY agents/ ./agents/
+COPY prompts/ ./prompts/
 
 # Switch to non-root user
 USER bedrock_agentcore
@@ -37,5 +37,5 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/ping', timeout=3)" || exit 1
 
 # Run agent WITHOUT OpenTelemetry (for debugging)
-CMD ["python", "strands_agent.py"]
+CMD ["opentelemetry-instrument", "python", "agents/supervisor/strands_agent.py"]
 

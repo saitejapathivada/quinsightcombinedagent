@@ -260,7 +260,7 @@ def handler(event, context):
             architecture=lambda_.Architecture.ARM_64,
             code=lambda_.Code.from_asset(
                 str(Path(__file__).parent.parent.parent / "lambda"),
-                exclude=["*.pyc", "__pycache__", "*.md"]
+                exclude=["*.pyc", "__pycache__", "*.md","list_questions_handler.py"]
             ),
             handler="faq_redshift_handler.lambda_handler",
             timeout=Duration.seconds(60),

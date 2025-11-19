@@ -1,8 +1,16 @@
-# Minimal dependencies (matches AWS sample repo pattern)
+# Dependencies for Supervisor Agent and integrated tools (viz, metadata, queryexec)
 # OpenTelemetry will be installed via Dockerfile: aws-opentelemetry-distro>=0.10.1
 
+# Core Strands Agent Framework
 strands-agents
 strands-agents-tools
-boto3
+
+# AWS Bedrock AgentCore
 bedrock-agentcore
 bedrock-agentcore-starter-toolkit
+
+# AWS SDK
+boto3
+
+# Data validation (required by viz agent schema and structured outputs)
+pydantic>=2.0.0
