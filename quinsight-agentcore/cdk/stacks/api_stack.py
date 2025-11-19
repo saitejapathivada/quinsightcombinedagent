@@ -121,8 +121,8 @@ class QuinstreetAPIStack(Stack):
             ]
         )
 
-        # OPTIONS for CORS preflight (already handled by default_cors_preflight_options)
-        questions_resource.add_method("OPTIONS")
+        # OPTIONS for CORS preflight is automatically handled by default_cors_preflight_options above
+        # No need to manually add OPTIONS method
 
         # ========================================
         # Outputs
