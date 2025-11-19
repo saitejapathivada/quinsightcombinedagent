@@ -14,3 +14,8 @@ boto3
 
 # Data validation (required by viz agent schema and structured outputs)
 pydantic>=2.0.0
+
+# Data analysis (required by viz agent heuristics)
+pandas>=2.0.0
+numpy>=1.24.0
+scipy>=1.10.0
