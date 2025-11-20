@@ -237,7 +237,7 @@ async def handler(payload: Dict[str, Any]):
     }
     
     Yields:
-        Structured JSON response as text stream
+        Dict[str, Any] - Response dictionary (BedrockAgentCoreApp handles JSON encoding)
     """
     request_start = time.time()
     request_id = f"req-{int(request_start * 1000)}"
@@ -337,11 +337,11 @@ async def handler(payload: Dict[str, Any]):
                         "data": results
                     }
             
-            # Return as JSON string
+            # Return as dict (BedrockAgentCoreApp will handle JSON encoding)
             response_size = len(json.dumps(result))
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=faq, duration={total_duration:.2f}s, response_size={response_size} bytes")
-            yield json.dumps(result)
+            yield result
             
         elif question:
             # Non-FAQ Path - Use agent to respond to question
@@ -373,7 +373,7 @@ async def handler(payload: Dict[str, Any]):
             
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s")
-            yield json.dumps(result)
+            yield result
         else:
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
             result = {
@@ -384,7 +384,7 @@ async def handler(payload: Dict[str, Any]):
             
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
-            yield json.dumps(result)
+            yield result
         
     except Exception as e:
         total_duration = time.time() - request_start
@@ -394,7 +394,7 @@ async def handler(payload: Dict[str, Any]):
             "data": [],
             "error": f"Supervisor agent error: {str(e)}"
         }
-        yield json.dumps(result)
+        yield result
 
 
 
