@@ -11,6 +11,8 @@ This is the main application stack.
 Based on: https://github.com/aws-samples/sample-amazon-bedrock-agentcore-fullstack-webapp
 """
 
+import json
+import base64
 from pathlib import Path
 from aws_cdk import (
     Stack,
@@ -27,7 +29,9 @@ from aws_cdk import (
     aws_bedrockagentcore as bedrockagentcore,
     aws_s3 as s3,
     aws_s3_deployment as s3deploy,
+    aws_ec2 as ec2,
     custom_resources as cr,
+    BundlingOptions,
 )
 from constructs import Construct
 
@@ -43,6 +47,24 @@ class AgentCoreRuntimeStack(Stack):
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
+        
+        # ========================================
+        # Load Configuration from env/dev.json
+        # ========================================
+        config_path = Path(__file__).parent.parent.parent / "env" / "dev.json"
+        with open(config_path, 'r', encoding='utf-8') as f:
+            config = json.load(f)
+        
+        redshift_config = config.get("redshift", {})
+        vpc_config = config.get("vpc", {})
+        
+        # Decode password if it's Base64 encoded
+        redshift_password = redshift_config.get("password", "")
+        if redshift_config.get("password_encoded", False):
+            try:
+                redshift_password = base64.b64decode(redshift_password).decode('utf-8')
+            except Exception as e:
+                raise ValueError(f"Failed to decode Base64 encoded password: {str(e)}")
         
         # ========================================
         # Agent Source Code Asset & Build Trigger
@@ -250,8 +272,56 @@ def handler(event, context):
         )
 
         # ========================================
+        # VPC Configuration for Redshift Access
+        # ========================================
+        vpc_id = vpc_config.get("vpc_id")
+        subnet_ids = vpc_config.get("subnet_ids", [])
+        
+        vpc = None
+        subnets = []
+        lambda_security_group = None
+        
+        if vpc_id and subnet_ids:
+            # Look up existing VPC (requires account/region to be set)
+            # This will work during deployment but may fail during synth in some cases
+            vpc = ec2.Vpc.from_lookup(
+                self,
+                "RedshiftVPC",
+                vpc_id=vpc_id,
+            )
+            
+            # Import subnets by ID
+            subnets = [
+                ec2.Subnet.from_subnet_id(self, f"Subnet{i}", subnet_id)
+                for i, subnet_id in enumerate(subnet_ids)
+            ]
+            
+            # Create security group for Lambda to access Redshift
+            lambda_security_group = ec2.SecurityGroup(
+                self,
+                "FAQLambdaSecurityGroup",
+                vpc=vpc,
+                description="Security group for FAQ Lambda to access Redshift",
+                allow_all_outbound=True,  # Allow outbound connections to Redshift
+            )
+            
+            # Output security group ID for manual configuration of Redshift security group
+            CfnOutput(
+                self,
+                "LambdaSecurityGroupId",
+                value=lambda_security_group.security_group_id,
+                description="Security Group ID for FAQ Lambda - add inbound rule in Redshift security group to allow traffic from this SG on port 5439",
+                export_name="FAQLambdaSecurityGroupId",
+            )
+
+        # ========================================
         # FAQ Lambda Function (Tool for Supervisor)
         # ========================================
+        # Note: Lambda needs redshift_connector, but boto3 is already in Lambda runtime
+        # We'll deploy the Lambda without bundling first, then add a layer separately
+        # This avoids requiring Docker during CDK deployment
+        lambda_code_path = Path(__file__).parent.parent.parent / "lambda"
+        
         faq_lambda = lambda_.Function(
             self,
             "FAQLambda",
@@ -259,44 +329,39 @@ def handler(event, context):
             runtime=lambda_.Runtime.PYTHON_3_12,
             architecture=lambda_.Architecture.ARM_64,
             code=lambda_.Code.from_asset(
-                str(Path(__file__).parent.parent.parent / "lambda"),
-                exclude=["*.pyc", "__pycache__", "*.md","list_questions_handler.py"]
+                str(lambda_code_path),
+                exclude=["*.pyc", "__pycache__", "*.md", "list_questions_handler.py"]
             ),
             handler="faq_redshift_handler.lambda_handler",
             timeout=Duration.seconds(60),
             memory_size=512,
             environment={
                 "DYNAMODB_TABLE": self.faq_table.table_name,
-                "REDSHIFT_WORKGROUP": "quinstreet-redshift-serverless-workgroup", 
-                "REDSHIFT_DATABASE": "dev",
+                "REDSHIFT_HOST": redshift_config.get("host", ""),
+                "REDSHIFT_PORT": str(redshift_config.get("port", 5439)),
+                "REDSHIFT_USER": redshift_config.get("user", ""),
+                "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
+                "REDSHIFT_DATABASE": redshift_config.get("database", ""),
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
+            vpc=vpc if vpc_id else None,
+            vpc_subnets=ec2.SubnetSelection(subnets=subnets) if subnets else None,
+            security_groups=[lambda_security_group] if lambda_security_group else None,
+            allow_public_subnet=False,  # Ensure Lambda is in private subnets
+        )
+        
+        # Output instructions for creating Lambda layer manually
+        CfnOutput(
+            self,
+            "RedshiftLayerInstructions",
+            value="To fix 'redshift_connector' import error, create a Lambda layer: mkdir -p python && pip install redshift-connector>=2.0.0 -t python && zip -r layer.zip python && aws lambda publish-layer-version --layer-name redshift-connector --zip-file fileb://layer.zip --compatible-runtimes python3.12 --compatible-architectures arm64",
+            description="Command to create Lambda layer with redshift_connector (run manually, then add layer ARN to Lambda function)",
         )
 
         # Grant permissions to FAQ Lambda
         self.faq_table.grant_read_data(faq_lambda)
         
-        faq_lambda.add_to_role_policy(
-            iam.PolicyStatement(
-                effect=iam.Effect.ALLOW,
-                actions=[
-                    "redshift-data:ExecuteStatement",
-                    "redshift-data:DescribeStatement",
-                    "redshift-data:GetStatementResult",
-                ],
-                resources=["*"],  # TODO: Scope down to specific workgroup
-            )
-        )
-        
-        faq_lambda.add_to_role_policy(
-            iam.PolicyStatement(
-                effect=iam.Effect.ALLOW,
-                actions=[
-                    "redshift-serverless:GetCredentials",
-                ],
-                resources=["*"],  # TODO: Scope down to specific workgroup
-            )
-        )
+        # Note: Removed Redshift Data API permissions as we're using direct connection with psycopg2
 
         # ========================================
         # Bedrock AgentCore Runtime for Supervisor
@@ -318,11 +383,36 @@ def handler(event, context):
             iam.PolicyStatement(
                 sid="InvokeBedrockModels",
                 effect=iam.Effect.ALLOW,
-                actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                actions=[
+                    "bedrock:InvokeModel",
+                    "bedrock:InvokeModelWithResponseStream",
+                    "bedrock:ConverseStream",
+                    "bedrock:Converse",
+                ],
                 resources=[
                     f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
                     f"arn:aws:bedrock:{self.region}::foundation-model/us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+                    f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
                 ],
+            )
+        )
+        
+        # Grant AWS Marketplace permissions for model access (required for some models)
+        # Condition ensures permissions are only used when called via Bedrock
+        agentcore_role.add_to_policy(
+            iam.PolicyStatement(
+                sid="ViewMarketplaceSubscriptions",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "aws-marketplace:ViewSubscriptions",
+                    "aws-marketplace:Subscribe",
+                ],
+                resources=["*"],
+                conditions={
+                    "StringEquals": {
+                        "aws:CalledViaLast": "bedrock.amazonaws.com",
+                    }
+                },
             )
         )
 
@@ -361,6 +451,18 @@ def handler(event, context):
                     "logs:PutLogEvents",
                 ],
                 resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"],
+            )
+        )
+        
+        # Grant X-Ray permissions for tracing
+        agentcore_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "xray:PutTraceSegments",
+                    "xray:PutTelemetryRecords",
+                ],
+                resources=["*"],
             )
         )
 

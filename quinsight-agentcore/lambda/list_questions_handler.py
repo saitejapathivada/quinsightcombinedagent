@@ -77,7 +77,7 @@ def _get_all_questions():
     
     while True:
         scan_kwargs = {
-            "ProjectionExpression": "question_id, question"
+            "ProjectionExpression": "question_id, question_text"
         }
         
         if last_evaluated_key:
@@ -90,7 +90,7 @@ def _get_all_questions():
             items = response.get("Items", [])
             for item in items:
                 question_id = item.get("question_id")
-                question = item.get("question")
+                question = item.get("question_text")
                 
                 if question_id and question:
                     questions.append({
@@ -98,7 +98,7 @@ def _get_all_questions():
                         "question": str(question)
                     })
                 else:
-                    logger.warning("Skipping item with missing question_id or question: %s", item)
+                    logger.warning("Skipping item with missing question_id or question_text: %s", item)
             
             last_evaluated_key = response.get("LastEvaluatedKey")
             if not last_evaluated_key:

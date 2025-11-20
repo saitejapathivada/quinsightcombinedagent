@@ -23,7 +23,10 @@ from stacks.runtime_stack import AgentCoreRuntimeStack
 from stacks.api_stack import QuinstreetAPIStack
 
 # Environment
-env = cdk.Environment(region='us-west-2')
+# Get account ID from AWS credentials
+import subprocess
+account_id = subprocess.check_output(['aws', 'sts', 'get-caller-identity', '--query', 'Account', '--output', 'text']).decode('utf-8').strip()
+env = cdk.Environment(account=account_id, region='us-west-2')
 
 app = cdk.App()
 

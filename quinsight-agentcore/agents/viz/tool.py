@@ -154,7 +154,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 logger.warning("Fewshots file not found in any location - continuing without examples")
             
             _viz_agent_singleton = Agent(
-                model="anthropic.claude-3-5-sonnet-20241022-v2:0",
+                # Using Claude 3.5 Sonnet (June 2024) - older version that doesn't require Marketplace subscription
+                model="anthropic.claude-3-5-sonnet-20240620-v1:0",
                 name="quinsight_viz_agent",
                 description="Visualization Agent - Generates charts and insights from query results",
                 system_prompt=system_prompt

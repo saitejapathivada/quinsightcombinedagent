@@ -18,12 +18,12 @@ sample_faqs = [
         'sql_query': '''
 WITH recent_month AS (
     SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
     DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week_start,
     SUM(COALESCE(revenue, 0)) AS revenue
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE 
     DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = (
         SELECT max_month FROM recent_month
@@ -38,12 +38,12 @@ ORDER BY 1;
         'sql_query': '''
         WITH last_month AS (
     SELECT DATE_TRUNC('month', DATEADD(month, -1, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as last_month
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
     DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week_start,
     SUM(COALESCE(revenue,0)) as revenue
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE COALESCE(be_conversion_created_date,traffic_day) >= (SELECT last_month FROM last_month)
 AND COALESCE(be_conversion_created_date,traffic_day) < DATEADD(month, 1, (SELECT last_month FROM last_month))
 GROUP BY 1
@@ -56,12 +56,12 @@ ORDER BY 1;
         'sql_query': '''
         WITH recent_date AS (
     SELECT DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_week
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
     DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week,
     SUM(COALESCE(revenue,0)) as revenue
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) = (SELECT max_week FROM recent_date)
 GROUP BY 1
 ORDER BY 1;
@@ -75,12 +75,12 @@ ORDER BY 1;
     SELECT 
         DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_week,
         DATE_TRUNC('week', DATEADD(week, -3, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_week
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
     DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week,
     SUM(COALESCE(revenue,0)) as revenue
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN 
     (SELECT min_week FROM date_range) AND 
     (SELECT max_week FROM date_range)
@@ -94,12 +94,12 @@ ORDER BY 1;
         'sql_query': '''
         WITH last_3_months AS (
     SELECT DATE_TRUNC('month', DATEADD(month, -3, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as start_date
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
     DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) as month,
     SUM(COALESCE(revenue,0)) as revenue
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE COALESCE(be_conversion_created_date,traffic_day) >= (SELECT start_date FROM last_3_months)
 AND COALESCE(be_conversion_created_date,traffic_day) < DATEADD(month, 3, (SELECT start_date FROM last_3_months))
 GROUP BY 1
@@ -114,14 +114,14 @@ ORDER BY 1;
     SELECT 
         DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month,
         DATE_TRUNC('month', DATEADD(month, -12, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
     DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) as month,
     SUM(COALESCE(true_inquiry,0)) as inquiries,
     SUM(COALESCE(revenue,0)) as revenue,
     SUM(COALESCE(revenue,0)) / NULLIF(SUM(COALESCE(true_inquiry,0)), 0) as rpi
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN 
     (SELECT min_month FROM date_range) AND 
     (SELECT max_month FROM date_range)
@@ -137,7 +137,7 @@ WITH date_range AS (
     SELECT 
         DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month,
         DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
     CASE 
@@ -147,7 +147,7 @@ SELECT
         ELSE ld_vendor_name 
     END AS vendor_derived,
     SUM(COALESCE(revenue,0)) as revenue
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN 
     (SELECT min_month FROM date_range) AND 
     (SELECT max_month FROM date_range)
@@ -165,20 +165,19 @@ LIMIT 5;
     SELECT 
         DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month,
         DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month
-    FROM quinstreet_finance.quinstreet_financial_data_opt_v4
+    FROM quinsight.bt_pl_summary_13mo_ctas
 )
 SELECT 
-    p.ld_publisher,
-    SUM(COALESCE(f.revenue,0)) as revenue,
-    SUM(COALESCE(f.ppc_cost,0) + COALESCE(f.quad_cpc_commission,0) + COALESCE(f.ld_commission,0)) as media_cost,
-    SUM(COALESCE(f.revenue,0)) - SUM(COALESCE(f.ppc_cost,0) + COALESCE(f.quad_cpc_commission,0) + COALESCE(f.ld_commission,0)) as media_margin
-FROM quinstreet_finance.quinstreet_financial_data_opt_v4 f
-JOIN dev.quinstreet_finance.quinstreet_publisher_data p ON f.ld_publisher = p.ld_publisher
-WHERE DATE_TRUNC('month', COALESCE(f.be_conversion_created_date,f.traffic_day)) BETWEEN 
+    ld_publisher,
+    SUM(COALESCE(revenue,0)) as revenue,
+    SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) as media_cost,
+    SUM(COALESCE(revenue,0)) - SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) as media_margin
+FROM quinsight.bt_pl_summary_13mo_ctas
+WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN 
     (SELECT min_month FROM date_range) AND 
     (SELECT max_month FROM date_range)
 GROUP BY 1
-HAVING SUM(COALESCE(f.revenue,0)) - SUM(COALESCE(f.ppc_cost,0) + COALESCE(f.quad_cpc_commission,0) + COALESCE(f.ld_commission,0)) > 0
+HAVING SUM(COALESCE(revenue,0)) - SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) > 0
 ORDER BY 4 DESC
 LIMIT 5;
         '''

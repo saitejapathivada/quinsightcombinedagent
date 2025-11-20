@@ -78,7 +78,7 @@ else:
         "Hi, what can you help me with?",
         "Can you show me sales data for last quarter?",
         "What analytics capabilities do you have?",
-        "How do I query revenue data?",
+        "How do I query revenue data?"
     ]
     print(f"[INFO] No question provided, testing {len(questions)} default questions")
 

@@ -1,5 +1,18 @@
 {
   "faq_table_name": "quinstreet_FAQ",
-  "redshift_workgroup": "quinstreet-redshift-serverless-workgroup",
-  "redshift_database": "dev"
+  "redshift": {
+    "host": "quinsight-dev.c6v5dx0r0cci.us-west-2.redshift.amazonaws.com",
+    "port": 5439,
+    "user": "quinsightuser",
+    "password": "Q3NiTSEkRlJhM2NRdVpOWUJJI1NCQ0RUb21UMXlWI3M=",
+    "password_encoded": true,
+    "database": "quinsight"
+  },
+  "vpc": {
+    "vpc_id": "vpc-0039ca92d8fdd101b",
+    "subnet_ids": [
+      "subnet-0f002ed2265303372",
+      "subnet-0d9f933331a9dcd9c"
+    ]
+  }
 }

@@ -188,7 +188,8 @@ else:
     logger.warning("Visualization agent tool not available - supervisor will work without visualization capability")
 
 # Initialize BedrockModel and Agent
-model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+# Using Claude 3.5 Sonnet (June 2024) - older version that doesn't require Marketplace subscription
+model_id = "anthropic.claude-3-5-sonnet-20240620-v1:0"
 logger.info(f"Initializing BedrockModel: {model_id}")
 model = BedrockModel(model_id=model_id)
 
