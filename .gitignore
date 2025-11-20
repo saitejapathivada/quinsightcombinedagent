@@ -110,6 +110,22 @@ infrastructure/
 # Documentation temp files
 *_GUIDE.md
 *_PLAN.md
+*_SUMMARY.md
+*_STATUS.md
+*_RESULTS.md
+*_ANALYSIS.md
+*_MESSAGE.md
+*_COMMANDS.md
+*_USAGE.md
+*_WORKING.md
+*_UPDATE*.md
+*_UPDATE*.txt
+*MODELS.md
+*PERMISSIONS.md
+*POLICY.json
+COMPREHENSIVE_*.md
+GAP_*.md
+FIXES_*.md
 
 # Secrets and credentials
 secrets/

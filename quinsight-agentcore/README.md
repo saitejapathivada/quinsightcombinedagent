@@ -17,7 +17,7 @@ User Request (HTTPS POST with AWS SigV4)
   ↓
 Supervisor AgentCore Runtime (Direct HTTPS endpoint)
   ↓
-Supervisor Agent (Strands Agent + Claude 3.5 Sonnet)
+Supervisor Agent (Strands Agent + Claude 3 Sonnet)
   ├─ FAQ Path (if question_id provided)
   │   ├─ @tool fetch_faq_data() → FAQ Lambda → DynamoDB + Redshift
   │   └─ @tool visualization_agent_tool() → Recharts visualization + KPIs + Insights
@@ -56,7 +56,7 @@ Response includes:
 - Entry point for all user interactions
 - Routes to FAQ or custom paths
 - Uses Strands Agent framework
-- Claude 3.5 Sonnet model
+- Claude 3 Sonnet model (anthropic.claude-3-sonnet-20240229-v1:0)
 - ARM64 Docker container
 
 ### 2. FAQ Lambda (`lambda/faq_redshift_handler.py`)

@@ -192,12 +192,12 @@ def seed_table():
     for faq in sample_faqs:
         try:
             table.put_item(Item=faq)
-            print(f"✅ Added: {faq['question_id']} - {faq['question_text']}")
+            print(f"[SUCCESS] Added: {faq['question_id']} - {faq['question_text']}")
         except Exception as e:
-            print(f"❌ Error adding {faq['question_id']}: {str(e)}")
+            print(f"[ERROR] Error adding {faq['question_id']}: {str(e)}")
     
     print("")
-    print("✅ Seeding complete!")
+    print("[SUCCESS] Seeding complete!")
     print(f"Total FAQs: {len(sample_faqs)}")
 
 if __name__ == '__main__':

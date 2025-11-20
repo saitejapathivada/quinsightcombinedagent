@@ -188,10 +188,21 @@ else:
     logger.warning("Visualization agent tool not available - supervisor will work without visualization capability")
 
 # Initialize BedrockModel and Agent
-# Using Claude 3.5 Sonnet (June 2024) - older version that doesn't require Marketplace subscription
-model_id = "anthropic.claude-3-5-sonnet-20240620-v1:0"
-logger.info(f"Initializing BedrockModel: {model_id}")
+# Using Claude 3 Sonnet (February 2024) - original stable model, standard Bedrock (no Marketplace needed)
+# Note: This is the original Claude 3 Sonnet, guaranteed to work without Marketplace subscription
+model_id = "anthropic.claude-3-sonnet-20240229-v1:0"
+
+# Log model ID prominently for verification
+logger.info("=" * 80)
+logger.info(f"SUPERVISOR AGENT STARTING - Bedrock Model: {model_id}")
+logger.info("=" * 80)
+import os
+if os.getenv("IMAGE_VERSION"):
+    logger.info(f"Docker Image Version: {os.getenv('IMAGE_VERSION')}")
+logger.info("=" * 80)
+
 model = BedrockModel(model_id=model_id)
+logger.info(f"BedrockModel initialized successfully with model_id: {model_id}")
 
 logger.info(f"Initializing Supervisor Agent with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
 supervisor_agent = Agent(
