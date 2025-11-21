@@ -27,6 +27,19 @@ wheels/
 .installed.cfg
 *.egg
 
+# Python cache and build artifacts
+*.pyc
+*.pyo
+*.pyd
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.hypothesis/
+
 # Virtual environments
 venv/
 env/
@@ -80,12 +93,11 @@ cdk.out/
 cdk.context.json
 *.stack.history
 
-# Node.js (for CDK)
+# Node.js (for CDK CLI only - installed globally, not in project)
 node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-# Note: package-lock.json should be tracked for CDK projects
 
 # Docker
 .dockerignore

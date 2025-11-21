@@ -1,6 +1,37 @@
 """
-Configuration module for Query Execution Agent.
-Loads settings from environment variables with sensible defaults.
+Configuration Module for Query Execution Agent
+
+This module manages all configuration settings for the Query Execution Agent, loading
+values from environment variables with sensible defaults. Configuration includes AWS
+Bedrock model settings, Redshift connection details, query execution parameters, and
+feature flags.
+
+All configuration values can be set via environment variables, with defaults provided
+for development. The module also provides validation and dictionary conversion methods
+for debugging and logging purposes.
+
+Environment Variables:
+    AWS Bedrock:
+        BEDROCK_MODEL_ID: Claude model ID (default: anthropic.claude-3-sonnet-20240229-v1:0)
+        BEDROCK_REGION: AWS region for Bedrock (default: us-west-2)
+    
+    Redshift:
+        REDSHIFT_HOST: Redshift cluster hostname
+        REDSHIFT_PORT: Redshift port (default: 5439)
+        REDSHIFT_USER: Redshift username
+        REDSHIFT_PASSWORD: Redshift password
+        REDSHIFT_DATABASE: Database name
+    
+    Query Execution:
+        MAX_RETRIES: Maximum retry attempts (default: 3)
+        RETRY_DELAY_SECONDS: Delay between retries (default: 1)
+        QUERY_TIMEOUT_SECONDS: Query timeout (default: 300)
+        DEFAULT_MAX_ROWS: Default row limit (default: 5000)
+    
+    Features:
+        ENABLE_QUERY_LOGGING: Enable query logging (default: true)
+        ENABLE_CITATIONS: Enable citations (default: true)
+        ENABLE_VIZ_HINTS: Enable visualization hints (default: true)
 """
 
 import os
@@ -11,7 +42,13 @@ load_dotenv()
 
 
 class Config:
-    """Application configuration loaded from environment variables."""
+    """
+    Application configuration loaded from environment variables.
+    
+    This class provides a centralized location for all configuration settings used
+    throughout the Query Execution Agent. All settings can be overridden via
+    environment variables.
+    """
     
     # Application
     APP_NAME = os.getenv("APP_NAME", "queryexec")

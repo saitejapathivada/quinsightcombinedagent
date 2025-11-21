@@ -1,18 +1,39 @@
 """
-SQL Generation Module (Simplified)
+SQL Generation Module
 
-Converts natural language questions into SQL queries using AWS Bedrock Claude 3 Sonnet.
-Accepts pre-validated input from Metadata & Semantics Agent.
+This module converts natural language questions into SQL queries using the QueryExec
+Agent instance (true "Agent as Tool" pattern). The Agent uses Claude 3 Sonnet via AWS
+Bedrock and incorporates metadata context (allowed tables, columns, semantic hints)
+to generate accurate SQL queries.
 
-New Architecture (Post Metadata Agent Integration):
-    1. Accept clean, pre-validated JSON from metadata agent
-    2. Extract user_question and semantic_context hints
-    3. Generate SQL using Claude 3 Sonnet
-    4. Return SQL immediately (validation happens after)
-    5. Authorization check runs separately before execution
+Workflow:
+    1. Extract user question and metadata context from payload
+    2. Build enhanced message with allowed tables, columns, and semantic hints
+    3. Invoke QueryExec Agent instance (Agent handles LLM interaction internally)
+    4. Extract SQL from Agent response (handles various response formats)
+    5. Clean SQL output (remove markdown code blocks, extract tables)
+    6. Return generated SQL with metadata for authorization
+
+Key Features:
+    - Uses QueryExec Agent instance created in tool.py (true "Agent as Tool" pattern)
+    - Agent system prompt loaded from files (matching viz agent pattern)
+    - Enhanced message includes per-request metadata context
+    - Incorporates semantic context for improved SQL accuracy
+    - Provides fallback query generation on errors
+    - Extracts table names for audit trail
+
+Architecture:
+    - Agent instance is created in tool.py with singleton pattern
+    - Agent system prompt contains base instructions + few-shot examples
+    - Per-request metadata is passed in enhanced user message
+    - Agent invocation is synchronous (matching viz agent pattern)
+    - Response extraction handles various Agent response formats
+
+The module exports generate_sql() which is called by query_executor.py as part of
+the main query execution workflow.
 
 Author: PTG Team
-Updated: 2025-11-11 (Simplified for Metadata Agent Integration)
+Last Updated: 2025-11-20
 """
 
 import json
@@ -23,75 +44,354 @@ from typing import List, Dict, Any, Optional
 
 from agents.queryexec.config import Config
 
-# ============================================================================
-# Module Constants
-# ============================================================================
-
-# Path to prompt template files
-_GENERATION_SYSTEM_PROMPT_PATH = Path(__file__).parent.parent.parent / "prompts" / "queryexec" / "system.md"
-_GENERATION_FEWSHOTS_PATH = Path(__file__).parent.parent.parent / "prompts" / "queryexec" / "fewshots.md"
-
 logger = logging.getLogger(__name__)
 
 
 # ============================================================================
-# Prompt Template Management
+# LLM Invocation (Using Agent Pattern - True "Agent as Tool")
 # ============================================================================
 
-def _load_prompt_template() -> str:
-    """Load the SQL generation system prompt template from file."""
+def _get_queryexec_agent():
+    """
+    Get QueryExec Agent instance from tool module.
+    
+    Retrieves the singleton Agent instance created in tool.py using _create_queryexec_agent().
+    The Agent instance is cached using singleton pattern for performance.
+    
+    Returns:
+        Strands Agent instance for SQL generation (true "Agent as Tool" pattern)
+        
+    Raises:
+        ImportError: If tool module cannot be imported
+    """
     try:
-        with open(_GENERATION_SYSTEM_PROMPT_PATH, "r", encoding="utf-8") as f:
-            return f.read()
-    except FileNotFoundError:
-        logger.error(f"Prompt template not found: {_GENERATION_SYSTEM_PROMPT_PATH}")
-        return (
-            "Generate a safe SQL SELECT query for Amazon Redshift.\n"
-            "Only use allowed tables and columns.\n"
-            "Maximum rows: {max_rows}"
-        )
+        from agents.queryexec.tool import _create_queryexec_agent
+        return _create_queryexec_agent()
+    except ImportError:
+        try:
+            from .tool import _create_queryexec_agent
+            return _create_queryexec_agent()
+        except ImportError:
+            logger.warning("Could not import Agent from tool module")
+            return None
+
+
+def _extract_agent_response_text(response: Any) -> str:
+    """
+    Extract text content from Agent response (matching viz agent pattern).
+    
+    Handles various response formats from Strands Agent, following the same
+    pattern as the viz agent for consistency. The Agent response format may vary
+    depending on Strands SDK version and response structure.
+    
+    Response formats handled:
+        - String: Direct text response
+        - Dict: Response with 'content', 'text', or 'message' keys
+        - Object: Response object with attributes (content, text, message)
+        - Nested content blocks: Content arrays with text blocks
+    
+    Args:
+        response: Response from Strands Agent (can be AgentResult, str, dict, object, etc.)
+    
+    Returns:
+        Extracted text content as string (SQL query) with markdown code blocks removed
+    
+    Note:
+        Removes markdown code blocks (```sql ... ```) if present in response.
+        This function matches the extraction pattern used in viz agent for consistency.
+    """
+    # Try different response attribute patterns (matching viz agent pattern)
+    content = None
+    
+    if isinstance(response, str):
+        content = response
+    elif isinstance(response, dict):
+        # Response is already a dict, try to extract content
+        if "content" in response:
+            content = response["content"]
+        elif "text" in response:
+            content = response["text"]
+        elif "message" in response:
+            message = response["message"]
+            if isinstance(message, dict):
+                if "content" in message:
+                    content_list = message["content"]
+                    content = ""
+                    for block in content_list:
+                        if isinstance(block, dict):
+                            content += block.get("text", "")
+                        elif hasattr(block, "text"):
+                            content += block.text
+                elif "text" in message:
+                    content = message["text"]
+            elif hasattr(message, "content"):
+                content_list = message.content
+                content = ""
+                for block in content_list:
+                    if isinstance(block, dict):
+                        content += block.get("text", "")
+                    elif hasattr(block, "text"):
+                        content += block.text
+            elif hasattr(message, "text"):
+                content = message.text
+    elif hasattr(response, "content"):
+        content_list = response.content
+        if isinstance(content_list, list):
+            content = ""
+            for block in content_list:
+                if isinstance(block, dict):
+                    content += block.get("text", "")
+                elif hasattr(block, "text"):
+                    content += block.text
+        else:
+            content = str(content_list)
+    elif hasattr(response, "text"):
+        content = response.text
+    elif hasattr(response, "message"):
+        message = response.message
+        if isinstance(message, str):
+            content = message
+        elif isinstance(message, dict):
+            if "content" in message:
+                content_list = message["content"]
+                content = ""
+                for block in content_list:
+                    if isinstance(block, dict):
+                        content += block.get("text", "")
+                    elif hasattr(block, "text"):
+                        content += block.text
+        elif hasattr(message, "content"):
+            content_list = message.content
+            content = ""
+            for block in content_list:
+                if isinstance(block, dict):
+                    content += block.get("text", "")
+                elif hasattr(block, "text"):
+                    content += block.text
+    
+    # Fallback: convert to string
+    if not content:
+        content = str(response)
+    
+    # Clean up the text
+    if isinstance(content, str):
+        content = content.strip()
+        # Remove markdown code blocks if present
+        import re
+        content = re.sub(r'```sql\s*', '', content)
+        content = re.sub(r'```\s*$', '', content)
+        content = content.strip()
+    
+    return content if isinstance(content, str) else str(content).strip()
+
+
+def _invoke_agent_for_sql(enhanced_message: str) -> str:
+    """
+    Invoke QueryExec Agent for SQL generation (true "Agent as Tool" pattern).
+    
+    This function uses the Strands Agent instance instead of BedrockModel directly,
+    following the same pattern as the viz agent. The Agent invocation is synchronous.
+    
+    Args:
+        enhanced_message: Enhanced message with metadata context and instructions
+    
+    Returns:
+        Generated SQL query as string
+    """
+    agent = _get_queryexec_agent()
+    if not agent:
+        raise ValueError("QueryExec Agent not initialized")
+    
+    try:
+        logger.info("Invoking QueryExec Agent for SQL generation")
+        
+        # Invoke the Agent with enhanced message (Agent handles LLM interaction internally)
+        # Note: Agent invocation is synchronous (matching viz agent pattern)
+        response = agent(enhanced_message)
+        
+        # Extract text content from Agent response
+        response_text = _extract_agent_response_text(response)
+        
+        if not response_text:
+            raise ValueError("Agent returned empty response")
+        
+        logger.info(f"Agent generated {len(response_text)} characters of SQL")
+        return response_text.strip()
+        
     except Exception as e:
-        logger.error(f"Failed to load prompt template: {e}")
+        logger.error(f"Error invoking QueryExec Agent: {e}", exc_info=True)
         raise
 
 
-def _load_fewshot_examples() -> str:
-    """Load few-shot SQL generation examples from file."""
-    try:
-        with open(_GENERATION_FEWSHOTS_PATH, "r", encoding="utf-8") as f:
-            return f.read()
-    except FileNotFoundError:
-        logger.warning(f"Few-shot examples not found: {_GENERATION_FEWSHOTS_PATH}")
-        return ""
-    except Exception as e:
-        logger.warning(f"Failed to load few-shot examples: {e}")
-        return ""
+# ============================================================================
+# SQL Post-Processing
+# ============================================================================
 
-
-def _build_system_prompt(payload: Dict[str, Any]) -> str:
+def _clean_sql_output(raw_sql: str) -> str:
     """
-    Build system prompt from template with metadata context and few-shot examples.
+    Clean up SQL output from Agent response.
+    
+    Removes formatting artifacts that may be present in Agent-generated SQL:
+    - Markdown code blocks (```sql ... ```)
+    - Trailing semicolons
+    - Extra whitespace
     
     Args:
-        payload: Clean input from metadata agent containing:
-            - metadata_context: Allowed tables, columns, semantic hints
-            - execution_context: Query constraints
+        raw_sql: Raw SQL string from Agent response (may include formatting)
     
     Returns:
-        Complete system prompt for Claude (includes few-shot examples)
-    """
-    template = _load_prompt_template()
-    fewshots = _load_fewshot_examples()
+        Cleaned SQL string ready for execution
     
-    # Extract contexts (pre-validated by metadata agent)
-    exec_ctx = payload.get("execution_context", {}) or {}
+    Example:
+        >>> raw = "```sql\\nSELECT * FROM table;\\n```"
+        >>> cleaned = _clean_sql_output(raw)
+        >>> print(cleaned)
+        "SELECT * FROM table"
+    """
+    sql_text = raw_sql.strip()
+    
+    # Remove markdown code blocks
+    if sql_text.startswith("```"):
+        lines = sql_text.split("\n")
+        if len(lines) > 2:
+            sql_text = "\n".join(lines[1:-1]).strip()
+    
+    # Remove trailing semicolon
+    sql_text = sql_text.rstrip(";").strip()
+    
+    return sql_text
+
+
+def _extract_tables_from_sql(sql_text: str) -> List[str]:
+    """
+    Extract table names from FROM and JOIN clauses in SQL query.
+    
+    Uses regex pattern matching to identify table references in SQL statements.
+    Extracts table names from FROM and JOIN clauses for audit trail purposes.
+    
+    Args:
+        sql_text: SQL query string to parse
+    
+    Returns:
+        List of unique table names found in the SQL query
+    
+    Example:
+        >>> sql = "SELECT * FROM vendors v JOIN orders o ON v.id = o.vendor_id"
+        >>> tables = _extract_tables_from_sql(sql)
+        >>> print(tables)
+        ['vendors', 'orders']
+    
+    Note:
+        Pattern matching is case-insensitive. Handles schema-qualified table names
+        (schema.table) but extracts only the table name part.
+    """
+    pattern = r'\b(?:from|join)\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?)\b'
+    tables = re.findall(pattern, sql_text, re.IGNORECASE)
+    return list(set(tables))
+
+
+# ============================================================================
+# Main SQL Generation Function
+# ============================================================================
+
+async def generate_sql(
+    payload: Dict[str, Any], 
+    progress: Optional[List[str]] = None, 
+    prompts: Optional[Dict[str, str]] = None
+) -> Dict[str, Any]:
+    """
+    Generate SQL query from natural language using Claude 3 Sonnet.
+    
+    This function orchestrates the SQL generation process using the true "Agent as Tool"
+    pattern:
+    1. Extracts user question and metadata context from payload
+    2. Builds enhanced message containing allowed tables, columns, and semantic hints
+    3. Invokes QueryExec Agent instance (Strands Agent) which handles LLM interaction
+    4. Extracts SQL query from Agent response (handles various response formats)
+    5. Cleans SQL output (removes markdown code blocks, extracts tables)
+    6. Extracts table names from SQL for audit trail
+    
+    Args:
+        payload: Input payload containing:
+            - user_question: Natural language question to convert to SQL
+            - metadata_context: Dictionary with:
+                - allowed_tables: List of authorized table names/objects
+                - semantic_context: Optional semantic hints (e.g., date ranges)
+            - execution_context: Dictionary with:
+                - max_rows: Maximum number of rows to return
+                - timeout_seconds: Query timeout in seconds
+        
+        progress: Optional list to track execution progress (appended to during execution)
+        
+        prompts: Optional dictionary containing loaded prompts:
+            - generation_system: System prompt template (loaded in tool.py)
+            - generation_fewshots: Few-shot examples (loaded in tool.py)
+    
+    Returns:
+        Dictionary containing:
+            - query: Generated SQL query string
+            - tables_used: List of table names referenced in the SQL
+            - progress: Execution progress log (list of status messages)
+    
+    Raises:
+        ValueError: If user_question is missing or Claude returns empty response
+        RuntimeError: If Claude invocation fails and no fallback is available
+    
+    Example:
+        >>> payload = {
+        ...     "user_question": "Show me top 10 vendors by revenue",
+        ...     "metadata_context": {
+        ...         "allowed_tables": [{"table_name": "vendors", "columns": ["name", "revenue"]}]
+        ...     },
+        ...     "execution_context": {"max_rows": 10}
+        ... }
+        >>> result = await generate_sql(payload)
+        >>> print(result["query"])
+        "SELECT name, revenue FROM vendors ORDER BY revenue DESC LIMIT 10"
+    """
+    progress = progress or []
+    
+    # ========================================================================
+    # STEP 1: EXTRACT INPUT (payload is pre-validated by metadata agent)
+    # ========================================================================
+    
+    progress.append("Extracting query parameters from payload")
+    
+    try:
+        # Extract required fields (input is already validated by metadata agent)
+        user_question = payload.get("user_question", "")
+        if not user_question:
+            raise ValueError("user_question is required in payload")
+        
+        metadata_ctx = payload.get("metadata_context", {})
+        exec_ctx = payload.get("execution_context", {})
+        
+        logger.info(json.dumps({
+            "step": "input_extracted",
+            "user_question_length": len(user_question),
+            "tables_count": len(metadata_ctx.get("allowed_tables", []))
+        }))
+        
+    except Exception as e:
+        logger.error("Input extraction failed: %s", str(e))
+        raise ValueError(f"Invalid input format: {e}")
+    
+    # ========================================================================
+    # STEP 2: BUILD ENHANCED MESSAGE WITH METADATA CONTEXT
+    # ========================================================================
+    
+    progress.append("Building enhanced message with metadata context for Agent")
+    
+    # Build enhanced message containing per-request metadata context
+    # The Agent will use its system prompt (loaded from files) + this enhanced message
+    # This approach allows dynamic metadata per request while keeping base instructions static
+    exec_ctx = exec_ctx or {}
     max_rows = exec_ctx.get("max_rows", Config.DEFAULT_MAX_ROWS)
     
-    metadata_ctx = payload.get("metadata_context", {}) or {}
     allowed_tables = metadata_ctx.get("allowed_tables", [])
     semantic_context = metadata_ctx.get("semantic_context", {})
     
-    # Format allowed tables for prompt
+    # Format allowed tables for message (handles both dict and string formats)
     formatted_tables = []
     for table in allowed_tables:
         if isinstance(table, dict):
@@ -113,224 +413,73 @@ def _build_system_prompt(payload: Dict[str, Any]) -> str:
     
     semantic_list = "\n".join(semantic_items) if semantic_items else "   - No semantic context"
     
-    # Fill template
-    prompt = template.format(
-        max_rows=max_rows,
-        allowed_tables_list=tables_list,
-        allowed_columns_list="   - See table definitions above",
-        domain="data_analytics",
-        semantic_context=semantic_list
-    )
-    
-    # Append few-shot examples if available
-    if fewshots:
-        prompt = prompt + "\n\n=== EXAMPLES FOR REFERENCE ===\n\n" + fewshots
-        logger.info("Added few-shot examples to generation prompt")
-    
-    return prompt
+    # Build enhanced message with all context for Agent
+    # Agent's system prompt contains base instructions, this message adds request-specific context
+    enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
 
+User Question:
+{user_question}
 
-# ============================================================================
-# LLM Invocation
-# ============================================================================
+Allowed Tables:
+{tables_list}
 
-def _get_strands_model():
-    """Get Strands model instance from agent_graph module."""
-    try:
-        from agents.queryexec.agent_graph import sql_generation_model
-        return sql_generation_model
-    except ImportError:
-        logger.warning("Could not import model from agent_graph")
-        return None
+Allowed Columns:
+   - See table definitions above
 
+Semantic Context:
+{semantic_list}
 
-async def _invoke_claude_async(nl_query: str, system_prompt: str) -> str:
-    """
-    Invoke Claude 3 Sonnet via Strands BedrockModel.
-    
-    Args:
-        nl_query: Natural language question from user
-        system_prompt: Complete system prompt with validation rules
-    
-    Returns:
-        Generated SQL query as string
-    """
-    model = _get_strands_model()
-    if not model:
-        raise ValueError("LLM model not initialized")
-    
-    try:
-        logger.info(f"Invoking Claude: {Config.BEDROCK_MODEL_ID}")
-        
-        messages = [
-            {
-                "role": "user",
-                "content": [{"text": nl_query}]
-            }
-        ]
-        
-        # Stream response from Claude
-        response_text = ""
-        
-        async for event in model.stream(messages=messages, system_prompt=system_prompt):
-            # Extract text from Bedrock streaming events
-            if isinstance(event, dict):
-                if 'contentBlockDelta' in event:
-                    content_delta = event['contentBlockDelta']
-                    if isinstance(content_delta, dict) and 'delta' in content_delta:
-                        delta = content_delta['delta']
-                        if isinstance(delta, dict) and 'text' in delta:
-                            response_text += delta['text']
-        
-        if not response_text:
-            raise ValueError("Claude returned empty response")
-        
-        return response_text.strip()
-        
-    except Exception as e:
-        logger.error(f"Error invoking Claude: {e}", exc_info=True)
-        raise
+Constraints:
+   - Maximum rows: {max_rows}
+   - Only SELECT queries allowed
+   - Only use allowed tables and columns
 
+Return ONLY the SQL query - no explanations, no markdown, just the SQL statement."""
 
-# ============================================================================
-# SQL Post-Processing
-# ============================================================================
-
-def _clean_sql_output(raw_sql: str) -> str:
-    """
-    Clean up SQL output from Claude response.
-    
-    Removes markdown code blocks, trailing semicolons, extra whitespace.
-    """
-    sql_text = raw_sql.strip()
-    
-    # Remove markdown code blocks
-    if sql_text.startswith("```"):
-        lines = sql_text.split("\n")
-        if len(lines) > 2:
-            sql_text = "\n".join(lines[1:-1]).strip()
-    
-    # Remove trailing semicolon
-    sql_text = sql_text.rstrip(";").strip()
-    
-    return sql_text
-
-
-def _extract_tables_from_sql(sql_text: str) -> List[str]:
-    """Extract table names from FROM and JOIN clauses."""
-    pattern = r'\b(?:from|join)\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?)\b'
-    tables = re.findall(pattern, sql_text, re.IGNORECASE)
-    return list(set(tables))
-
-
-# ============================================================================
-# Main SQL Generation Function
-# ============================================================================
-
-async def generate_sql(payload: Dict[str, Any], progress: Optional[List[str]] = None) -> Dict[str, Any]:
-    """
-    Generate SQL query from natural language using Claude 3 Sonnet.
-    
-    NEW SIMPLIFIED FLOW (Post Metadata Agent Integration):
-    1. Accept pre-validated input from metadata agent
-    2. Extract user_question and semantic_context
-    3. Build prompt with semantic hints
-    4. Invoke Claude to generate SQL
-    5. Return SQL immediately (validation happens separately)
-    
-    Args:
-        payload: Clean input from metadata agent:
-            {
-                "user_question": "Show me top vendors...",
-                "execution_context": {"max_rows": 100, "timeout_seconds": 300},
-                "metadata_context": {
-                    "allowed_tables": [...],
-                    "semantic_context": {...}
-                }
-            }
-        
-        progress: Optional list to track execution progress
-    
-    Returns:
-        Dictionary containing:
-            - query: Generated SQL query
-            - tables_used: List of tables referenced in SQL
-            - progress: Execution progress log
-    """
-    progress = progress or []
-    
-    # ========================================================================
-    # STEP 1: EXTRACT INPUT (No complex parsing needed)
-    # ========================================================================
-    
-    progress.append("Extracting query parameters from metadata agent")
-    
-    try:
-        # Simple extraction - input is already validated by metadata agent
-        user_question = payload.get("user_question", "")
-        if not user_question:
-            raise ValueError("user_question is required")
-        
-        metadata_ctx = payload.get("metadata_context", {})
-        exec_ctx = payload.get("execution_context", {})
-        
-        logger.info(json.dumps({
-            "step": "input_extracted",
-            "user_question_length": len(user_question),
-            "tables_count": len(metadata_ctx.get("allowed_tables", []))
-        }))
-        
-    except Exception as e:
-        logger.error(f"Input extraction failed: {e}")
-        raise ValueError(f"Invalid input format: {e}")
-    
-    # ========================================================================
-    # STEP 2: BUILD PROMPT WITH SEMANTIC HINTS
-    # ========================================================================
-    
-    progress.append("Building prompt with semantic context from metadata agent")
-    
-    system_prompt = _build_system_prompt(payload)
-    
     logger.info(json.dumps({
-        "step": "prompt_built",
+        "step": "enhanced_message_built",
         "model": Config.BEDROCK_MODEL_ID,
-        "semantic_hints": len(metadata_ctx.get("semantic_context", {}))
+        "semantic_hints": len(metadata_ctx.get("semantic_context", {})),
+        "tables_count": len(allowed_tables)
     }))
     
     # ========================================================================
-    # STEP 3: INVOKE CLAUDE TO GENERATE SQL
+    # STEP 3: INVOKE AGENT TO GENERATE SQL (True "Agent as Tool" pattern)
     # ========================================================================
     
-    progress.append("Invoking Claude 3 Sonnet for SQL generation")
+    progress.append("Invoking QueryExec Agent instance for SQL generation")
     
     try:
-        raw_sql = await _invoke_claude_async(user_question, system_prompt)
+        # Invoke Agent synchronously (Agent handles LLM interaction internally via Bedrock)
+        # The Agent uses its system prompt + the enhanced message to generate SQL
+        raw_sql = _invoke_agent_for_sql(enhanced_message)
         if not raw_sql:
-            raise ValueError("Claude returned empty response")
+            raise ValueError("Agent returned empty response")
         
-        progress.append(f"Claude generated {len(raw_sql)} chars of SQL")
+        progress.append(f"Agent generated {len(raw_sql)} characters of SQL")
         
     except Exception as e:
-        logger.error(f"Claude invocation failed: {e}", exc_info=True)
-        # Generate fallback query if Claude fails
+        # Agent invocation failed - generate fallback query if possible
+        logger.error("Agent invocation failed: %s", str(e), exc_info=True)
         allowed_tables = metadata_ctx.get("allowed_tables", [])
         if allowed_tables:
+            # Generate simple fallback query as last resort
             first_table = allowed_tables[0]
             table_name = first_table.get("table_name") if isinstance(first_table, dict) else str(first_table)
             max_rows = exec_ctx.get("max_rows", Config.DEFAULT_MAX_ROWS)
             raw_sql = f"SELECT * FROM {table_name} LIMIT {max_rows}"
-            progress.append("Using fallback query due to Claude error")
+            progress.append("Using fallback query due to Agent error")
+            logger.warning("Using fallback query: %s", raw_sql)
         else:
             raise ValueError(f"SQL generation failed and no fallback available: {e}")
     
-    # Clean up SQL output
+    # Clean SQL output (remove markdown code blocks, trailing semicolons, etc.)
     sql_text = _clean_sql_output(raw_sql)
     
-    # Extract tables used (for audit trail)
+    # Extract table names from SQL for audit trail (regex-based extraction)
     tables_used = _extract_tables_from_sql(sql_text)
     
-    progress.append("SQL generation completed")
+    progress.append("SQL generation completed successfully")
     
     logger.info(json.dumps({
         "step": "sql_generated",

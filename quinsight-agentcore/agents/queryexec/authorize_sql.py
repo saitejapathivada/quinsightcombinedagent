@@ -1,29 +1,38 @@
 """
-SQL Authorization Module (Hybrid Approach)
+SQL Authorization Module
 
-Validates generated SQL using BOTH Python rules and Claude LLM validation.
-This runs AFTER SQL generation to check if the query should be executed.
+This module validates generated SQL queries using a hybrid approach that combines
+fast Python-based security checks with LLM-powered semantic validation.
 
-HYBRID VALIDATION APPROACH:
-    1. Fast Python Validation (Security Gate - <1ms)
-       - Keywords check, SELECT-only, table/column allowlist
+Hybrid Validation Approach:
+    1. Python Validation (Security Gate - <1ms):
+       - Fast keyword checking (blocks dangerous operations)
+       - SELECT-only enforcement
+       - Table/column allowlist validation
        - Fails fast on obvious security violations
     
-    2. Claude LLM Validation (Semantic Check - ~1-2s)
-       - Intent matching: Does SQL answer the question?
+    2. LLM Validation (Semantic Check - ~1-2s):
+       - Intent matching: Does the SQL answer the user's question?
        - Logical correctness: Are JOINs, WHERE clauses correct?
-       - Business logic: Does it make sense semantically?
+       - Business logic validation: Does it make semantic sense?
 
 Authorization Rules:
-    1. Only SELECT queries allowed
+    1. Only SELECT queries are allowed (no DML/DDL operations)
     2. Only tables in allowed_tables can be accessed
-    3. Only columns in allowed_columns can be used (if specified)
-    4. No dangerous SQL operations (DROP, DELETE, etc.)
-    5. SQL must semantically match user's intent
+    3. Only columns in allowed_columns can be used (if column restrictions specified)
+    4. No dangerous SQL operations (DROP, DELETE, UPDATE, INSERT, etc.)
+    5. SQL must semantically match user's intent (validated by LLM)
+
+The module exports authorize_sql_hybrid() which is the recommended function for
+production use, combining both Python and LLM validation for comprehensive security.
+
+Architecture:
+    - SQLAuthorizer class: Fast Python-based security validation
+    - validate_sql_with_llm(): LLM-based semantic validation using Claude
+    - authorize_sql_hybrid(): Combines both approaches for maximum security
 
 Author: PTG Team
-Created: 2025-11-11
-Updated: 2025-11-11 (Added LLM validation)
+Last Updated: 2025-11-20
 """
 
 import json
@@ -33,10 +42,6 @@ from pathlib import Path
 from typing import Dict, Any, List, Set, Optional
 
 logger = logging.getLogger(__name__)
-
-# Path to validation prompt files
-_VALIDATION_SYSTEM_PROMPT_PATH = Path(__file__).parent.parent.parent / "prompts" / "queryexec" / "validation_system.md"
-_VALIDATION_FEWSHOTS_PATH = Path(__file__).parent.parent.parent / "prompts" / "queryexec" / "validation_fewshots.md"
 
 
 # ============================================================================
@@ -287,38 +292,12 @@ class SQLAuthorizer:
 # LLM-Based Validation
 # ============================================================================
 
-def _load_validation_prompt() -> str:
-    """Load the SQL validation system prompt template from file."""
-    try:
-        with open(_VALIDATION_SYSTEM_PROMPT_PATH, "r", encoding="utf-8") as f:
-            return f.read()
-    except FileNotFoundError:
-        logger.error(f"Validation prompt not found: {_VALIDATION_SYSTEM_PROMPT_PATH}")
-        # Return minimal fallback prompt
-        return (
-            "Validate the SQL query against the user's question and authorized tables.\n"
-            "Respond with JSON: {{\"authorized\": true/false, \"authorization_message\": \"...\"}}"
-        )
-
-
-def _load_validation_fewshots() -> str:
-    """Load few-shot validation examples from file."""
-    try:
-        with open(_VALIDATION_FEWSHOTS_PATH, "r", encoding="utf-8") as f:
-            return f.read()
-    except FileNotFoundError:
-        logger.warning(f"Validation few-shots not found: {_VALIDATION_FEWSHOTS_PATH}")
-        return ""
-    except Exception as e:
-        logger.warning(f"Failed to load validation few-shots: {e}")
-        return ""
-
-
 def _build_validation_prompt(
     sql_query: str,
     user_question: str,
     metadata_context: Dict[str, Any],
-    execution_context: Dict[str, Any]
+    execution_context: Dict[str, Any],
+    prompts: Optional[Dict[str, str]] = None
 ) -> str:
     """
     Build validation prompt for Claude.
@@ -328,11 +307,31 @@ def _build_validation_prompt(
         user_question: Original user question
         metadata_context: Metadata with allowed tables/columns
         execution_context: Execution constraints
+        prompts: Optional dict containing loaded prompts:
+            - validation_system: System prompt template
+            - validation_fewshots: Few-shot examples
     
     Returns:
         Complete validation prompt
     """
-    template = _load_validation_prompt()
+    # Use prompts passed from tool.py (loaded there to match viz pattern)
+    if prompts:
+        template = prompts.get("validation_system", "")
+        fewshots = prompts.get("validation_fewshots", "")
+    else:
+        # Fallback for backward compatibility (should not happen in normal flow)
+        logger.warning("No prompts provided, using fallback")
+        template = (
+            "Validate the SQL query against the user's question and authorized tables.\n"
+            "Respond with JSON: {{\"authorized\": true/false, \"authorization_message\": \"...\"}}\n"
+            "User question: {user_question}\n"
+            "SQL query: {sql_query}\n"
+            "Allowed tables:\n{allowed_tables_list}\n"
+            "Allowed columns:\n{allowed_columns_list}\n"
+            "Semantic context:\n{semantic_context}\n"
+            "Max rows: {max_rows}\n"
+        )
+        fewshots = ""
     
     # Extract contexts
     allowed_tables = metadata_context.get("allowed_tables", [])
@@ -373,19 +372,21 @@ def _build_validation_prompt(
         max_rows=max_rows
     )
     
-    # Note: Few-shot examples are already referenced in validation_system.txt
-    # They don't need to be appended as they're mentioned in the prompt
+    # Append few-shot examples if available
+    if fewshots:
+        prompt = prompt + "\n\n=== EXAMPLES FOR REFERENCE ===\n\n" + fewshots
+        logger.info("Added few-shot examples to validation prompt")
     
     return prompt
 
 
 def _get_strands_model():
-    """Get Strands model instance from agent_graph module."""
+    """Get Strands model instance from query_executor module."""
     try:
-        from agents.queryexec.agent_graph import sql_generation_model
+        from agents.queryexec.query_executor import sql_generation_model
         return sql_generation_model
     except ImportError:
-        logger.warning("Could not import model from agent_graph")
+        logger.warning("Could not import model from query_executor")
         return None
 
 
@@ -393,7 +394,8 @@ async def validate_sql_with_llm(
     sql_query: str,
     user_question: str,
     metadata_context: Dict[str, Any],
-    execution_context: Dict[str, Any] = None
+    execution_context: Dict[str, Any] = None,
+    prompts: Optional[Dict[str, str]] = None
 ) -> Dict[str, Any]:
     """
     Validate SQL query using Claude LLM for semantic and security analysis.
@@ -425,7 +427,8 @@ async def validate_sql_with_llm(
             sql_query=sql_query,
             user_question=user_question,
             metadata_context=metadata_context,
-            execution_context=execution_context
+            execution_context=execution_context,
+            prompts=prompts
         )
         
         # Get model
@@ -589,7 +592,8 @@ async def authorize_sql_hybrid(
     sql_query: str,
     user_question: str,
     metadata_context: Dict[str, Any],
-    execution_context: Dict[str, Any] = None
+    execution_context: Dict[str, Any] = None,
+    prompts: Optional[Dict[str, str]] = None
 ) -> Dict[str, Any]:
     """
     HYBRID SQL authorization: Python (fast security) + Claude (semantic validation).
@@ -666,7 +670,8 @@ async def authorize_sql_hybrid(
         sql_query=sql_query,
         user_question=user_question,
         metadata_context=metadata_context,
-        execution_context=execution_context
+        execution_context=execution_context,
+        prompts=prompts
     )
     
     # Combine results

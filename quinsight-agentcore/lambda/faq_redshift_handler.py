@@ -29,7 +29,18 @@ import json
 import logging
 
 import boto3
-import redshift_connector
+
+# Import shared Redshift module for consistent database access
+try:
+    from shared.redshift import execute_query
+except ImportError:
+    # Fallback for Lambda deployment environment
+    import sys
+    from pathlib import Path
+    # Add quinsight-agentcore to path if needed
+    if 'quinsight-agentcore' not in str(Path(__file__).parent):
+        sys.path.insert(0, str(Path(__file__).parent.parent))
+    from shared.redshift import execute_query
 
 # AWS clients
 _dynamodb = boto3.resource("dynamodb", region_name="us-west-2")
@@ -39,11 +50,7 @@ logger.setLevel(logging.INFO)
 
 # Environment variables
 FAQ_TABLE_NAME = os.getenv("DYNAMODB_TABLE", "quinstreet_FAQ")
-REDSHIFT_HOST = os.getenv("REDSHIFT_HOST", "")
-REDSHIFT_PORT = int(os.getenv("REDSHIFT_PORT", "5439"))
-REDSHIFT_USER = os.getenv("REDSHIFT_USER", "")
-REDSHIFT_PASSWORD = os.getenv("REDSHIFT_PASSWORD", "")
-REDSHIFT_DATABASE = os.getenv("REDSHIFT_DATABASE", "")
+# Note: Redshift connection details are now loaded by shared.redshift module
 
 _faq_table = _dynamodb.Table(FAQ_TABLE_NAME)
 
@@ -87,9 +94,9 @@ def lambda_handler(event, context):
             sql_query,
         )
         
-        # Step 2: Execute SQL on Redshift
+        # Step 2: Execute SQL on Redshift using shared module
         logger.info("Executing SQL on Redshift for question_id=%s", question_id)
-        rows = _run_redshift_query(sql_query)
+        rows = execute_query(sql_query)
         
         if not rows:
             logger.info(
@@ -153,80 +160,5 @@ def _get_sql_query(question_id):
     return item.get("sql_query") if item else None
 
 
-def _run_redshift_query(sql):
-    """
-    Execute SQL query on Redshift provisioned cluster using direct connection (redshift_connector).
-    
-    Handles:
-        - Direct database connection using AWS's official Redshift connector
-        - Query execution and result fetching
-        - Automatic conversion to Python dictionaries
-        
-    Args:
-        sql: SQL query string to execute
-        
-    Returns:
-        List of dictionaries representing result rows (empty list if no results)
-        
-    Raises:
-        redshift_connector.Error: If database connection or query execution fails
-    """
-    if not all([REDSHIFT_HOST, REDSHIFT_USER, REDSHIFT_PASSWORD, REDSHIFT_DATABASE]):
-        raise ValueError("Redshift connection details are missing from environment variables")
-    
-    conn = None
-    try:
-        logger.info("Connecting to Redshift: %s:%s/%s", REDSHIFT_HOST, REDSHIFT_PORT, REDSHIFT_DATABASE)
-        conn = redshift_connector.connect(
-            host=REDSHIFT_HOST,
-            port=REDSHIFT_PORT,
-            database=REDSHIFT_DATABASE,
-            user=REDSHIFT_USER,
-            password=REDSHIFT_PASSWORD,
-        )
-        
-        # Create cursor with dictionary output
-        cursor = conn.cursor()
-        
-        # Set search_path to include quinsight schema for easier querying
-        logger.info("Setting search_path to quinsight, public")
-        cursor.execute("SET search_path TO quinsight, public;")
-        
-        logger.info("Executing SQL query")
-        cursor.execute(sql)
-        
-        # Fetch all results
-        rows = cursor.fetchall()
-        
-        # Get column names from cursor description
-        column_names = [desc[0] for desc in cursor.description] if cursor.description else []
-        
-        # Convert rows to dictionaries and serialize datetime objects to strings
-        result = []
-        for row in rows:
-            row_dict = {}
-            for col_name, col_value in zip(column_names, row):
-                # Convert datetime/date objects to ISO format strings for JSON serialization
-                if hasattr(col_value, 'isoformat'):
-                    row_dict[col_name] = col_value.isoformat()
-                elif col_value is None:
-                    row_dict[col_name] = None
-                else:
-                    row_dict[col_name] = col_value
-            result.append(row_dict)
-        
-        logger.info("Query executed successfully, returned %d rows", len(result))
-        return result
-        
-    except redshift_connector.Error as e:
-        logger.error("Redshift database error: %s", str(e))
-        raise RuntimeError(f"Redshift query failed: {str(e)}")
-    except Exception as e:
-        logger.error("Unexpected error executing Redshift query: %s", str(e))
-        raise
-    finally:
-        if conn:
-            conn.close()
-            logger.info("Redshift connection closed")
 
 
