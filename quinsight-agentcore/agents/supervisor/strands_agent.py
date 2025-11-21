@@ -36,6 +36,13 @@ except ImportError as e:
     logging.warning(f"Failed to import visualization_agent_tool: {e}")
     visualization_agent_tool = None
 
+# Import query execution agent tool
+try:
+    from agents.queryexec import query_exec_agent_tool
+except ImportError as e:
+    logging.warning(f"Failed to import query_exec_agent_tool: {e}")
+    query_exec_agent_tool = None
+
 # Configure logging to output to stdout (for CloudWatch)
 logging.basicConfig(
     level=logging.INFO,
@@ -72,7 +79,7 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
     
     This tool invokes a Lambda function that:
     1. Retrieves SQL template from DynamoDB using question_id
-    2. Executes SQL query on Redshift Serverless
+    2. Executes SQL query on Redshift provisioned cluster
     3. Returns only query and data (no visualization)
     
     Args:
@@ -169,14 +176,23 @@ Available Tools:
    - Use when: You have SQL query results that need visualization
    - Returns: JSON string with {"query": str, "result": List[Dict], "visualization": Dict}
 
+3. query_exec_agent_tool: Generate SQL from natural language and execute on Redshift
+   - Use when: User asks a natural language question about data (when question_id is NOT provided)
+   - Args: user_question (required), metadata_context (optional), execution_context (optional)
+   - Returns: JSON string with query execution results including SQL, data, and status
+
 Workflow for FAQ Path:
 1. When question_id is provided:
    - Call fetch_faq_data(question_id) to get SQL query and results
    - If results are returned successfully, call visualization_agent_tool(sql_query, results, {"question_id": question_id})
    - Return the visualization response
 
-For custom questions (question provided):
-- Return: {"query": null, "data": [], "message": "Coming soon"}
+Workflow for Custom Data Questions:
+1. When question is provided (without question_id):
+   - Call query_exec_agent_tool(user_question=question, metadata_context={...}, execution_context={...})
+   - The tool will generate SQL, authorize it, and execute if authorized
+   - Optionally call visualization_agent_tool if visualization is needed
+   - Return the structured response with query results
 """
 
 # Collect tools list
@@ -186,6 +202,13 @@ if visualization_agent_tool:
     logger.info("Visualization agent tool added to supervisor tools")
 else:
     logger.warning("Visualization agent tool not available - supervisor will work without visualization capability")
+
+# Query execution agent tool - activated
+if query_exec_agent_tool:
+    _tools.append(query_exec_agent_tool)
+    logger.info("Query execution agent tool added to supervisor tools")
+else:
+    logger.warning("Query execution agent tool not available - supervisor will work without query execution capability")
 
 # Initialize BedrockModel and Agent
 # Using Claude 3 Sonnet (February 2024) - original stable model, standard Bedrock (no Marketplace needed)
