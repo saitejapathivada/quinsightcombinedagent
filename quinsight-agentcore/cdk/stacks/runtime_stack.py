@@ -87,20 +87,40 @@ class AgentCoreRuntimeStack(Stack):
                 s3deploy.Source.asset(
                     agent_source_path,
                     exclude=[
-                        # Exclude CDK and build artifacts
+                        # Exclude CDK and build artifacts (use absolute patterns)
+                        "cdk",
                         "cdk/**",
+                        "cdk.out",
                         "cdk.out/**",
+                        "**/cdk/**",
+                        "**/cdk.out/**",
+                        ".git",
                         ".git/**",
+                        ".venv",
                         ".venv/**",
+                        "venv",
                         "venv/**",
+                        "__pycache__",
                         "__pycache__/**",
+                        "**/__pycache__/**",
                         "*.pyc",
+                        "**/*.pyc",
+                        ".pytest_cache",
                         ".pytest_cache/**",
+                        "node_modules",
                         "node_modules/**",
+                        "**/node_modules/**",
+                        "*.egg-info",
                         "*.egg-info/**",
+                        "**/*.egg-info/**",
                         
                         # Exclude test files
                         "test_*.py",
+                        "**/test_*.py",
+                        
+                        # Exclude large cache files
+                        "**/.cache/**",
+                        ".cache/**",
                         
                         # Everything else is included:
                         # - agents/** (all agents)
@@ -114,6 +134,7 @@ class AgentCoreRuntimeStack(Stack):
             destination_bucket=source_bucket,
             destination_key_prefix="",  # Root of bucket
             prune=False,  # Keep previous versions
+            memory_limit=512,  # Increase memory to handle larger uploads
         )
         
         # Compute a hash from the source directory mtime to detect changes

@@ -10,7 +10,11 @@ bedrock-agentcore
 bedrock-agentcore-starter-toolkit
 
 # AWS SDK
-boto3
+boto3>=1.26.0
+
+# AWS CDK Dependencies (for infrastructure deployment)
+aws-cdk-lib>=2.0.0
+constructs>=10.0.0
 
 # Data validation (required by viz agent schema and structured outputs)
 pydantic>=2.0.0

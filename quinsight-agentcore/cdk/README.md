@@ -62,15 +62,18 @@ export AWS_DEFAULT_REGION="us-west-2"
 If you prefer to deploy manually:
 
 ```bash
-# Navigate to CDK directory
-cd quinsight-agentcore/cdk
+# Navigate to project root
+cd quinsight-agentcore
 
 # Create and activate virtual environment
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Install dependencies
+# Install dependencies (includes CDK dependencies)
 pip install -r requirements.txt
+
+# Navigate to CDK directory
+cd cdk
 
 # Bootstrap CDK (first time only)
 cdk bootstrap aws://651706758254/us-west-2
