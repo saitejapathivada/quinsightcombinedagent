@@ -44,8 +44,43 @@ USE_EXTENDED_THINKING_API = os.getenv('USE_EXTENDED_THINKING_API', 'false').lowe
 CLAUDE_MODEL_ID = os.getenv('CLAUDE_MODEL_ID', 'anthropic.claude-3-sonnet-20240229-v1:0')
 BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
 
+# Constants (only for values used multiple times or in function defaults)
+MAX_THINKING_LENGTH_RESPONSE = 1000  # Max length for thinking in API response (to avoid token limits)
+MAX_LOG_RESPONSE_LENGTH = 50000  # Max length for raw response in logs
+MAX_ERROR_PREVIEW_LENGTH = 2000  # Max length for error response previews
+
 # Singleton agent instance for performance optimization
 _viz_agent_singleton = None
+
+
+def _load_file_from_paths(filename: str, base_paths: List[Path]) -> Optional[str]:
+    """
+    Load a file by trying multiple paths.
+    
+    Tries each path in order and returns the content of the first file found.
+    This is used for loading prompts, fewshots, and other configuration files
+    that may be in different locations (Docker container, local development, etc.).
+    
+    Args:
+        filename: Name of the file to load (e.g., 'system.md')
+        base_paths: List of base paths to try (file will be appended to each)
+        
+    Returns:
+        File content as string if found, None otherwise
+    """
+    for base_path in base_paths:
+        try:
+            file_path = base_path / filename if isinstance(base_path, Path) else Path(base_path) / filename
+            if file_path.exists() and file_path.is_file():
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                logger.info(f"Loaded {filename} from file: {file_path}")
+                return content
+        except Exception as e:
+            logger.debug(f"Failed to load {filename} from {file_path}: {str(e)}")
+            continue
+    
+    return None
 
 
 def _create_viz_agent() -> Agent:
@@ -69,13 +104,13 @@ def _create_viz_agent() -> Agent:
         try:
             # Try multiple paths: Docker container path, then relative paths for local development
             prompt_paths = [
-                Path('/app/prompts/viz/system.md'),  # Docker container path
+                Path('/app/prompts/viz'),  # Docker container path
             ]
             
             # Add path relative to this file location
             try:
                 tool_file = Path(__file__).resolve()
-                relative_path = tool_file.parent.parent.parent / 'prompts' / 'viz' / 'system.md'
+                relative_path = tool_file.parent.parent.parent / 'prompts' / 'viz'
                 prompt_paths.append(relative_path)
                 logger.debug("Trying relative path from tool.py: %s", relative_path)
             except Exception as e:
@@ -83,27 +118,15 @@ def _create_viz_agent() -> Agent:
             
             # Add paths relative to current working directory
             prompt_paths.extend([
-                Path('prompts/viz/system.md'),
-                Path('./prompts/viz/system.md')
+                Path('prompts/viz'),
+                Path('./prompts/viz')
             ])
             
-            # Try to load system prompt from file
-            system_prompt = None
-            loaded = False
-            for prompt_path in prompt_paths:
-                try:
-                    if prompt_path.exists() and prompt_path.is_file():
-                        with open(prompt_path, 'r', encoding='utf-8') as f:
-                            system_prompt = f.read()
-                        logger.info("Loaded system prompt from file: %s", prompt_path)
-                        loaded = True
-                        break
-                except Exception as e:
-                    logger.debug("Failed to load prompt from %s: %s", prompt_path, str(e))
-                    continue
+            # Try to load system prompt from file using helper
+            system_prompt = _load_file_from_paths('system.md', prompt_paths)
             
             # If not loaded, use default prompt
-            if not loaded or not system_prompt:
+            if not system_prompt:
                 logger.warning("System prompt file not found in any location, using default prompt")
                 system_prompt = """You are a data visualization expert. Analyze SQL query results and generate visualizations.
 
@@ -129,36 +152,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             if not system_prompt:
                 raise ValueError("system_prompt is not set - this should never happen")
             
-            # Load fewshots examples
-            fewshots_prompt = None
-            fewshots_paths = []
-            
-            # Try multiple paths for fewshots.md
-            try:
-                tool_file = Path(__file__).resolve()
-                relative_fewshots_path = tool_file.parent.parent.parent / 'prompts' / 'viz' / 'fewshots.md'
-                fewshots_paths.append(relative_fewshots_path)
-            except Exception as e:
-                logger.debug("Could not resolve fewshots path from __file__: %s", str(e))
-            
-            # Add Docker and relative paths
-            fewshots_paths.extend([
-                Path('/app/prompts/viz/fewshots.md'),  # Docker container path
-                Path('prompts/viz/fewshots.md'),
-                Path('./prompts/viz/fewshots.md')
-            ])
-            
-            # Try to load fewshots from file
-            for fewshots_path in fewshots_paths:
-                try:
-                    if fewshots_path.exists() and fewshots_path.is_file():
-                        with open(fewshots_path, 'r', encoding='utf-8') as f:
-                            fewshots_prompt = f.read()
-                        logger.info("Loaded fewshots from file: %s", fewshots_path)
-                        break
-                except Exception as e:
-                    logger.debug("Failed to load fewshots from %s: %s", fewshots_path, str(e))
-                    continue
+            # Load fewshots examples using helper (reuse same paths as system prompt)
+            fewshots_prompt = _load_file_from_paths('fewshots.md', prompt_paths)
             
             # Append fewshots to system prompt if loaded
             if fewshots_prompt:
@@ -204,38 +199,32 @@ def _load_thinking_instructions() -> Optional[str]:
     Returns:
         Thinking instructions string, or None if file not found
     """
+    # Build paths list (same pattern as system prompt)
     thinking_paths = []
     
-    # Try multiple paths for thinking_instructions.md
+    # Add path relative to this file location
     try:
         tool_file = Path(__file__).resolve()
-        relative_thinking_path = tool_file.parent.parent.parent / 'prompts' / 'viz' / 'thinking_instructions.md'
-        thinking_paths.append(relative_thinking_path)
+        relative_path = tool_file.parent.parent.parent / 'prompts' / 'viz'
+        thinking_paths.append(relative_path)
     except Exception as e:
         logger.debug("Could not resolve thinking instructions path from __file__: %s", str(e))
     
     # Add Docker and relative paths
     thinking_paths.extend([
-        Path('/app/prompts/viz/thinking_instructions.md'),  # Docker container path
-        Path('prompts/viz/thinking_instructions.md'),
-        Path('./prompts/viz/thinking_instructions.md')
+        Path('/app/prompts/viz'),  # Docker container path
+        Path('prompts/viz'),
+        Path('./prompts/viz')
     ])
     
-    # Try to load thinking instructions from file
-    for thinking_path in thinking_paths:
-        try:
-            if thinking_path.exists() and thinking_path.is_file():
-                with open(thinking_path, 'r', encoding='utf-8') as f:
-                    thinking_instructions = f.read()
-                logger.info("Loaded thinking instructions from file: %s", thinking_path)
-                return thinking_instructions
-        except Exception as e:
-            logger.debug("Failed to load thinking instructions from %s: %s", thinking_path, str(e))
-            continue
+    # Use helper function to load file
+    thinking_instructions = _load_file_from_paths('thinking_instructions.md', thinking_paths)
     
     # File not found - this is OK, thinking instructions are optional
-    logger.debug("Thinking instructions file not found - continuing without thinking instructions")
-    return None
+    if not thinking_instructions:
+        logger.debug("Thinking instructions file not found - continuing without thinking instructions")
+    
+    return thinking_instructions
 
 
 def _extract_content_from_response(response: Any) -> str:
@@ -380,6 +369,106 @@ def _extract_thinking_and_json(content: str) -> Tuple[Optional[str], str]:
     return thinking_content, json_content
 
 
+def _truncate_thinking_for_response(thinking_content: Optional[str], max_length: int = MAX_THINKING_LENGTH_RESPONSE) -> Optional[str]:
+    """
+    Truncate thinking content for inclusion in API response.
+    
+    This creates a short version to avoid token limits when the response
+    is passed back to the supervisor agent or returned to the user.
+    
+    Args:
+        thinking_content: Full thinking content from Claude
+        max_length: Maximum length for truncated version (default: 1000 chars)
+        
+    Returns:
+        Truncated thinking content, or None if input is None
+    """
+    if not thinking_content:
+        return None
+    
+    if len(thinking_content) <= max_length:
+        return thinking_content
+    
+    # Truncate and add indicator
+    truncated = thinking_content[:max_length].rsplit(' ', 1)[0]  # Cut at word boundary
+    return truncated + "... [truncated for response - see logs for full thinking]"
+
+
+def _sanitize_json_control_chars(json_str: str) -> str:
+    """
+    Sanitize JSON string by escaping control characters inside string values.
+    
+    This function processes JSON character-by-character to properly escape
+    control characters (characters with ord < 32) that appear inside JSON
+    string values, while preserving the JSON structure.
+    
+    Args:
+        json_str: JSON string that may contain control characters
+        
+    Returns:
+        Sanitized JSON string with control characters properly escaped
+    """
+    sanitized = ""
+    in_string = False
+    escape_next = False
+    i = 0
+    
+    while i < len(json_str):
+        char = json_str[i]
+        
+        if escape_next:
+            # We're in an escape sequence, just copy it
+            sanitized += char
+            escape_next = False
+            i += 1
+            continue
+        
+        if char == '\\':
+            # Escape sequence starts
+            sanitized += char
+            escape_next = True
+            i += 1
+            continue
+        
+        # Check if this is a quote (and not escaped)
+        # Need to check if there's an odd number of backslashes before it
+        if char == '"':
+            # Count consecutive backslashes before this quote
+            backslash_count = 0
+            j = i - 1
+            while j >= 0 and json_str[j] == '\\':
+                backslash_count += 1
+                j -= 1
+            # If even number of backslashes (or zero), this quote is not escaped
+            if backslash_count % 2 == 0:
+                in_string = not in_string
+            sanitized += char
+            i += 1
+            continue
+        
+        if in_string:
+            # We're inside a string value, escape control characters
+            if ord(char) < 32:  # Control character
+                if char == '\n':
+                    sanitized += '\\n'
+                elif char == '\r':
+                    sanitized += '\\r'
+                elif char == '\t':
+                    sanitized += '\\t'
+                else:
+                    # Other control characters
+                    sanitized += f'\\u{ord(char):04x}'
+            else:
+                sanitized += char
+        else:
+            # Outside string, just copy
+            sanitized += char
+        
+        i += 1
+    
+    return sanitized
+
+
 def _invoke_with_extended_thinking_api(
     enhanced_message: str,
     system_prompt: str
@@ -410,10 +499,10 @@ def _invoke_with_extended_thinking_api(
         # Prepare request with thinking enabled
         request_body = {
             "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 8192,  # Increased from 4096 to handle larger responses
+            "max_tokens": 8192,  # Max tokens for Bedrock API calls
             "thinking": {
                 "type": "enabled",
-                "budget_tokens": 2000  # Reduced from 10000 to avoid token limits - keep thinking concise
+                "budget_tokens": 2000  # Budget tokens for extended thinking API
             },
             "system": system_prompt,
             "messages": [
@@ -527,16 +616,22 @@ def _parse_agent_response_with_thinking(
     Handles various response formats and ensures output matches the expected
     visualization schema. Now includes thinking content from Claude.
     
+    Note: The agent_thinking in the response is truncated to avoid token limits.
+    Full detailed thinking is logged separately for analysis.
+    
     Args:
         text_content: Text content from Claude (should contain JSON)
-        thinking_content: Thinking/reasoning content from Claude (from prompt or API)
+        thinking_content: Full thinking/reasoning content from Claude (from prompt or API)
         sql_query: Original SQL query
         results: Original query results
         metadata: Optional request metadata
         
     Returns:
         JSON string with format: {query, result, visualization, agent_thinking}
+        where agent_thinking is a truncated version (max 1000 chars)
     """
+    # Truncate thinking for response to avoid token limits
+    truncated_thinking = _truncate_thinking_for_response(thinking_content, max_length=MAX_THINKING_LENGTH_RESPONSE)
     try:
         # Validate text_content
         if not text_content or not isinstance(text_content, str):
@@ -570,7 +665,7 @@ def _parse_agent_response_with_thinking(
                     "status": "error",
                     "error": "Empty response from Claude - no content received"
                 },
-                "agent_thinking": thinking_content
+                "agent_thinking": truncated_thinking
             }
             return json.dumps(error_response, default=str, indent=2)
         
@@ -588,64 +683,8 @@ def _parse_agent_response_with_thinking(
             # If parsing fails due to control characters, try to sanitize them
             if "control character" in str(first_error).lower():
                 try:
-                    # Process JSON character by character to properly escape control chars in string values
-                    sanitized = ""
-                    in_string = False
-                    escape_next = False
-                    i = 0
-                    while i < len(content):
-                        char = content[i]
-                        
-                        if escape_next:
-                            # We're in an escape sequence, just copy it
-                            sanitized += char
-                            escape_next = False
-                            i += 1
-                            continue
-                        
-                        if char == '\\':
-                            # Escape sequence starts
-                            sanitized += char
-                            escape_next = True
-                            i += 1
-                            continue
-                        
-                        # Check if this is a quote (and not escaped)
-                        # Need to check if there's an odd number of backslashes before it
-                        if char == '"':
-                            # Count consecutive backslashes before this quote
-                            backslash_count = 0
-                            j = i - 1
-                            while j >= 0 and content[j] == '\\':
-                                backslash_count += 1
-                                j -= 1
-                            # If even number of backslashes (or zero), this quote is not escaped
-                            if backslash_count % 2 == 0:
-                                in_string = not in_string
-                            sanitized += char
-                            i += 1
-                            continue
-                        
-                        if in_string:
-                            # We're inside a string value, escape control characters
-                            if ord(char) < 32:  # Control character
-                                if char == '\n':
-                                    sanitized += '\\n'
-                                elif char == '\r':
-                                    sanitized += '\\r'
-                                elif char == '\t':
-                                    sanitized += '\\t'
-                                else:
-                                    # Other control characters
-                                    sanitized += f'\\u{ord(char):04x}'
-                            else:
-                                sanitized += char
-                        else:
-                            # Outside string, just copy
-                            sanitized += char
-                        
-                        i += 1
-                    
+                    # Use helper function to sanitize control characters
+                    sanitized = _sanitize_json_control_chars(content)
                     # Try parsing the sanitized version
                     parsed = json.loads(sanitized)
                     logger.debug("Successfully parsed JSON after sanitizing control characters")
@@ -669,55 +708,8 @@ def _parse_agent_response_with_thinking(
                             except json.JSONDecodeError as inner_error:
                                 # If inner JSON also has control characters, sanitize it
                                 if "control character" in str(inner_error).lower():
-                                    # Sanitize the inner JSON string using the same logic
-                                    sanitized_inner = ""
-                                    in_string = False
-                                    escape_next = False
-                                    i = 0
-                                    while i < len(unquoted):
-                                        char = unquoted[i]
-                                        
-                                        if escape_next:
-                                            sanitized_inner += char
-                                            escape_next = False
-                                            i += 1
-                                            continue
-                                        
-                                        if char == '\\':
-                                            sanitized_inner += char
-                                            escape_next = True
-                                            i += 1
-                                            continue
-                                        
-                                        if char == '"':
-                                            backslash_count = 0
-                                            j = i - 1
-                                            while j >= 0 and unquoted[j] == '\\':
-                                                backslash_count += 1
-                                                j -= 1
-                                            if backslash_count % 2 == 0:
-                                                in_string = not in_string
-                                            sanitized_inner += char
-                                            i += 1
-                                            continue
-                                        
-                                        if in_string:
-                                            if ord(char) < 32:
-                                                if char == '\n':
-                                                    sanitized_inner += '\\n'
-                                                elif char == '\r':
-                                                    sanitized_inner += '\\r'
-                                                elif char == '\t':
-                                                    sanitized_inner += '\\t'
-                                                else:
-                                                    sanitized_inner += f'\\u{ord(char):04x}'
-                                            else:
-                                                sanitized_inner += char
-                                        else:
-                                            sanitized_inner += char
-                                        
-                                        i += 1
-                                    
+                                    # Use helper function to sanitize the inner JSON
+                                    sanitized_inner = _sanitize_json_control_chars(unquoted)
                                     parsed = json.loads(sanitized_inner)
                                     logger.debug("Successfully parsed double-encoded JSON after sanitizing inner JSON")
                                 else:
@@ -738,7 +730,7 @@ def _parse_agent_response_with_thinking(
                 # Check if agent already returned combined format
                 if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
                     logger.info("Agent returned combined format with query, result, and visualization")
-                    parsed['agent_thinking'] = thinking_content
+                    parsed['agent_thinking'] = truncated_thinking
                     return json.dumps(parsed, default=str, indent=2)
                 
                 # Check if agent returned just visualization (needs to be combined)
@@ -748,7 +740,7 @@ def _parse_agent_response_with_thinking(
                         "query": sql_query,
                         "result": results,
                         "visualization": parsed,
-                        "agent_thinking": thinking_content
+                        "agent_thinking": truncated_thinking
                     }
                     return json.dumps(combined_response, default=str, indent=2)
                 
@@ -761,7 +753,7 @@ def _parse_agent_response_with_thinking(
                     
                     if has_visualization_structure:
                         # It's a valid visualization object
-                        parsed['agent_thinking'] = thinking_content
+                        parsed['agent_thinking'] = truncated_thinking
                         return json.dumps(parsed, default=str, indent=2)
                     elif is_data_row:
                         # This looks like a single data row, not a visualization - return error response
@@ -774,13 +766,13 @@ def _parse_agent_response_with_thinking(
                                 "error": f"Agent returned a data row instead of visualization object. Detected keys: {list(parsed.keys())}",
                                 "raw_response_preview": json.dumps(parsed, default=str)[:500]
                             },
-                            "agent_thinking": thinking_content
+                            "agent_thinking": truncated_thinking
                         }
                         return json.dumps(error_response, default=str, indent=2)
                     else:
                         # Unknown format, but might be valid - add thinking and return
                         logger.warning(f"Unexpected visualization format, but returning anyway. Keys: {list(parsed.keys())}")
-                        parsed['agent_thinking'] = thinking_content
+                        parsed['agent_thinking'] = truncated_thinking
                         return json.dumps(parsed, default=str, indent=2)
                 
                 # If parsed is not a dict or doesn't match any pattern, wrap it in error response
@@ -794,12 +786,12 @@ def _parse_agent_response_with_thinking(
                             "error": f"Agent returned unexpected format: {type(parsed).__name__}",
                             "raw_response_preview": str(parsed)[:500]
                         },
-                        "agent_thinking": thinking_content
+                        "agent_thinking": truncated_thinking
                     }
                     return json.dumps(error_response, default=str, indent=2)
                 
                 # If it's a dict but doesn't match expected patterns, add thinking and return
-                parsed['agent_thinking'] = thinking_content
+                parsed['agent_thinking'] = truncated_thinking
                 return json.dumps(parsed, default=str, indent=2)
             except Exception as e:
                 logger.debug(f"Error processing parsed JSON: {str(e)}")
@@ -878,55 +870,8 @@ def _parse_agent_response_with_thinking(
                 except json.JSONDecodeError as candidate_error:
                     # If error is due to control characters, try sanitizing
                     if "control character" in str(candidate_error).lower():
-                        # Use the same sanitization logic
-                        sanitized_candidate = ""
-                        in_string = False
-                        escape_next = False
-                        i = 0
-                        while i < len(candidate_clean):
-                            char = candidate_clean[i]
-                            
-                            if escape_next:
-                                sanitized_candidate += char
-                                escape_next = False
-                                i += 1
-                                continue
-                            
-                            if char == '\\':
-                                sanitized_candidate += char
-                                escape_next = True
-                                i += 1
-                                continue
-                            
-                            if char == '"':
-                                backslash_count = 0
-                                j = i - 1
-                                while j >= 0 and candidate_clean[j] == '\\':
-                                    backslash_count += 1
-                                    j -= 1
-                                if backslash_count % 2 == 0:
-                                    in_string = not in_string
-                                sanitized_candidate += char
-                                i += 1
-                                continue
-                            
-                            if in_string:
-                                if ord(char) < 32:
-                                    if char == '\n':
-                                        sanitized_candidate += '\\n'
-                                    elif char == '\r':
-                                        sanitized_candidate += '\\r'
-                                    elif char == '\t':
-                                        sanitized_candidate += '\\t'
-                                    else:
-                                        sanitized_candidate += f'\\u{ord(char):04x}'
-                                else:
-                                    sanitized_candidate += char
-                            else:
-                                sanitized_candidate += char
-                            
-                            i += 1
-                        
+                        # Use helper function to sanitize
+                        sanitized_candidate = _sanitize_json_control_chars(candidate_clean)
                         # Try parsing sanitized version
                         parsed = json.loads(sanitized_candidate)
                         logger.debug(f"Successfully parsed {strategy} candidate after sanitizing control characters")
@@ -935,7 +880,7 @@ def _parse_agent_response_with_thinking(
                         raise candidate_error
                 if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
                     logger.info(f"Extracted combined format from text using {strategy}")
-                    parsed['agent_thinking'] = thinking_content
+                    parsed['agent_thinking'] = truncated_thinking
                     return json.dumps(parsed, default=str, indent=2)
                 elif isinstance(parsed, dict) and ('status' in parsed or 'visualization' in parsed or 'chart_type' in parsed):
                     logger.info(f"Extracted visualization from text using {strategy}, combining with query and result")
@@ -943,7 +888,7 @@ def _parse_agent_response_with_thinking(
                         "query": sql_query,
                         "result": results,
                         "visualization": parsed,
-                        "agent_thinking": thinking_content
+                        "agent_thinking": truncated_thinking
                     }
                     return json.dumps(combined_response, default=str, indent=2)
                 if isinstance(parsed, dict):
@@ -955,7 +900,7 @@ def _parse_agent_response_with_thinking(
                             "query": sql_query,
                             "result": results,
                             "visualization": parsed,
-                            "agent_thinking": thinking_content
+                            "agent_thinking": truncated_thinking
                         }
                         return json.dumps(combined_response, default=str, indent=2)
                     elif is_data_row:
@@ -967,7 +912,7 @@ def _parse_agent_response_with_thinking(
                             "query": sql_query,
                             "result": results,
                             "visualization": parsed,
-                            "agent_thinking": thinking_content
+                            "agent_thinking": truncated_thinking
                         }
                         return json.dumps(combined_response, default=str, indent=2)
             except json.JSONDecodeError:
@@ -982,78 +927,29 @@ def _parse_agent_response_with_thinking(
         # If content looks like it might be valid JSON, try parsing the whole thing
         if content and content.strip().startswith('{') and content.strip().endswith('}'):
             try:
-                # Use the same character-by-character sanitization as before
-                sanitized_content = ""
-                in_string = False
-                escape_next = False
-                content_stripped = content.strip()
-                i = 0
-                while i < len(content_stripped):
-                    char = content_stripped[i]
-                    
-                    if escape_next:
-                        sanitized_content += char
-                        escape_next = False
-                        i += 1
-                        continue
-                    
-                    if char == '\\':
-                        sanitized_content += char
-                        escape_next = True
-                        i += 1
-                        continue
-                    
-                    if char == '"':
-                        # Count consecutive backslashes before this quote
-                        backslash_count = 0
-                        j = i - 1
-                        while j >= 0 and content_stripped[j] == '\\':
-                            backslash_count += 1
-                            j -= 1
-                        if backslash_count % 2 == 0:
-                            in_string = not in_string
-                        sanitized_content += char
-                        i += 1
-                        continue
-                    
-                    if in_string:
-                        if ord(char) < 32:  # Control character
-                            if char == '\n':
-                                sanitized_content += '\\n'
-                            elif char == '\r':
-                                sanitized_content += '\\r'
-                            elif char == '\t':
-                                sanitized_content += '\\t'
-                            else:
-                                sanitized_content += f'\\u{ord(char):04x}'
-                        else:
-                            sanitized_content += char
-                    else:
-                        sanitized_content += char
-                    
-                    i += 1
-                
+                # Use helper function to sanitize control characters
+                sanitized_content = _sanitize_json_control_chars(content.strip())
                 # Try parsing the sanitized version
                 final_attempt = json.loads(sanitized_content)
                 if isinstance(final_attempt, dict):
                     logger.info("Successfully parsed JSON on final attempt after sanitizing control characters")
                     # Process it as if it was parsed successfully
                     if 'query' in final_attempt and 'result' in final_attempt and 'visualization' in final_attempt:
-                        final_attempt['agent_thinking'] = thinking_content
+                        final_attempt['agent_thinking'] = truncated_thinking
                         return json.dumps(final_attempt, default=str, indent=2)
                     elif 'visualization' in final_attempt:
                         combined = {
                             "query": sql_query,
                             "result": results,
                             "visualization": final_attempt.get('visualization', final_attempt),
-                            "agent_thinking": thinking_content
+                            "agent_thinking": truncated_thinking
                         }
                         return json.dumps(combined, default=str, indent=2)
             except json.JSONDecodeError as final_error:
                 logger.debug(f"Final parse attempt also failed: {str(final_error)}")
         
-        raw_response_preview = content[:2000] if content and len(content) > 2000 else (content if content else "Empty content")
-        if content and len(content) > 2000:
+        raw_response_preview = content[:MAX_ERROR_PREVIEW_LENGTH] if content and len(content) > MAX_ERROR_PREVIEW_LENGTH else (content if content else "Empty content")
+        if content and len(content) > MAX_ERROR_PREVIEW_LENGTH:
             raw_response_preview += f"\n... (truncated, total length: {len(content)} chars)"
         error_response = {
             "query": sql_query,
@@ -1065,14 +961,14 @@ def _parse_agent_response_with_thinking(
                 "content_length": len(content) if content else 0,
                 "parse_error": parse_error_details if parse_error_details else "Unknown parsing error"
             },
-            "agent_thinking": thinking_content
+            "agent_thinking": truncated_thinking
         }
         return json.dumps(error_response, default=str, indent=2)
         
     except Exception as e:
         logger.exception("Error parsing agent response: %s", str(e))
-        # Use thinking_content from outer scope if available, else None
-        error_thinking = thinking_content if 'thinking_content' in locals() else None
+        # Use truncated thinking for error response too
+        error_thinking = truncated_thinking if 'truncated_thinking' in locals() else None
         error_response = {
             "query": sql_query,
             "result": results,
@@ -1081,246 +977,6 @@ def _parse_agent_response_with_thinking(
                 "error": f"Failed to process visualization: {str(e)}"
             },
             "agent_thinking": error_thinking
-        }
-        return json.dumps(error_response, default=str, indent=2)
-
-
-def _parse_agent_response(
-    response: Any,
-    sql_query: str,
-    results: List[Dict[str, Any]],
-    metadata: Optional[Dict[str, Any]] = None
-) -> str:
-    """
-    Parse and format agent response into standardized JSON format.
-    
-    Handles various response formats and ensures output matches the expected
-    visualization schema. Combines query, results, and visualization.
-    
-    NOTE: This function is kept for backward compatibility. The new function
-    _parse_agent_response_with_thinking includes thinking content.
-    
-    Args:
-        response: Response from Strands Agent
-        sql_query: Original SQL query
-        results: Original query results
-        metadata: Optional request metadata
-        
-    Returns:
-        JSON string with format: {query, result, visualization}
-    """
-    try:
-        # Extract text content from AgentResult - handle multiple response formats
-        content = None
-        
-        # Try different response attribute patterns
-        if isinstance(response, str):
-            content = response
-        elif isinstance(response, dict):
-            # Response is already a dict, use it directly
-            content = json.dumps(response, default=str)
-        elif hasattr(response, 'content'):
-            content = response.content
-        elif hasattr(response, 'text'):
-            content = response.text
-        elif hasattr(response, 'message'):
-            # Handle both dict and object message formats
-            message = response.message
-            if isinstance(message, dict):
-                # Dict format: message['content'][0]['text']
-                if 'content' in message:
-                    content_list = message['content']
-                    content = ""
-                    for block in content_list:
-                        if isinstance(block, dict):
-                            content += block.get('text', '')
-                        elif hasattr(block, 'text'):
-                            content += block.text
-                elif 'text' in message:
-                    content = message['text']
-            else:
-                # Object format: message.content
-                if hasattr(message, 'content'):
-                    content_list = message.content
-                    content = ""
-                    for block in content_list:
-                        if isinstance(block, dict):
-                            content += block.get('text', '')
-                        elif hasattr(block, 'text'):
-                            content += block.text
-                elif hasattr(message, 'text'):
-                    content = message.text
-        elif hasattr(response, 'output') or hasattr(response, 'result'):
-            # Try output or result attributes
-            content = getattr(response, 'output', None) or getattr(response, 'result', None)
-            if content and not isinstance(content, str):
-                content = json.dumps(content, default=str)
-        
-        # If still no content, try to convert response to string
-        if not content:
-            try:
-                content = str(response)
-                # If it's a string representation of an object, try to extract JSON
-                if content.startswith('<') and content.endswith('>'):
-                    # Object representation, try to get attributes
-                    if hasattr(response, '__dict__'):
-                        content = json.dumps(response.__dict__, default=str)
-            except Exception:
-                pass
-        
-        if not content:
-            logger.error(f"Could not extract content from response. Response type: {type(response)}, attributes: {dir(response)}")
-            raise ValueError("No content found in response")
-        
-        # Clean up the text
-        if isinstance(content, str):
-            content = content.strip()
-            # Remove markdown code blocks if present
-            content = re.sub(r'```json\s*', '', content)
-            content = re.sub(r'```\s*$', '', content)
-            content = content.strip()
-        
-        # Try to parse as JSON
-        try:
-            parsed = json.loads(content)
-            
-            # Check if agent already returned combined format (has query, result, visualization)
-            if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
-                logger.info("Agent returned combined format with query, result, and visualization")
-                return json.dumps(parsed, default=str, indent=2)
-            
-            # Check if agent returned just visualization (needs to be combined)
-            elif isinstance(parsed, dict) and ('status' in parsed or 'visualization' in parsed or 'chart_type' in parsed):
-                logger.info("Agent returned visualization only, combining with query and result")
-                combined_response = {
-                    "query": sql_query,
-                    "result": results,
-                    "visualization": parsed
-                }
-                return json.dumps(combined_response, default=str, indent=2)
-            
-            # Return parsed JSON as-is
-            logger.info("Returning parsed JSON response")
-            return json.dumps(parsed, default=str, indent=2)
-            
-        except json.JSONDecodeError as e:
-            # Content is not JSON, try to extract JSON from text with multiple strategies
-            logger.debug(f"Initial JSON parse failed: {str(e)}, trying to extract JSON from text")
-            
-            # Try multiple extraction strategies
-            json_candidates = []
-            
-            # Strategy 1: Look for JSON in code blocks
-            code_block_match = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', content, re.DOTALL)
-            if code_block_match:
-                json_candidates.append(("code_block", code_block_match.group(1)))
-            
-            # Strategy 2: Find balanced braces (largest JSON object)
-            brace_count = 0
-            start_idx = -1
-            max_length = 0
-            best_match = None
-            
-            for i, char in enumerate(content):
-                if char == '{':
-                    if brace_count == 0:
-                        start_idx = i
-                    brace_count += 1
-                elif char == '}':
-                    brace_count -= 1
-                    if brace_count == 0 and start_idx != -1:
-                        candidate = content[start_idx:i+1]
-                        if len(candidate) > max_length:
-                            max_length = len(candidate)
-                            best_match = candidate
-                        start_idx = -1
-            
-            if best_match:
-                json_candidates.append(("balanced_braces", best_match))
-            
-            # Strategy 3: Fallback to simple regex
-            json_match = re.search(r'\{.*\}', content, re.DOTALL)
-            if json_match:
-                json_candidates.append(("regex_match", json_match.group(0)))
-            
-            # Try each candidate
-            for strategy, candidate_json in json_candidates:
-                try:
-                    parsed = json.loads(candidate_json)
-                    
-                    # Check if combined format
-                    if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
-                        logger.info(f"Extracted combined format from text using {strategy}")
-                        return json.dumps(parsed, default=str, indent=2)
-                    
-                    # Check if visualization only
-                    elif isinstance(parsed, dict) and ('status' in parsed or 'visualization' in parsed or 'chart_type' in parsed):
-                        logger.info(f"Extracted visualization from text using {strategy}, combining with query and result")
-                        combined_response = {
-                            "query": sql_query,
-                            "result": results,
-                            "visualization": parsed
-                        }
-                        return json.dumps(combined_response, default=str, indent=2)
-                    
-                    # If it's a dict, validate it's a visualization object before using it
-                    if isinstance(parsed, dict):
-                        has_visualization_structure = any(key in parsed for key in ['status', 'kpis', 'visualization', 'chart_type', 'insights', 'metadata'])
-                        is_data_row = len(parsed) <= 5 and not has_visualization_structure
-                        
-                        if has_visualization_structure:
-                            logger.info(f"Extracted visualization dict from text using {strategy}, combining with query and result")
-                            combined_response = {
-                                "query": sql_query,
-                                "result": results,
-                                "visualization": parsed
-                            }
-                            return json.dumps(combined_response, default=str, indent=2)
-                        elif is_data_row:
-                            logger.warning(f"Extracted dict appears to be a data row (keys: {list(parsed.keys())}), not a visualization. Continuing search...")
-                            # Continue to next candidate
-                            continue
-                        else:
-                            # Unknown format, but might be valid - try it
-                            logger.info(f"Extracted dict from text using {strategy} (unknown format), using as visualization")
-                            combined_response = {
-                                "query": sql_query,
-                                "result": results,
-                                "visualization": parsed
-                            }
-                            return json.dumps(combined_response, default=str, indent=2)
-                except json.JSONDecodeError:
-                    continue
-            
-            # If we can't parse JSON, return error response with more context
-            logger.warning(f"Could not parse JSON from response after trying {len(json_candidates)} strategies")
-            # Show more of the response for debugging (up to 2000 chars)
-            raw_response_preview = content[:2000] if len(content) > 2000 else content
-            if len(content) > 2000:
-                raw_response_preview += f"\n... (truncated, total length: {len(content)} chars)"
-            
-            error_response = {
-                "query": sql_query,
-                "result": results,
-                "visualization": {
-                    "status": "error",
-                    "error": "Failed to parse agent response as JSON",
-                    "raw_response": raw_response_preview,
-                    "content_length": len(content) if content else 0
-                }
-            }
-            return json.dumps(error_response, default=str, indent=2)
-            
-    except Exception as e:
-        logger.exception("Error parsing agent response: %s", str(e))
-        # Return error response
-        error_response = {
-            "query": sql_query,
-            "result": results,
-            "visualization": {
-                "status": "error",
-                "error": f"Failed to process visualization: {str(e)}"
-            }
         }
         return json.dumps(error_response, default=str, indent=2)
 
@@ -1422,17 +1078,20 @@ Query Results ({len(results)} rows):
 
 **MANDATORY**: You MUST include a [THINKING]...[/THINKING] block before the [JSON] block. This is required and cannot be omitted.
 
-IMPORTANT: Document your reasoning briefly before generating JSON. Keep thinking concise (under 200 words).
+IMPORTANT: Document your reasoning in DETAIL before generating JSON. Provide comprehensive analysis of the data, your decision-making process, and reasoning.
 
 Your response MUST follow this exact structure:
 
 [THINKING]
-Briefly note:
-1. Data pattern type (temporal/categorical/numerical)
-2. Chart choice and reason
-3. Key metrics to highlight
+Provide detailed analysis including:
+1. Data pattern analysis (temporal/categorical/numerical) - examine the data structure, time ranges, value distributions
+2. Chart type selection reasoning - explain why you chose this specific chart type, what alternatives you considered, and why they were rejected
+3. Key metrics identification - analyze which metrics are most important, why they matter, and how they relate to the business question
+4. Data insights and patterns - identify trends, anomalies, correlations, or notable patterns in the data
+5. Visualization design decisions - explain color choices, axis configurations, aggregation methods, and any transformations applied
+6. Business context considerations - how the visualization addresses the underlying business question or use case
 
-Keep this section under 200 words and be concise.
+Be thorough and detailed in your reasoning. This thinking will be used for analysis and debugging, so include all relevant considerations.
 [/THINKING]
 
 [JSON]
@@ -1453,7 +1112,7 @@ Keep this section under 200 words and be concise.
 **CRITICAL REQUIREMENTS**:
 - The [THINKING] section is MANDATORY and must always be included
 - The [JSON] section must follow immediately after [THINKING]
-- Keep thinking under 200 words
+- Provide detailed, comprehensive thinking - be thorough in your analysis
 - Both sections must be present in every response"""
         else:
             # For extended thinking API, just request JSON (thinking comes from API)
@@ -1486,7 +1145,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         # Log the full prompt being sent to Claude (Level 2 logging)
         # Truncate very long messages to avoid log overflow
         truncated_message = enhanced_message
-        if len(enhanced_message) > 10000:
+        if len(enhanced_message) > 10000:  # Max length for log messages before truncation
             truncated_message = enhanced_message[:10000] + "... [truncated]"
             logger.debug(f"Enhanced message truncated for logging (original length: {len(enhanced_message)})")
         
@@ -1540,13 +1199,13 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             if isinstance(raw_response, dict):
                 # Truncate very large raw responses
                 raw_response_str = json.dumps(raw_response, default=str)
-                if len(raw_response_str) > 50000:
+                if len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
                     raw_response_for_log = {"error": "Response too large for logging", "size": len(raw_response_str)}
                 else:
                     raw_response_for_log = raw_response
             else:
                 raw_response_str = str(raw_response)
-                if len(raw_response_str) > 50000:
+                if len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
                     raw_response_for_log = f"[Response too large for logging: {len(raw_response_str)} chars]"
                 else:
                     raw_response_for_log = raw_response_str
@@ -1572,7 +1231,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             try:
                 # Truncate very long thinking content to avoid log overflow
                 thinking_for_log = thinking_content
-                if len(thinking_content) > 20000:
+                if len(thinking_content) > 20000:  # Max length for thinking in logs (truncated if longer)
                     thinking_for_log = thinking_content[:20000] + "... [truncated]"
                     logger.debug(f"Thinking content truncated for logging (original length: {len(thinking_content)})")
                 

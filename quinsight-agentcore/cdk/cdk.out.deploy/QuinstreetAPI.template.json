@@ -1,0 +1,712 @@
+{
+ "Description": "Quinstreet Analytics - API Gateway for standalone REST APIs",
+ "Resources": {
+  "QuinstreetAPI1BE5AE82": {
+   "Type": "AWS::ApiGateway::RestApi",
+   "Properties": {
+    "Description": "REST API for Quinstreet Analytics Platform frontend",
+    "Name": "Quinstreet Analytics API"
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Resource"
+   }
+  },
+  "QuinstreetAPICloudWatchRoleB3624B3E": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "apigateway.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Join": [
+       "",
+       [
+        "arn:",
+        {
+         "Ref": "AWS::Partition"
+        },
+        ":iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs"
+       ]
+      ]
+     }
+    ]
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/CloudWatchRole/Resource"
+   }
+  },
+  "QuinstreetAPIAccount6DF3B5B3": {
+   "Type": "AWS::ApiGateway::Account",
+   "Properties": {
+    "CloudWatchRoleArn": {
+     "Fn::GetAtt": [
+      "QuinstreetAPICloudWatchRoleB3624B3E",
+      "Arn"
+     ]
+    }
+   },
+   "DependsOn": [
+    "QuinstreetAPI1BE5AE82"
+   ],
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Account"
+   }
+  },
+  "QuinstreetAPIDeploymentDA30F5C9824a93ddfe27122e6c70043a821bcf14": {
+   "Type": "AWS::ApiGateway::Deployment",
+   "Properties": {
+    "Description": "REST API for Quinstreet Analytics Platform frontend",
+    "RestApiId": {
+     "Ref": "QuinstreetAPI1BE5AE82"
+    }
+   },
+   "DependsOn": [
+    "QuinstreetAPIOPTIONS91D806B8",
+    "QuinstreetAPIquestionsGET0DC47F55",
+    "QuinstreetAPIquestionsOPTIONSD48DD1BE",
+    "QuinstreetAPIquestionsF476B0B5"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Deployment/Resource",
+    "aws:cdk:do-not-refactor": true
+   }
+  },
+  "QuinstreetAPIDeploymentStageprodFD7E293E": {
+   "Type": "AWS::ApiGateway::Stage",
+   "Properties": {
+    "DeploymentId": {
+     "Ref": "QuinstreetAPIDeploymentDA30F5C9824a93ddfe27122e6c70043a821bcf14"
+    },
+    "MethodSettings": [
+     {
+      "DataTraceEnabled": false,
+      "HttpMethod": "*",
+      "MetricsEnabled": true,
+      "ResourcePath": "/*",
+      "ThrottlingBurstLimit": 200,
+      "ThrottlingRateLimit": 100
+     }
+    ],
+    "RestApiId": {
+     "Ref": "QuinstreetAPI1BE5AE82"
+    },
+    "StageName": "prod",
+    "TracingEnabled": true
+   },
+   "DependsOn": [
+    "QuinstreetAPIAccount6DF3B5B3"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/DeploymentStage.prod/Resource"
+   }
+  },
+  "QuinstreetAPIOPTIONS91D806B8": {
+   "Type": "AWS::ApiGateway::Method",
+   "Properties": {
+    "ApiKeyRequired": false,
+    "AuthorizationType": "NONE",
+    "HttpMethod": "OPTIONS",
+    "Integration": {
+     "IntegrationResponses": [
+      {
+       "ResponseParameters": {
+        "method.response.header.Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key'",
+        "method.response.header.Access-Control-Allow-Origin": "'*'",
+        "method.response.header.Access-Control-Allow-Methods": "'OPTIONS,GET,PUT,POST,DELETE,PATCH,HEAD'",
+        "method.response.header.Access-Control-Max-Age": "'86400'"
+       },
+       "StatusCode": "204"
+      }
+     ],
+     "RequestTemplates": {
+      "application/json": "{ statusCode: 200 }"
+     },
+     "Type": "MOCK"
+    },
+    "MethodResponses": [
+     {
+      "ResponseParameters": {
+       "method.response.header.Access-Control-Allow-Headers": true,
+       "method.response.header.Access-Control-Allow-Origin": true,
+       "method.response.header.Access-Control-Allow-Methods": true,
+       "method.response.header.Access-Control-Max-Age": true
+      },
+      "StatusCode": "204"
+     }
+    ],
+    "ResourceId": {
+     "Fn::GetAtt": [
+      "QuinstreetAPI1BE5AE82",
+      "RootResourceId"
+     ]
+    },
+    "RestApiId": {
+     "Ref": "QuinstreetAPI1BE5AE82"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Default/OPTIONS/Resource"
+   }
+  },
+  "QuinstreetAPIquestionsF476B0B5": {
+   "Type": "AWS::ApiGateway::Resource",
+   "Properties": {
+    "ParentId": {
+     "Fn::GetAtt": [
+      "QuinstreetAPI1BE5AE82",
+      "RootResourceId"
+     ]
+    },
+    "PathPart": "questions",
+    "RestApiId": {
+     "Ref": "QuinstreetAPI1BE5AE82"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Default/questions/Resource"
+   }
+  },
+  "QuinstreetAPIquestionsOPTIONSD48DD1BE": {
+   "Type": "AWS::ApiGateway::Method",
+   "Properties": {
+    "ApiKeyRequired": false,
+    "AuthorizationType": "NONE",
+    "HttpMethod": "OPTIONS",
+    "Integration": {
+     "IntegrationResponses": [
+      {
+       "ResponseParameters": {
+        "method.response.header.Access-Control-Allow-Headers": "'Content-Type,X-Amz-Date,Authorization,X-Api-Key'",
+        "method.response.header.Access-Control-Allow-Origin": "'*'",
+        "method.response.header.Access-Control-Allow-Methods": "'OPTIONS,GET,PUT,POST,DELETE,PATCH,HEAD'",
+        "method.response.header.Access-Control-Max-Age": "'86400'"
+       },
+       "StatusCode": "204"
+      }
+     ],
+     "RequestTemplates": {
+      "application/json": "{ statusCode: 200 }"
+     },
+     "Type": "MOCK"
+    },
+    "MethodResponses": [
+     {
+      "ResponseParameters": {
+       "method.response.header.Access-Control-Allow-Headers": true,
+       "method.response.header.Access-Control-Allow-Origin": true,
+       "method.response.header.Access-Control-Allow-Methods": true,
+       "method.response.header.Access-Control-Max-Age": true
+      },
+      "StatusCode": "204"
+     }
+    ],
+    "ResourceId": {
+     "Ref": "QuinstreetAPIquestionsF476B0B5"
+    },
+    "RestApiId": {
+     "Ref": "QuinstreetAPI1BE5AE82"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Default/questions/OPTIONS/Resource"
+   }
+  },
+  "QuinstreetAPIquestionsGETApiPermissionQuinstreetAPI4A30B3B4GETquestions358A9120": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ListQuestionsLambda2E038ED2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:us-west-2:635442761850:",
+       {
+        "Ref": "QuinstreetAPI1BE5AE82"
+       },
+       "/",
+       {
+        "Ref": "QuinstreetAPIDeploymentStageprodFD7E293E"
+       },
+       "/GET/questions"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Default/questions/GET/ApiPermission.QuinstreetAPI4A30B3B4.GET..questions"
+   }
+  },
+  "QuinstreetAPIquestionsGETApiPermissionTestQuinstreetAPI4A30B3B4GETquestions2586EDB9": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ListQuestionsLambda2E038ED2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:us-west-2:635442761850:",
+       {
+        "Ref": "QuinstreetAPI1BE5AE82"
+       },
+       "/test-invoke-stage/GET/questions"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Default/questions/GET/ApiPermission.Test.QuinstreetAPI4A30B3B4.GET..questions"
+   }
+  },
+  "QuinstreetAPIquestionsGET0DC47F55": {
+   "Type": "AWS::ApiGateway::Method",
+   "Properties": {
+    "AuthorizationType": "NONE",
+    "HttpMethod": "GET",
+    "Integration": {
+     "IntegrationHttpMethod": "POST",
+     "IntegrationResponses": [
+      {
+       "ResponseParameters": {
+        "method.response.header.Access-Control-Allow-Origin": "'*'"
+       },
+       "StatusCode": "200"
+      }
+     ],
+     "Type": "AWS_PROXY",
+     "Uri": {
+      "Fn::Join": [
+       "",
+       [
+        "arn:",
+        {
+         "Ref": "AWS::Partition"
+        },
+        ":apigateway:us-west-2:lambda:path/2015-03-31/functions/",
+        {
+         "Fn::GetAtt": [
+          "ListQuestionsLambda2E038ED2",
+          "Arn"
+         ]
+        },
+        "/invocations"
+       ]
+      ]
+     }
+    },
+    "MethodResponses": [
+     {
+      "ResponseParameters": {
+       "method.response.header.Access-Control-Allow-Origin": true
+      },
+      "StatusCode": "200"
+     }
+    ],
+    "ResourceId": {
+     "Ref": "QuinstreetAPIquestionsF476B0B5"
+    },
+    "RestApiId": {
+     "Ref": "QuinstreetAPI1BE5AE82"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/QuinstreetAPI/Default/questions/GET/Resource"
+   }
+  },
+  "ListQuestionsLambdaServiceRoleA6168AAF": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Join": [
+       "",
+       [
+        "arn:",
+        {
+         "Ref": "AWS::Partition"
+        },
+        ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+       ]
+      ]
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/ListQuestionsLambda/ServiceRole/Resource"
+   }
+  },
+  "ListQuestionsLambdaServiceRoleDefaultPolicy2FD56F9B": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": [
+        "dynamodb:BatchGetItem",
+        "dynamodb:GetRecords",
+        "dynamodb:GetShardIterator",
+        "dynamodb:Query",
+        "dynamodb:GetItem",
+        "dynamodb:Scan",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:DescribeTable"
+       ],
+       "Effect": "Allow",
+       "Resource": [
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":dynamodb:us-west-2:635442761850:table/",
+           {
+            "Fn::ImportValue": "QuinstreetAgentCoreRuntime:ExportsOutputRefFAQTable4665F307E6B84315"
+           }
+          ]
+         ]
+        },
+        {
+         "Ref": "AWS::NoValue"
+        }
+       ]
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "ListQuestionsLambdaServiceRoleDefaultPolicy2FD56F9B",
+    "Roles": [
+     {
+      "Ref": "ListQuestionsLambdaServiceRoleA6168AAF"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/ListQuestionsLambda/ServiceRole/DefaultPolicy/Resource"
+   }
+  },
+  "ListQuestionsLambda2E038ED2": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Architectures": [
+     "arm64"
+    ],
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-635442761850-us-west-2",
+     "S3Key": "149a80232cee0ed04487705f866f7e77a068baad8d300995822e49b5f9fa8247.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "FAQ_TABLE_NAME": {
+       "Fn::ImportValue": "QuinstreetAgentCoreRuntime:ExportsOutputRefFAQTable4665F307E6B84315"
+      }
+     }
+    },
+    "FunctionName": "quinstreet-list-questions",
+    "Handler": "list_questions_handler.lambda_handler",
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "ListQuestionsLambdaServiceRoleA6168AAF",
+      "Arn"
+     ]
+    },
+    "Runtime": "python3.12",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "ListQuestionsLambdaServiceRoleDefaultPolicy2FD56F9B",
+    "ListQuestionsLambdaServiceRoleA6168AAF"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/ListQuestionsLambda/Resource",
+    "aws:asset:path": "asset.149a80232cee0ed04487705f866f7e77a068baad8d300995822e49b5f9fa8247",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "ListQuestionsLambdaLogRetention2C7E837C": {
+   "Type": "Custom::LogRetention",
+   "Properties": {
+    "ServiceToken": {
+     "Fn::GetAtt": [
+      "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A",
+      "Arn"
+     ]
+    },
+    "LogGroupName": {
+     "Fn::Join": [
+      "",
+      [
+       "/aws/lambda/",
+       {
+        "Ref": "ListQuestionsLambda2E038ED2"
+       }
+      ]
+     ]
+    },
+    "RetentionInDays": 7
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/ListQuestionsLambda/LogRetention/Resource"
+   }
+  },
+  "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Join": [
+       "",
+       [
+        "arn:",
+        {
+         "Ref": "AWS::Partition"
+        },
+        ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+       ]
+      ]
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/Resource"
+   }
+  },
+  "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": [
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy"
+       ],
+       "Effect": "Allow",
+       "Resource": "*"
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB",
+    "Roles": [
+     {
+      "Ref": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/DefaultPolicy/Resource"
+   }
+  },
+  "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Handler": "index.handler",
+    "Runtime": "nodejs22.x",
+    "Timeout": 900,
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-635442761850-us-west-2",
+     "S3Key": "2819175352ad1ce0dae768e83fc328fb70fb5f10b4a8ff0ccbcb791f02b0716d.zip"
+    },
+    "Role": {
+     "Fn::GetAtt": [
+      "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB",
+      "Arn"
+     ]
+    }
+   },
+   "DependsOn": [
+    "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB",
+    "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/Resource",
+    "aws:asset:path": "asset.2819175352ad1ce0dae768e83fc328fb70fb5f10b4a8ff0ccbcb791f02b0716d",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "CDKMetadata": {
+   "Type": "AWS::CDK::Metadata",
+   "Properties": {
+    "Analytics": "v2:deflate64:H4sIAAAAAAAA/1WQT2+DMAzFP0vvwWvpZVe6aadNq9julQkeS8kfRBxVEeK7L4FWYif//CznPaeEstzDfoc3X8i2L7RqYPpilL1I0mVqo0Xj2ga+sdF0Qk8CB9Uh0w0jTDV5rgYlXn7sBispXbAsXmnQLhpKmNRNlww6ytoKadWFUa7PfxD/ujYP7/SY3k0WnoVCk+ydXuVcz04rGXO70iw0mqZFmLJEo1HeK2fFW7CSMyT5wbPwxwt6T+yhyiX1cAqyJ15Cadd5eHddTZzyLwvbWJ+Bh8Bi2cwnKdv9T3uO6RT7dITDAZ53V69UMaYfUoagXusfAwzO3YkBAAA="
+   },
+   "Metadata": {
+    "aws:cdk:path": "QuinstreetAPI/CDKMetadata/Default"
+   }
+  }
+ },
+ "Outputs": {
+  "QuinstreetAPIEndpointAF5BD6A0": {
+   "Value": {
+    "Fn::Join": [
+     "",
+     [
+      "https://",
+      {
+       "Ref": "QuinstreetAPI1BE5AE82"
+      },
+      ".execute-api.us-west-2.",
+      {
+       "Ref": "AWS::URLSuffix"
+      },
+      "/",
+      {
+       "Ref": "QuinstreetAPIDeploymentStageprodFD7E293E"
+      },
+      "/"
+     ]
+    ]
+   }
+  },
+  "APIEndpoint": {
+   "Description": "API Gateway endpoint URL",
+   "Value": {
+    "Fn::Join": [
+     "",
+     [
+      "https://",
+      {
+       "Ref": "QuinstreetAPI1BE5AE82"
+      },
+      ".execute-api.us-west-2.",
+      {
+       "Ref": "AWS::URLSuffix"
+      },
+      "/",
+      {
+       "Ref": "QuinstreetAPIDeploymentStageprodFD7E293E"
+      },
+      "/"
+     ]
+    ]
+   },
+   "Export": {
+    "Name": "QuinstreetAPIEndpoint"
+   }
+  },
+  "QuestionsEndpoint": {
+   "Description": "Questions list endpoint: GET /questions",
+   "Value": {
+    "Fn::Join": [
+     "",
+     [
+      "https://",
+      {
+       "Ref": "QuinstreetAPI1BE5AE82"
+      },
+      ".execute-api.us-west-2.",
+      {
+       "Ref": "AWS::URLSuffix"
+      },
+      "/",
+      {
+       "Ref": "QuinstreetAPIDeploymentStageprodFD7E293E"
+      },
+      "/questions"
+     ]
+    ]
+   },
+   "Export": {
+    "Name": "QuestionsEndpoint"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

@@ -146,3 +146,8 @@ secrets/
 *.crt
 credentials.json
 config/local.json
+
+# Temporary/corrupted files
+=2.0.0
+*.tmp
+*.temp

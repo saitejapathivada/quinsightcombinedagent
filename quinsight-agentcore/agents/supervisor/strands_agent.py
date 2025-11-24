@@ -336,7 +336,33 @@ async def handler(payload: Dict[str, Any]):
                             }
                             # Include agent_thinking if present
                             if "agent_thinking" in viz_response:
-                                result["agent_thinking"] = viz_response.get("agent_thinking")
+                                agent_thinking = viz_response.get("agent_thinking")
+                                result["agent_thinking"] = agent_thinking
+                                
+                                # Log detailed thinking content for analysis
+                                if agent_thinking:
+                                    try:
+                                        # Truncate very long thinking content to avoid log overflow
+                                        thinking_for_log = agent_thinking
+                                        if len(agent_thinking) > 20000:
+                                            thinking_for_log = agent_thinking[:20000] + "... [truncated]"
+                                            logger.debug(f"Thinking content truncated for logging (original length: {len(agent_thinking)})")
+                                        
+                                        thinking_log_entry = {
+                                            "event_type": "supervisor_received_thinking",
+                                            "timestamp": time.time(),
+                                            "request_id": request_id,
+                                            "question_id": question_id,
+                                            "thinking": thinking_for_log,
+                                            "thinking_length": len(agent_thinking)
+                                        }
+                                        logger.info(f"SUPERVISOR_RECEIVED_THINKING: {json.dumps(thinking_log_entry, default=str, ensure_ascii=False)}")
+                                    except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
+                                        logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
+                                        # Log at least basic info even if full logging fails
+                                        logger.info(f"SUPERVISOR_RECEIVED_THINKING (simplified): event=supervisor_received_thinking, request_id={request_id}, thinking_length={len(agent_thinking) if agent_thinking else 0}")
+                                    except Exception as log_error:
+                                        logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
                         except json.JSONDecodeError as e:
                             logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}")
                             # Fallback to basic response

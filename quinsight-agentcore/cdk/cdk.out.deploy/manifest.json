@@ -1,0 +1,1073 @@
+{
+  "version": "48.0.0",
+  "artifacts": {
+    "QuinstreetAgentCoreInfra.assets": {
+      "type": "cdk:asset-manifest",
+      "properties": {
+        "file": "QuinstreetAgentCoreInfra.assets.json",
+        "requiresBootstrapStackVersion": 6,
+        "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version"
+      }
+    },
+    "QuinstreetAgentCoreInfra": {
+      "type": "aws:cloudformation:stack",
+      "environment": "aws://635442761850/us-west-2",
+      "properties": {
+        "templateFile": "QuinstreetAgentCoreInfra.template.json",
+        "terminationProtection": false,
+        "validateOnSynth": false,
+        "assumeRoleArn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-deploy-role-635442761850-us-west-2",
+        "cloudFormationExecutionRoleArn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-cfn-exec-role-635442761850-us-west-2",
+        "stackTemplateAssetObjectUrl": "s3://cdk-hnb659fds-assets-635442761850-us-west-2/c7fe48b123f45e5f9e2e01533406dea2629c737617bb94bea04ab67027900ad4.json",
+        "requiresBootstrapStackVersion": 6,
+        "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version",
+        "additionalDependencies": [
+          "QuinstreetAgentCoreInfra.assets"
+        ],
+        "lookupRole": {
+          "arn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-lookup-role-635442761850-us-west-2",
+          "requiresBootstrapStackVersion": 8,
+          "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version"
+        }
+      },
+      "dependencies": [
+        "QuinstreetAgentCoreInfra.assets"
+      ],
+      "metadata": {
+        "/QuinstreetAgentCoreInfra/SupervisorAgentRepository/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorAgentRepositoryB38E8E42"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/BuildArtifactsBucket/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "BuildArtifactsBucket7A483F0A"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/BuildArtifactsBucket/Policy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "BuildArtifactsBucketPolicyE27DABBE"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/BuildArtifactsBucket/AutoDeleteObjectsCustomResource/Default": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "BuildArtifactsBucketAutoDeleteObjectsCustomResourceF93543DB"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/Custom::S3AutoDeleteObjectsCustomResourceProvider": [
+          {
+            "type": "aws:cdk:is-custom-resource-handler-customResourceProvider",
+            "data": true
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/Custom::S3AutoDeleteObjectsCustomResourceProvider/Role": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CustomS3AutoDeleteObjectsCustomResourceProviderRole3B1BD092"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/Custom::S3AutoDeleteObjectsCustomResourceProvider/Handler": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CustomS3AutoDeleteObjectsCustomResourceProviderHandler9D90184F"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/AgentSourceBucket/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "AgentSourceBucket555E0FF3"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/AgentSourceBucket/Policy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "AgentSourceBucketPolicy24ED5BCB"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/AgentSourceBucket/AutoDeleteObjectsCustomResource/Default": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "AgentSourceBucketAutoDeleteObjectsCustomResource3450A7DA"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/BuildLogGroup/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "BuildLogGroup61A736A8"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/SupervisorAgentBuildProject/Role/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorAgentBuildProjectRole2F8FA3F4"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/SupervisorAgentBuildProject/Role/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorAgentBuildProjectRoleDefaultPolicyD47DFDBC"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/SupervisorAgentBuildProject/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorAgentBuildProjectD15AE9D9"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/ECRRepositoryUri": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ECRRepositoryUri"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/CodeBuildProjectName": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CodeBuildProjectName"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/SourceBucketName": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SourceBucketName"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/CDKMetadata/Default": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CDKMetadata"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/Exports/Output{\"Fn::GetAtt\":[\"SupervisorAgentRepositoryB38E8E42\",\"Arn\"]}": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ExportsOutputFnGetAttSupervisorAgentRepositoryB38E8E42Arn6DAB620B"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/Exports/Output{\"Ref\":\"SupervisorAgentRepositoryB38E8E42\"}": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ExportsOutputRefSupervisorAgentRepositoryB38E8E42A45E220E"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/BootstrapVersion": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "BootstrapVersion"
+          }
+        ],
+        "/QuinstreetAgentCoreInfra/CheckBootstrapVersion": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CheckBootstrapVersion"
+          }
+        ]
+      },
+      "displayName": "QuinstreetAgentCoreInfra"
+    },
+    "QuinstreetAgentCoreRuntime.assets": {
+      "type": "cdk:asset-manifest",
+      "properties": {
+        "file": "QuinstreetAgentCoreRuntime.assets.json",
+        "requiresBootstrapStackVersion": 6,
+        "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version"
+      }
+    },
+    "QuinstreetAgentCoreRuntime": {
+      "type": "aws:cloudformation:stack",
+      "environment": "aws://635442761850/us-west-2",
+      "properties": {
+        "templateFile": "QuinstreetAgentCoreRuntime.template.json",
+        "terminationProtection": false,
+        "validateOnSynth": false,
+        "assumeRoleArn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-deploy-role-635442761850-us-west-2",
+        "cloudFormationExecutionRoleArn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-cfn-exec-role-635442761850-us-west-2",
+        "stackTemplateAssetObjectUrl": "s3://cdk-hnb659fds-assets-635442761850-us-west-2/ca874e1a2029992203826af66efcb42959ca7345ea5425b319d86e2fdf060e25.json",
+        "requiresBootstrapStackVersion": 6,
+        "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version",
+        "additionalDependencies": [
+          "QuinstreetAgentCoreRuntime.assets"
+        ],
+        "lookupRole": {
+          "arn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-lookup-role-635442761850-us-west-2",
+          "requiresBootstrapStackVersion": 8,
+          "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version"
+        }
+      },
+      "dependencies": [
+        "QuinstreetAgentCoreInfra",
+        "QuinstreetAgentCoreRuntime.assets"
+      ],
+      "metadata": {
+        "/QuinstreetAgentCoreRuntime/DeployAgentSource/AwsCliLayer/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "DeployAgentSourceAwsCliLayerC2EF4A37"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/DeployAgentSource/CustomResource-512MiB/Default": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "DeployAgentSourceCustomResource512MiB8639EE3A"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB": [
+          {
+            "type": "aws:cdk:is-custom-resource-handler-singleton",
+            "data": true
+          },
+          {
+            "type": "aws:cdk:is-custom-resource-handler-runtime-family",
+            "data": 2
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB/ServiceRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiBServiceRoleBA21DBC1"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB/ServiceRole/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiBServiceRoleDefaultPolicy96C3E726"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB6723FB92"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/TriggerBuildLambda/ServiceRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "TriggerBuildLambdaServiceRole8CFEB0F1"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/TriggerBuildLambda/ServiceRole/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "TriggerBuildLambdaServiceRoleDefaultPolicy2B4685B5"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/TriggerBuildLambda/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "TriggerBuildLambda5AB3E9F2"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/TriggerCodeBuild/Default": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "TriggerCodeBuild"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQTable": [
+          {
+            "type": "aws:cdk:hasPhysicalName",
+            "data": {
+              "Ref": "FAQTable4665F307"
+            }
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQTable/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQTable4665F307"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/Subnet0": [
+          {
+            "type": "aws:cdk:warning",
+            "data": "No routeTableId was provided to the subnet 'subnet-0f002ed2265303372'. Attempting to read its .routeTable.routeTableId will return null/undefined. (More info: https://github.com/aws/aws-cdk/pull/3171) [ack: @aws-cdk/aws-ec2:noSubnetRouteTableId]",
+            "trace": [
+              "Annotations.addMessage (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/core/lib/annotations.js:1:2066)",
+              "Annotations.addWarningV2 (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/core/lib/annotations.js:1:984)",
+              "new ImportedSubnet2 (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:48208)",
+              "new ImportedSubnet2 (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/core/lib/prop-injectable.js:1:681)",
+              "Subnet2.fromSubnetAttributes (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:30535)",
+              "Subnet2.fromSubnetId (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:30621)",
+              "/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:316:151",
+              "Kernel._Kernel_ensureSync (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:917:24)",
+              "Kernel.sinvoke (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:316:102)",
+              "KernelHost.processRequest (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:15482:36)",
+              "KernelHost.run (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:15442:22)",
+              "Immediate._onImmediate (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:15443:45)",
+              "process.processImmediate (node:internal/timers:483:21)"
+            ]
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/Subnet1": [
+          {
+            "type": "aws:cdk:warning",
+            "data": "No routeTableId was provided to the subnet 'subnet-0d9f933331a9dcd9c'. Attempting to read its .routeTable.routeTableId will return null/undefined. (More info: https://github.com/aws/aws-cdk/pull/3171) [ack: @aws-cdk/aws-ec2:noSubnetRouteTableId]",
+            "trace": [
+              "Annotations.addMessage (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/core/lib/annotations.js:1:2066)",
+              "Annotations.addWarningV2 (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/core/lib/annotations.js:1:984)",
+              "new ImportedSubnet2 (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:48208)",
+              "new ImportedSubnet2 (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/core/lib/prop-injectable.js:1:681)",
+              "Subnet2.fromSubnetAttributes (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:30535)",
+              "Subnet2.fromSubnetId (/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/jsii-kernel-fR7pO3/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:30621)",
+              "/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:316:151",
+              "Kernel._Kernel_ensureSync (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:917:24)",
+              "Kernel.sinvoke (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:316:102)",
+              "KernelHost.processRequest (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:15482:36)",
+              "KernelHost.run (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:15442:22)",
+              "Immediate._onImmediate (/private/var/folders/l1/nfnk2vt17p57w20nk651d2vc0000gn/T/tmpy6utem58/lib/program.js:15443:45)",
+              "process.processImmediate (node:internal/timers:483:21)"
+            ]
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQLambdaSecurityGroup/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQLambdaSecurityGroup85AFFD6B"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/LambdaSecurityGroupId": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "LambdaSecurityGroupId"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQLambda/ServiceRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQLambdaServiceRole3E266A1A"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQLambda/ServiceRole/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQLambdaServiceRoleDefaultPolicy958B04D8"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQLambda/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQLambda7C63921D"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQLambda/LogRetention/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQLambdaLogRetentionA7EE7BDD"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/RedshiftConnectorLayer/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "RedshiftConnectorLayer702B1251"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/RedshiftLayerArn": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "RedshiftLayerArn"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/SupervisorAgentCoreRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorAgentCoreRoleC92B06E0"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/SupervisorAgentCoreRole/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorAgentCoreRoleDefaultPolicy8994E5BE"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/SupervisorAgentRuntime": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorAgentRuntime"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQTableName": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQTableName"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/FAQLambdaArn": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "FAQLambdaArn"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/AgentCoreRoleArn": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "AgentCoreRoleArn"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/ECRImageUri": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ECRImageUri"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/AgentCoreRuntimeArn": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "AgentCoreRuntimeArn"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/AgentCoreRuntimeId": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "AgentCoreRuntimeId"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/SupervisorEndpoint": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "SupervisorEndpoint"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/CDKMetadata/Default": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CDKMetadata"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/Exports/Output{\"Ref\":\"FAQTable4665F307\"}": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ExportsOutputRefFAQTable4665F307E6B84315"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/BootstrapVersion": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "BootstrapVersion"
+          }
+        ],
+        "/QuinstreetAgentCoreRuntime/CheckBootstrapVersion": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CheckBootstrapVersion"
+          }
+        ]
+      },
+      "displayName": "QuinstreetAgentCoreRuntime"
+    },
+    "QuinstreetAPI.assets": {
+      "type": "cdk:asset-manifest",
+      "properties": {
+        "file": "QuinstreetAPI.assets.json",
+        "requiresBootstrapStackVersion": 6,
+        "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version"
+      }
+    },
+    "QuinstreetAPI": {
+      "type": "aws:cloudformation:stack",
+      "environment": "aws://635442761850/us-west-2",
+      "properties": {
+        "templateFile": "QuinstreetAPI.template.json",
+        "terminationProtection": false,
+        "validateOnSynth": false,
+        "assumeRoleArn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-deploy-role-635442761850-us-west-2",
+        "cloudFormationExecutionRoleArn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-cfn-exec-role-635442761850-us-west-2",
+        "stackTemplateAssetObjectUrl": "s3://cdk-hnb659fds-assets-635442761850-us-west-2/67068e0ec5f18b8f98beb62ae69b71d16f45deccd855d732f189a4d53b259bec.json",
+        "requiresBootstrapStackVersion": 6,
+        "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version",
+        "additionalDependencies": [
+          "QuinstreetAPI.assets"
+        ],
+        "lookupRole": {
+          "arn": "arn:${AWS::Partition}:iam::635442761850:role/cdk-hnb659fds-lookup-role-635442761850-us-west-2",
+          "requiresBootstrapStackVersion": 8,
+          "bootstrapStackVersionSsmParameter": "/cdk-bootstrap/hnb659fds/version"
+        }
+      },
+      "dependencies": [
+        "QuinstreetAgentCoreRuntime",
+        "QuinstreetAPI.assets"
+      ],
+      "metadata": {
+        "/QuinstreetAPI/QuinstreetAPI/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPI1BE5AE82"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/CloudWatchRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPICloudWatchRoleB3624B3E"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Account": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIAccount6DF3B5B3"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Deployment/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIDeploymentDA30F5C9824a93ddfe27122e6c70043a821bcf14"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/DeploymentStage.prod/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIDeploymentStageprodFD7E293E"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Endpoint": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIEndpointAF5BD6A0"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Default/OPTIONS/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIOPTIONS91D806B8"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Default/questions/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIquestionsF476B0B5"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Default/questions/OPTIONS/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIquestionsOPTIONSD48DD1BE"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Default/questions/GET/ApiPermission.QuinstreetAPI4A30B3B4.GET..questions": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIquestionsGETApiPermissionQuinstreetAPI4A30B3B4GETquestions358A9120"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Default/questions/GET/ApiPermission.Test.QuinstreetAPI4A30B3B4.GET..questions": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIquestionsGETApiPermissionTestQuinstreetAPI4A30B3B4GETquestions2586EDB9"
+          }
+        ],
+        "/QuinstreetAPI/QuinstreetAPI/Default/questions/GET/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuinstreetAPIquestionsGET0DC47F55"
+          }
+        ],
+        "/QuinstreetAPI/ListQuestionsLambda/ServiceRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ListQuestionsLambdaServiceRoleA6168AAF"
+          }
+        ],
+        "/QuinstreetAPI/ListQuestionsLambda/ServiceRole/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ListQuestionsLambdaServiceRoleDefaultPolicy2FD56F9B"
+          }
+        ],
+        "/QuinstreetAPI/ListQuestionsLambda/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ListQuestionsLambda2E038ED2"
+          }
+        ],
+        "/QuinstreetAPI/ListQuestionsLambda/LogRetention/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "ListQuestionsLambdaLogRetention2C7E837C"
+          }
+        ],
+        "/QuinstreetAPI/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB"
+          }
+        ],
+        "/QuinstreetAPI/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/DefaultPolicy/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB"
+          }
+        ],
+        "/QuinstreetAPI/LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/Resource": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A"
+          }
+        ],
+        "/QuinstreetAPI/APIEndpoint": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "APIEndpoint"
+          }
+        ],
+        "/QuinstreetAPI/QuestionsEndpoint": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "QuestionsEndpoint"
+          }
+        ],
+        "/QuinstreetAPI/CDKMetadata/Default": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CDKMetadata"
+          }
+        ],
+        "/QuinstreetAPI/BootstrapVersion": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "BootstrapVersion"
+          }
+        ],
+        "/QuinstreetAPI/CheckBootstrapVersion": [
+          {
+            "type": "aws:cdk:logicalId",
+            "data": "CheckBootstrapVersion"
+          }
+        ]
+      },
+      "displayName": "QuinstreetAPI"
+    },
+    "Tree": {
+      "type": "cdk:tree",
+      "properties": {
+        "file": "tree.json"
+      }
+    },
+    "aws-cdk-lib/feature-flag-report": {
+      "type": "cdk:feature-flag-report",
+      "properties": {
+        "module": "aws-cdk-lib",
+        "flags": {
+          "@aws-cdk/aws-signer:signingProfileNamePassedToCfn": {
+            "recommendedValue": true,
+            "explanation": "Pass signingProfileName to CfnSigningProfile"
+          },
+          "@aws-cdk/core:newStyleStackSynthesis": {
+            "recommendedValue": true,
+            "explanation": "Switch to new stack synthesis method which enables CI/CD",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/core:stackRelativeExports": {
+            "userValue": true,
+            "recommendedValue": true,
+            "explanation": "Name exports based on the construct paths relative to the stack, rather than the global construct path",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-ecs-patterns:secGroupsDisablesImplicitOpenListener": {
+            "recommendedValue": true,
+            "explanation": "Disable implicit openListener when custom security groups are provided"
+          },
+          "@aws-cdk/aws-rds:lowercaseDbIdentifier": {
+            "recommendedValue": true,
+            "explanation": "Force lowercasing of RDS Cluster names in CDK",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-apigateway:usagePlanKeyOrderInsensitiveId": {
+            "recommendedValue": true,
+            "explanation": "Allow adding/removing multiple UsagePlanKeys independently",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-lambda:recognizeVersionProps": {
+            "recommendedValue": true,
+            "explanation": "Enable this feature flag to opt in to the updated logical id calculation for Lambda Version created using the  `fn.currentVersion`.",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-lambda:recognizeLayerVersion": {
+            "recommendedValue": true,
+            "explanation": "Enable this feature flag to opt in to the updated logical id calculation for Lambda Version created using the `fn.currentVersion`."
+          },
+          "@aws-cdk/aws-cloudfront:defaultSecurityPolicyTLSv1.2_2021": {
+            "recommendedValue": true,
+            "explanation": "Enable this feature flag to have cloudfront distributions use the security policy TLSv1.2_2021 by default.",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/core:checkSecretUsage": {
+            "recommendedValue": true,
+            "explanation": "Enable this flag to make it impossible to accidentally use SecretValues in unsafe locations"
+          },
+          "@aws-cdk/core:target-partitions": {
+            "recommendedValue": [
+              "aws",
+              "aws-cn"
+            ],
+            "explanation": "What regions to include in lookup tables of environment agnostic stacks"
+          },
+          "@aws-cdk-containers/ecs-service-extensions:enableDefaultLogDriver": {
+            "recommendedValue": true,
+            "explanation": "ECS extensions will automatically add an `awslogs` driver if no logging is specified"
+          },
+          "@aws-cdk/aws-ec2:uniqueImdsv2TemplateName": {
+            "recommendedValue": true,
+            "explanation": "Enable this feature flag to have Launch Templates generated by the `InstanceRequireImdsv2Aspect` use unique names."
+          },
+          "@aws-cdk/aws-ecs:arnFormatIncludesClusterName": {
+            "recommendedValue": true,
+            "explanation": "ARN format used by ECS. In the new ARN format, the cluster name is part of the resource ID."
+          },
+          "@aws-cdk/aws-iam:minimizePolicies": {
+            "recommendedValue": true,
+            "explanation": "Minimize IAM policies by combining Statements"
+          },
+          "@aws-cdk/core:validateSnapshotRemovalPolicy": {
+            "recommendedValue": true,
+            "explanation": "Error on snapshot removal policies on resources that do not support it."
+          },
+          "@aws-cdk/aws-codepipeline:crossAccountKeyAliasStackSafeResourceName": {
+            "recommendedValue": true,
+            "explanation": "Generate key aliases that include the stack name"
+          },
+          "@aws-cdk/aws-s3:createDefaultLoggingPolicy": {
+            "recommendedValue": true,
+            "explanation": "Enable this feature flag to create an S3 bucket policy by default in cases where an AWS service would automatically create the Policy if one does not exist."
+          },
+          "@aws-cdk/aws-sns-subscriptions:restrictSqsDescryption": {
+            "recommendedValue": true,
+            "explanation": "Restrict KMS key policy for encrypted Queues a bit more"
+          },
+          "@aws-cdk/aws-apigateway:disableCloudWatchRole": {
+            "recommendedValue": true,
+            "explanation": "Make default CloudWatch Role behavior safe for multiple API Gateways in one environment"
+          },
+          "@aws-cdk/core:enablePartitionLiterals": {
+            "recommendedValue": true,
+            "explanation": "Make ARNs concrete if AWS partition is known"
+          },
+          "@aws-cdk/aws-events:eventsTargetQueueSameAccount": {
+            "recommendedValue": true,
+            "explanation": "Event Rules may only push to encrypted SQS queues in the same account"
+          },
+          "@aws-cdk/aws-ecs:disableExplicitDeploymentControllerForCircuitBreaker": {
+            "recommendedValue": true,
+            "explanation": "Avoid setting the \"ECS\" deployment controller when adding a circuit breaker"
+          },
+          "@aws-cdk/aws-iam:importedRoleStackSafeDefaultPolicyName": {
+            "recommendedValue": true,
+            "explanation": "Enable this feature to by default create default policy names for imported roles that depend on the stack the role is in."
+          },
+          "@aws-cdk/aws-s3:serverAccessLogsUseBucketPolicy": {
+            "recommendedValue": true,
+            "explanation": "Use S3 Bucket Policy instead of ACLs for Server Access Logging"
+          },
+          "@aws-cdk/aws-route53-patters:useCertificate": {
+            "recommendedValue": true,
+            "explanation": "Use the official `Certificate` resource instead of `DnsValidatedCertificate`"
+          },
+          "@aws-cdk/customresources:installLatestAwsSdkDefault": {
+            "recommendedValue": false,
+            "explanation": "Whether to install the latest SDK by default in AwsCustomResource"
+          },
+          "@aws-cdk/aws-rds:databaseProxyUniqueResourceName": {
+            "recommendedValue": true,
+            "explanation": "Use unique resource name for Database Proxy"
+          },
+          "@aws-cdk/aws-codedeploy:removeAlarmsFromDeploymentGroup": {
+            "recommendedValue": true,
+            "explanation": "Remove CloudWatch alarms from deployment group"
+          },
+          "@aws-cdk/aws-apigateway:authorizerChangeDeploymentLogicalId": {
+            "recommendedValue": true,
+            "explanation": "Include authorizer configuration in the calculation of the API deployment logical ID."
+          },
+          "@aws-cdk/aws-ec2:launchTemplateDefaultUserData": {
+            "recommendedValue": true,
+            "explanation": "Define user data for a launch template by default when a machine image is provided."
+          },
+          "@aws-cdk/aws-secretsmanager:useAttachedSecretResourcePolicyForSecretTargetAttachments": {
+            "recommendedValue": true,
+            "explanation": "SecretTargetAttachments uses the ResourcePolicy of the attached Secret."
+          },
+          "@aws-cdk/aws-redshift:columnId": {
+            "recommendedValue": true,
+            "explanation": "Whether to use an ID to track Redshift column changes"
+          },
+          "@aws-cdk/aws-stepfunctions-tasks:enableEmrServicePolicyV2": {
+            "recommendedValue": true,
+            "explanation": "Enable AmazonEMRServicePolicy_v2 managed policies"
+          },
+          "@aws-cdk/aws-ec2:restrictDefaultSecurityGroup": {
+            "recommendedValue": true,
+            "explanation": "Restrict access to the VPC default security group"
+          },
+          "@aws-cdk/aws-apigateway:requestValidatorUniqueId": {
+            "recommendedValue": true,
+            "explanation": "Generate a unique id for each RequestValidator added to a method"
+          },
+          "@aws-cdk/aws-kms:aliasNameRef": {
+            "recommendedValue": true,
+            "explanation": "KMS Alias name and keyArn will have implicit reference to KMS Key"
+          },
+          "@aws-cdk/aws-kms:applyImportedAliasPermissionsToPrincipal": {
+            "recommendedValue": true,
+            "explanation": "Enable grant methods on Aliases imported by name to use kms:ResourceAliases condition"
+          },
+          "@aws-cdk/aws-autoscaling:generateLaunchTemplateInsteadOfLaunchConfig": {
+            "recommendedValue": true,
+            "explanation": "Generate a launch template when creating an AutoScalingGroup"
+          },
+          "@aws-cdk/core:includePrefixInUniqueNameGeneration": {
+            "recommendedValue": true,
+            "explanation": "Include the stack prefix in the stack name generation process"
+          },
+          "@aws-cdk/aws-efs:denyAnonymousAccess": {
+            "recommendedValue": true,
+            "explanation": "EFS denies anonymous clients accesses"
+          },
+          "@aws-cdk/aws-opensearchservice:enableOpensearchMultiAzWithStandby": {
+            "recommendedValue": true,
+            "explanation": "Enables support for Multi-AZ with Standby deployment for opensearch domains"
+          },
+          "@aws-cdk/aws-lambda-nodejs:useLatestRuntimeVersion": {
+            "recommendedValue": true,
+            "explanation": "Enables aws-lambda-nodejs.Function to use the latest available NodeJs runtime as the default"
+          },
+          "@aws-cdk/aws-efs:mountTargetOrderInsensitiveLogicalId": {
+            "recommendedValue": true,
+            "explanation": "When enabled, mount targets will have a stable logicalId that is linked to the associated subnet."
+          },
+          "@aws-cdk/aws-rds:auroraClusterChangeScopeOfInstanceParameterGroupWithEachParameters": {
+            "recommendedValue": true,
+            "explanation": "When enabled, a scope of InstanceParameterGroup for AuroraClusterInstance with each parameters will change."
+          },
+          "@aws-cdk/aws-appsync:useArnForSourceApiAssociationIdentifier": {
+            "recommendedValue": true,
+            "explanation": "When enabled, will always use the arn for identifiers for CfnSourceApiAssociation in the GraphqlApi construct rather than id."
+          },
+          "@aws-cdk/aws-rds:preventRenderingDeprecatedCredentials": {
+            "recommendedValue": true,
+            "explanation": "When enabled, creating an RDS database cluster from a snapshot will only render credentials for snapshot credentials."
+          },
+          "@aws-cdk/aws-codepipeline-actions:useNewDefaultBranchForCodeCommitSource": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the CodeCommit source action is using the default branch name 'main'."
+          },
+          "@aws-cdk/aws-cloudwatch-actions:changeLambdaPermissionLogicalIdForLambdaAction": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the logical ID of a Lambda permission for a Lambda action includes an alarm ID."
+          },
+          "@aws-cdk/aws-codepipeline:crossAccountKeysDefaultValueToFalse": {
+            "recommendedValue": true,
+            "explanation": "Enables Pipeline to set the default value for crossAccountKeys to false."
+          },
+          "@aws-cdk/aws-codepipeline:defaultPipelineTypeToV2": {
+            "recommendedValue": true,
+            "explanation": "Enables Pipeline to set the default pipeline type to V2."
+          },
+          "@aws-cdk/aws-kms:reduceCrossAccountRegionPolicyScope": {
+            "recommendedValue": true,
+            "explanation": "When enabled, IAM Policy created from KMS key grant will reduce the resource scope to this key only."
+          },
+          "@aws-cdk/pipelines:reduceAssetRoleTrustScope": {
+            "recommendedValue": true,
+            "explanation": "Remove the root account principal from PipelineAssetsFileRole trust policy",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-eks:nodegroupNameAttribute": {
+            "recommendedValue": true,
+            "explanation": "When enabled, nodegroupName attribute of the provisioned EKS NodeGroup will not have the cluster name prefix."
+          },
+          "@aws-cdk/aws-ec2:ebsDefaultGp3Volume": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the default volume type of the EBS volume will be GP3"
+          },
+          "@aws-cdk/aws-ecs:removeDefaultDeploymentAlarm": {
+            "recommendedValue": true,
+            "explanation": "When enabled, remove default deployment alarm settings"
+          },
+          "@aws-cdk/custom-resources:logApiResponseDataPropertyTrueDefault": {
+            "recommendedValue": false,
+            "explanation": "When enabled, the custom resource used for `AwsCustomResource` will configure the `logApiResponseData` property as true by default"
+          },
+          "@aws-cdk/aws-s3:keepNotificationInImportedBucket": {
+            "recommendedValue": false,
+            "explanation": "When enabled, Adding notifications to a bucket in the current stack will not remove notification from imported stack."
+          },
+          "@aws-cdk/aws-stepfunctions-tasks:useNewS3UriParametersForBedrockInvokeModelTask": {
+            "recommendedValue": true,
+            "explanation": "When enabled, use new props for S3 URI field in task definition of state machine for bedrock invoke model.",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/core:explicitStackTags": {
+            "recommendedValue": true,
+            "explanation": "When enabled, stack tags need to be assigned explicitly on a Stack."
+          },
+          "@aws-cdk/aws-ecs:enableImdsBlockingDeprecatedFeature": {
+            "recommendedValue": false,
+            "explanation": "When set to true along with canContainersAccessInstanceRole=false in ECS cluster, new updated commands will be added to UserData to block container accessing IMDS. **Applicable to Linux only. IMPORTANT: See [details.](#aws-cdkaws-ecsenableImdsBlockingDeprecatedFeature)**"
+          },
+          "@aws-cdk/aws-ecs:disableEcsImdsBlocking": {
+            "recommendedValue": true,
+            "explanation": "When set to true, CDK synth will throw exception if canContainersAccessInstanceRole is false. **IMPORTANT: See [details.](#aws-cdkaws-ecsdisableEcsImdsBlocking)**"
+          },
+          "@aws-cdk/aws-ecs:reduceEc2FargateCloudWatchPermissions": {
+            "recommendedValue": true,
+            "explanation": "When enabled, we will only grant the necessary permissions when users specify cloudwatch log group through logConfiguration"
+          },
+          "@aws-cdk/aws-dynamodb:resourcePolicyPerReplica": {
+            "recommendedValue": true,
+            "explanation": "When enabled will allow you to specify a resource policy per replica, and not copy the source table policy to all replicas"
+          },
+          "@aws-cdk/aws-ec2:ec2SumTImeoutEnabled": {
+            "recommendedValue": true,
+            "explanation": "When enabled, initOptions.timeout and resourceSignalTimeout values will be summed together."
+          },
+          "@aws-cdk/aws-appsync:appSyncGraphQLAPIScopeLambdaPermission": {
+            "recommendedValue": true,
+            "explanation": "When enabled, a Lambda authorizer Permission created when using GraphqlApi will be properly scoped with a SourceArn."
+          },
+          "@aws-cdk/aws-rds:setCorrectValueForDatabaseInstanceReadReplicaInstanceResourceId": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the value of property `instanceResourceId` in construct `DatabaseInstanceReadReplica` will be set to the correct value which is `DbiResourceId` instead of currently `DbInstanceArn`"
+          },
+          "@aws-cdk/core:cfnIncludeRejectComplexResourceUpdateCreatePolicyIntrinsics": {
+            "recommendedValue": true,
+            "explanation": "When enabled, CFN templates added with `cfn-include` will error if the template contains Resource Update or Create policies with CFN Intrinsics that include non-primitive values."
+          },
+          "@aws-cdk/aws-lambda-nodejs:sdkV3ExcludeSmithyPackages": {
+            "recommendedValue": true,
+            "explanation": "When enabled, both `@aws-sdk` and `@smithy` packages will be excluded from the Lambda Node.js 18.x runtime to prevent version mismatches in bundled applications."
+          },
+          "@aws-cdk/aws-stepfunctions-tasks:fixRunEcsTaskPolicy": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the resource of IAM Run Ecs policy generated by SFN EcsRunTask will reference the definition, instead of constructing ARN."
+          },
+          "@aws-cdk/aws-ec2:bastionHostUseAmazonLinux2023ByDefault": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the BastionHost construct will use the latest Amazon Linux 2023 AMI, instead of Amazon Linux 2."
+          },
+          "@aws-cdk/core:aspectStabilization": {
+            "recommendedValue": true,
+            "explanation": "When enabled, a stabilization loop will be run when invoking Aspects during synthesis.",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-route53-targets:userPoolDomainNameMethodWithoutCustomResource": {
+            "recommendedValue": true,
+            "explanation": "When enabled, use a new method for DNS Name of user pool domain target without creating a custom resource."
+          },
+          "@aws-cdk/aws-elasticloadbalancingV2:albDualstackWithoutPublicIpv4SecurityGroupRulesDefault": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the default security group ingress rules will allow IPv6 ingress from anywhere"
+          },
+          "@aws-cdk/aws-iam:oidcRejectUnauthorizedConnections": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the default behaviour of OIDC provider will reject unauthorized connections"
+          },
+          "@aws-cdk/core:enableAdditionalMetadataCollection": {
+            "recommendedValue": true,
+            "explanation": "When enabled, CDK will expand the scope of usage data collected to better inform CDK development and improve communication for security concerns and emerging issues."
+          },
+          "@aws-cdk/aws-lambda:createNewPoliciesWithAddToRolePolicy": {
+            "recommendedValue": false,
+            "explanation": "[Deprecated] When enabled, Lambda will create new inline policies with AddToRolePolicy instead of adding to the Default Policy Statement"
+          },
+          "@aws-cdk/aws-s3:setUniqueReplicationRoleName": {
+            "recommendedValue": true,
+            "explanation": "When enabled, CDK will automatically generate a unique role name that is used for s3 object replication."
+          },
+          "@aws-cdk/pipelines:reduceStageRoleTrustScope": {
+            "recommendedValue": true,
+            "explanation": "Remove the root account principal from Stage addActions trust policy",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-events:requireEventBusPolicySid": {
+            "recommendedValue": true,
+            "explanation": "When enabled, grantPutEventsTo() will use resource policies with Statement IDs for service principals."
+          },
+          "@aws-cdk/core:aspectPrioritiesMutating": {
+            "recommendedValue": true,
+            "explanation": "When set to true, Aspects added by the construct library on your behalf will be given a priority of MUTATING."
+          },
+          "@aws-cdk/aws-dynamodb:retainTableReplica": {
+            "recommendedValue": true,
+            "explanation": "When enabled, table replica will be default to the removal policy of source table unless specified otherwise."
+          },
+          "@aws-cdk/cognito:logUserPoolClientSecretValue": {
+            "recommendedValue": false,
+            "explanation": "When disabled, the value of the user pool client secret will not be logged in the custom resource lambda function logs."
+          },
+          "@aws-cdk/pipelines:reduceCrossAccountActionRoleTrustScope": {
+            "recommendedValue": true,
+            "explanation": "When enabled, scopes down the trust policy for the cross-account action role",
+            "unconfiguredBehavesLike": {
+              "v2": true
+            }
+          },
+          "@aws-cdk/aws-stepfunctions:useDistributedMapResultWriterV2": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the resultWriterV2 property of DistributedMap will be used insted of resultWriter"
+          },
+          "@aws-cdk/s3-notifications:addS3TrustKeyPolicyForSnsSubscriptions": {
+            "recommendedValue": true,
+            "explanation": "Add an S3 trust policy to a KMS key resource policy for SNS subscriptions."
+          },
+          "@aws-cdk/aws-ec2:requirePrivateSubnetsForEgressOnlyInternetGateway": {
+            "recommendedValue": true,
+            "explanation": "When enabled, the EgressOnlyGateway resource is only created if private subnets are defined in the dual-stack VPC."
+          },
+          "@aws-cdk/aws-ec2-alpha:useResourceIdForVpcV2Migration": {
+            "recommendedValue": false,
+            "explanation": "When enabled, use resource IDs for VPC V2 migration"
+          },
+          "@aws-cdk/aws-s3:publicAccessBlockedByDefault": {
+            "recommendedValue": true,
+            "explanation": "When enabled, setting any combination of options for BlockPublicAccess will automatically set true for any options not defined."
+          },
+          "@aws-cdk/aws-lambda:useCdkManagedLogGroup": {
+            "recommendedValue": true,
+            "explanation": "When enabled, CDK creates and manages loggroup for the lambda function"
+          }
+        }
+      }
+    }
+  },
+  "minimumCliVersion": "2.1030.0"
+}
