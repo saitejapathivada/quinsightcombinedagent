@@ -91,13 +91,26 @@ You MUST extract the SQL query and query results from the input message and incl
   - `question_id`: string from input metadata (if provided)
   - `source`: string from input metadata (if provided)
 
-## Chart Type Selection Rules
+## Chart Type Selection
 
-- **Time series data** (date, month, week, year columns): Use `line_chart` or `area_chart`
-- **Categorical comparisons** (top N items): Use `bar_chart` or `horizontal_bar_chart`
-- **Multiple metrics per category**: Use `grouped_bar_chart`
-- **Percentage breakdowns**: Use `pie_chart`
-- **Single data point**: Use `line_chart` or `bar_chart` (still valid for single point)
+Analyze the data structure, relationships, and patterns to determine the **best possible chart type** for effective visualization. Consider:
+
+- **Data characteristics**: Time series, categorical, numerical distributions, relationships between variables
+- **Visualization goals**: Trend analysis, comparison, distribution, correlation, composition
+- **Data volume**: Number of data points, categories, and dimensions
+- **User needs**: What insights will be most valuable for the audience
+
+**Available chart types**: `line_chart`, `bar_chart`, `area_chart`, `pie_chart`, `scatter_plot`, `grouped_bar_chart`, `horizontal_bar_chart`, `table`
+
+**Guidelines** (not strict rules - use your judgment):
+- Time series data often benefits from `line_chart` or `area_chart` to show trends over time
+- Categorical comparisons may work well with `bar_chart` or `horizontal_bar_chart`
+- Multiple metrics per category might use `grouped_bar_chart` for side-by-side comparison
+- Percentage breakdowns could use `pie_chart` when showing parts of a whole
+- Relationships between variables might benefit from `scatter_plot`
+- Complex or multi-dimensional data might be best as a `table`
+
+**Always explain your chart choice reasoning in the `chart_reasoning` metadata field.**
 
 ## Color Scheme
 

@@ -329,51 +329,56 @@ class FinancialDataHeuristics:
             return "HIGH"
     
     def _suggest_chart_type(self) -> Dict[str, Any]:
-        """Suggest the best chart type based on data structure."""
-        # Rule 1: Time series (date + numeric) → line chart
+        """
+        Suggest a chart type based on data structure analysis.
+        
+        These are suggestions based on common patterns - the agent should use
+        judgment to determine the best visualization for the specific data and use case.
+        """
+        # Suggestion 1: Time series data often benefits from line/area charts
         if self.date_columns and self.numeric_columns:
             return {
                 "type": "line",
-                "reasoning": f"Time series data with date column ({self.date_columns[0]}) and {len(self.numeric_columns)} metric(s)",
+                "reasoning": f"Time series data detected with date column ({self.date_columns[0]}) and {len(self.numeric_columns)} metric(s). Line chart often effective for showing trends over time, but consider area chart for volume emphasis or other types based on specific goals.",
                 "xKey": self.date_columns[0],
                 "yKeys": self.numeric_columns[:3],  # Top 3 numeric columns
                 "confidence": "high"
             }
         
-        # Rule 2: Categories + numeric → bar chart
+        # Suggestion 2: Categorical data often works well with bar charts
         if self.categorical_columns and self.numeric_columns:
             return {
                 "type": "bar",
-                "reasoning": f"Categorical comparison with {self.categorical_columns[0]} across {len(self.numeric_columns)} metric(s)",
+                "reasoning": f"Categorical data detected with {self.categorical_columns[0]} and {len(self.numeric_columns)} metric(s). Bar chart often effective for comparisons, but consider horizontal bars for long labels, pie chart for proportions, or other types based on visualization goals.",
                 "xKey": self.categorical_columns[0],
                 "yKeys": self.numeric_columns[:3],
                 "confidence": "high"
             }
         
-        # Rule 3: Multiple numeric columns → line/bar for comparison
+        # Suggestion 3: Multiple metrics may benefit from grouped or multi-series charts
         if len(self.numeric_columns) >= 2:
             return {
                 "type": "line",
-                "reasoning": f"Multi-metric comparison across {len(self.numeric_columns)} metrics",
+                "reasoning": f"Multiple metrics detected ({len(self.numeric_columns)}). Consider line chart for trends, grouped bar for side-by-side comparison, or other types based on relationships and visualization goals.",
                 "xKey": self.columns[0],
                 "yKeys": self.numeric_columns,
                 "confidence": "medium"
             }
         
-        # Rule 4: Single numeric + single row → KPI
+        # Suggestion 4: Single data point might be best as KPI or simple chart
         if len(self.numeric_columns) == 1 and self.row_count == 1:
             return {
                 "type": "kpi",
-                "reasoning": "Single metric display",
+                "reasoning": "Single metric with one data point detected. KPI display often appropriate, but consider if a simple chart would add value based on context.",
                 "xKey": None,
                 "yKeys": self.numeric_columns,
                 "confidence": "high"
             }
         
-        # Default: Bar chart
+        # Default suggestion: Bar chart as general-purpose option
         return {
             "type": "bar",
-            "reasoning": "General data display",
+            "reasoning": "General data structure detected. Bar chart suggested as general-purpose option, but analyze data characteristics and visualization goals to determine the best chart type.",
             "xKey": self.columns[0] if self.columns else None,
             "yKeys": self.numeric_columns[:3] if self.numeric_columns else [],
             "confidence": "low"

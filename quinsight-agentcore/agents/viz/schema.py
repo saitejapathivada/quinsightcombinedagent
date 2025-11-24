@@ -21,36 +21,6 @@ class KPI(BaseModel):
     trend: Optional[str] = None
 
 
-class ChartDataset(BaseModel):
-    """Chart.js dataset"""
-    label: str
-    data: List[float]
-    borderColor: Optional[str] = None
-    backgroundColor: Optional[str] = None
-    fill: Optional[bool] = None
-    tension: Optional[float] = None
-    pointRadius: Optional[int] = None
-    pointHoverRadius: Optional[int] = None
-    pointBackgroundColor: Optional[str] = None
-    pointBorderColor: Optional[str] = None
-    pointBorderWidth: Optional[int] = None
-
-
-class ChartData(BaseModel):
-    """Chart.js data structure"""
-    labels: List[str]
-    datasets: List[Dict[str, Any]]  # Flexible for different chart types
-
-
-class ChartConfig(BaseModel):
-    """Chart.js configuration"""
-    responsive: bool = True
-    maintainAspectRatio: bool = False
-    interaction: Optional[Dict[str, Any]] = None
-    scales: Optional[Dict[str, Any]] = None
-    plugins: Optional[Dict[str, Any]] = None
-
-
 class AlternativeView(BaseModel):
     """Alternative visualization option"""
     type: str

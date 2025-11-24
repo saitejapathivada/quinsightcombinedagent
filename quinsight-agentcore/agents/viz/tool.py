@@ -48,6 +48,8 @@ BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
 MAX_THINKING_LENGTH_RESPONSE = 1000  # Max length for thinking in API response (to avoid token limits)
 MAX_LOG_RESPONSE_LENGTH = 50000  # Max length for raw response in logs
 MAX_ERROR_PREVIEW_LENGTH = 2000  # Max length for error response previews
+MAX_AGENT_TOKENS = 16384  # Max tokens for agent responses (increased for large datasets)
+MAX_RESULT_ROWS_FOR_AGENT = 50  # Max number of rows to send to agent (truncate if larger)
 
 # Singleton agent instance for performance optimization
 _viz_agent_singleton = None
@@ -170,7 +172,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                     model=bedrock_model,
                     name="quinsight_viz_agent",
                     description="Visualization Agent - Generates charts and insights from query results",
-                    system_prompt=system_prompt
+                    system_prompt=system_prompt,
+                    max_tokens=MAX_AGENT_TOKENS
                 )
             else:
                 logger.info("Using standard Agent initialization (prompt-based thinking)")
@@ -178,7 +181,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                     model=CLAUDE_MODEL_ID,
                     name="quinsight_viz_agent",
                     description="Visualization Agent - Generates charts and insights from query results",
-                    system_prompt=system_prompt
+                    system_prompt=system_prompt,
+                    max_tokens=MAX_AGENT_TOKENS
                 )
             
             logger.info("Visualization Agent initialized successfully (singleton)")
@@ -1027,11 +1031,19 @@ def visualization_agent_tool(
         if not isinstance(results, list):
             raise ValueError("results must be a list of dictionaries")
         
-        # Apply heuristics layer for pre-computed analysis
+        # Truncate large datasets to avoid token limits
+        original_result_count = len(results)
+        truncated_results = results
+        if original_result_count > MAX_RESULT_ROWS_FOR_AGENT:
+            logger.warning(f"Large dataset detected ({original_result_count} rows). Truncating to {MAX_RESULT_ROWS_FOR_AGENT} rows to avoid token limits.")
+            truncated_results = results[:MAX_RESULT_ROWS_FOR_AGENT]
+            logger.info(f"Truncated dataset from {original_result_count} to {len(truncated_results)} rows")
+        
+        # Apply heuristics layer for pre-computed analysis (use truncated data for heuristics too)
         heuristics_context = ""
         try:
-            if results and isinstance(results, list):
-                heuristics_context = analyze_data(results, sql_query)
+            if truncated_results and isinstance(truncated_results, list):
+                heuristics_context = analyze_data(truncated_results, sql_query)
                 logger.info("Heuristics applied successfully: added %d characters", len(heuristics_context))
         except Exception as e:
             logger.warning("Heuristics layer failed, continuing without: %s", str(e))
@@ -1051,14 +1063,15 @@ def visualization_agent_tool(
             logger.debug(f"Could not extract system prompt from agent: {str(e)}, using empty string")
             system_prompt = ""
         
-        # Build enhanced message for Claude
-        result_json = json.dumps(results, default=str)
+        # Build enhanced message for Claude (use truncated results)
+        result_json = json.dumps(truncated_results, default=str)
+        row_count_note = f" ({original_result_count} total, showing first {len(truncated_results)})" if original_result_count > MAX_RESULT_ROWS_FOR_AGENT else ""
         enhanced_message = f"""Analyze the following SQL query results and generate a complete visualization.
 
 SQL Query:
 {sql_query}
 
-Query Results ({len(results)} rows):
+Query Results ({len(truncated_results)} rows{row_count_note}):
 {result_json}"""
         
         if heuristics_context:
@@ -1184,8 +1197,10 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             
             # Validate response
             if not text_content:
-                logger.warning("Empty text content from Claude invocation, this may cause JSON parsing to fail")
-                text_content = ""
+                logger.error("Empty text content from Claude invocation - no response received")
+                logger.error(f"Response details: type={type(raw_response)}, has_content={hasattr(raw_response, 'content') if raw_response else False}")
+                # Raise an error to be caught by outer handler
+                raise ValueError("Empty response from Claude agent - no text content extracted")
                 
         except Exception as invoke_error:
             logger.error(f"Error invoking Claude: {str(invoke_error)}", exc_info=True)
@@ -1276,13 +1291,22 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         }
         return json.dumps(error_response, default=str, indent=2)
     except Exception as e:
-        logger.exception("Error in visualization agent tool: %s", str(e))
+        error_message = str(e)
+        logger.exception("Error in visualization agent tool: %s", error_message)
+        
+        # Check for specific error types
+        is_max_tokens_error = "max_tokens" in error_message.lower() or "MaxTokensReached" in str(type(e).__name__)
+        
+        if is_max_tokens_error:
+            error_message = f"Dataset too large for visualization generation. Consider reducing the number of rows or columns. Original error: {error_message}"
+            logger.warning(f"Max tokens error detected. Dataset size: {len(results) if results else 0} rows")
+        
         error_response = {
             "query": sql_query if sql_query else "",
             "result": results if results else [],
             "visualization": {
                 "status": "error",
-                "error": f"Visualization generation failed: {str(e)}"
+                "error": f"Visualization generation failed: {error_message}"
             },
             "agent_thinking": None
         }

@@ -752,6 +752,6 @@ This document contains examples demonstrating how to transform SQL query results
 2. **DataKeys**: For each series to display, create a dataKey object with `key` (property name), `name` (display label), `stroke` (line/border color), and `fill` (fill color)
 3. **KPIs**: Extract meaningful metrics and format them with appropriate units (K, M, %, $)
 4. **Insights**: Provide 2-5 key findings with specific numbers, and 2-3 actionable recommendations
-5. **Chart Selection**: Choose chart type based on data characteristics (time series → line/area, categorical → bar, percentages → pie, multiple metrics → grouped bar)
+5. **Chart Selection**: Analyze the data structure, relationships, and visualization goals to determine the best chart type. Consider data characteristics (time series, categorical, numerical), visualization goals (trends, comparisons, distributions), and user needs. The heuristics layer provides suggestions, but you should use your judgment to select the most effective visualization. Always explain your reasoning in the `chart_reasoning` metadata field.
 6. **Recharts Config**: Include comprehensive configuration for ResponsiveContainer, axes, tooltips, legends, and grid styling
 
