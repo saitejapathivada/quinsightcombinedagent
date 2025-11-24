@@ -253,13 +253,12 @@ for idx, question_id in enumerate(question_ids, 1):
                                             else:
                                                 print(f"    - {rec}")
                     
-                    # Print full JSON response (only for single question to avoid clutter)
-                    if total_questions == 1:
-                        print("\n" + "=" * 80)
-                        print("Full JSON Response:")
-                        print("=" * 80)
-                        print(json.dumps(parsed, indent=2))
-                        print("=" * 80)
+                    # Print full JSON response
+                    print("\n" + "=" * 80)
+                    print("Full JSON Response:")
+                    print("=" * 80)
+                    print(json.dumps(parsed, indent=2))
+                    print("=" * 80)
                     
                     # Check for errors
                     if 'error' in parsed:

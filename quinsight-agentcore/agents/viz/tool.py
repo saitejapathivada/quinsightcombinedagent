@@ -25,8 +25,17 @@ from typing import Any, Dict, List, Optional, Tuple
 try:
     from strands import Agent, tool
     from strands.models import BedrockModel
+    # Try to import MaxTokensReachedException if available
+    try:
+        from strands.exceptions import MaxTokensReachedException
+    except ImportError:
+        MaxTokensReachedException = None  # Not available in this version
 except ImportError:
     raise ImportError("strands-agents is required. Install with: pip install strands-agents")
+
+# Ensure MaxTokensReachedException is defined even if import failed
+if 'MaxTokensReachedException' not in globals():
+    MaxTokensReachedException = None
 
 try:
     from agents.viz.heuristics import analyze_data
@@ -48,8 +57,8 @@ BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
 MAX_THINKING_LENGTH_RESPONSE = 1000  # Max length for thinking in API response (to avoid token limits)
 MAX_LOG_RESPONSE_LENGTH = 50000  # Max length for raw response in logs
 MAX_ERROR_PREVIEW_LENGTH = 2000  # Max length for error response previews
-MAX_AGENT_TOKENS = 16384  # Max tokens for agent responses (increased for large datasets)
-MAX_RESULT_ROWS_FOR_AGENT = 50  # Max number of rows to send to agent (truncate if larger)
+MAX_RESULT_ROWS_FOR_AGENT = 50  # Max number of rows to send to agent (truncate if larger to avoid token limits)
+MAX_JSON_SIZE_FOR_AGENT = 20000  # Max JSON size in characters to send to agent (truncate if larger to avoid token limits)
 
 # Singleton agent instance for performance optimization
 _viz_agent_singleton = None
@@ -165,6 +174,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 logger.warning("Fewshots file not found in any location - continuing without examples")
             
             # Create agent - use BedrockModel if extended thinking is enabled and model supports it
+            # Note: Strands Agent doesn't accept max_tokens parameter - it uses model defaults
+            # We handle large datasets via data truncation (MAX_RESULT_ROWS_FOR_AGENT)
             if USE_EXTENDED_THINKING_API and 'claude-3-5-sonnet' in CLAUDE_MODEL_ID:
                 logger.info("Using BedrockModel for extended thinking API support")
                 bedrock_model = BedrockModel(model_id=CLAUDE_MODEL_ID)
@@ -172,18 +183,16 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                     model=bedrock_model,
                     name="quinsight_viz_agent",
                     description="Visualization Agent - Generates charts and insights from query results",
-                    system_prompt=system_prompt,
-                    max_tokens=MAX_AGENT_TOKENS
+                    system_prompt=system_prompt
                 )
             else:
                 logger.info("Using standard Agent initialization (prompt-based thinking)")
                 _viz_agent_singleton = Agent(
                     model=CLAUDE_MODEL_ID,
-                    name="quinsight_viz_agent",
-                    description="Visualization Agent - Generates charts and insights from query results",
-                    system_prompt=system_prompt,
-                    max_tokens=MAX_AGENT_TOKENS
-                )
+                name="quinsight_viz_agent",
+                description="Visualization Agent - Generates charts and insights from query results",
+                system_prompt=system_prompt
+            )
             
             logger.info("Visualization Agent initialized successfully (singleton)")
             
@@ -750,7 +759,7 @@ def _parse_agent_response_with_thinking(
                 
                 # Check if parsed dict looks like a visualization object (not just a data row)
                 # A valid visualization should have at least one of: status, kpis, visualization, chart_type
-                if isinstance(parsed, dict):
+                elif isinstance(parsed, dict):
                     has_visualization_structure = any(key in parsed for key in ['status', 'kpis', 'visualization', 'chart_type', 'insights', 'metadata'])
                     # Also check if it's NOT just a data row (data rows typically have column names as keys)
                     is_data_row = len(parsed) <= 5 and not has_visualization_structure
@@ -780,7 +789,7 @@ def _parse_agent_response_with_thinking(
                         return json.dumps(parsed, default=str, indent=2)
                 
                 # If parsed is not a dict or doesn't match any pattern, wrap it in error response
-                if not isinstance(parsed, dict):
+                elif not isinstance(parsed, dict):
                     logger.warning(f"Parsed JSON is not a dict (type: {type(parsed)}), wrapping in error response")
                     error_response = {
                         "query": sql_query,
@@ -882,6 +891,8 @@ def _parse_agent_response_with_thinking(
                     else:
                         # Not a control character error, re-raise
                         raise candidate_error
+                
+                # Process parsed JSON
                 if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
                     logger.info(f"Extracted combined format from text using {strategy}")
                     parsed['agent_thinking'] = truncated_thinking
@@ -895,7 +906,7 @@ def _parse_agent_response_with_thinking(
                         "agent_thinking": truncated_thinking
                     }
                     return json.dumps(combined_response, default=str, indent=2)
-                if isinstance(parsed, dict):
+                elif isinstance(parsed, dict):
                     has_visualization_structure = any(key in parsed for key in ['status', 'kpis', 'visualization', 'chart_type', 'insights', 'metadata'])
                     is_data_row = len(parsed) <= 5 and not has_visualization_structure
                     if has_visualization_structure:
@@ -955,20 +966,20 @@ def _parse_agent_response_with_thinking(
         raw_response_preview = content[:MAX_ERROR_PREVIEW_LENGTH] if content and len(content) > MAX_ERROR_PREVIEW_LENGTH else (content if content else "Empty content")
         if content and len(content) > MAX_ERROR_PREVIEW_LENGTH:
             raw_response_preview += f"\n... (truncated, total length: {len(content)} chars)"
-        error_response = {
-            "query": sql_query,
-            "result": results,
-            "visualization": {
-                "status": "error",
-                "error": "Failed to parse agent response as JSON",
+            error_response = {
+                "query": sql_query,
+                "result": results,
+                "visualization": {
+                    "status": "error",
+                    "error": "Failed to parse agent response as JSON",
                 "raw_response": raw_response_preview,
                 "content_length": len(content) if content else 0,
                 "parse_error": parse_error_details if parse_error_details else "Unknown parsing error"
             },
             "agent_thinking": truncated_thinking
-        }
-        return json.dumps(error_response, default=str, indent=2)
-        
+            }
+            return json.dumps(error_response, default=str, indent=2)
+            
     except Exception as e:
         logger.exception("Error parsing agent response: %s", str(e))
         # Use truncated thinking for error response too
@@ -1011,13 +1022,17 @@ def visualization_agent_tool(
         {
             "query": "<original SQL query>",
             "result": [<query results array>],
-            "visualization": {...},
+                "visualization": {...},
             "agent_thinking": "<thinking/reasoning content>"
         }
         
     Raises:
         ValueError: If required parameters are missing
     """
+    # Initialize variables for error handling
+    truncated_results = results if results else []
+    original_result_count = len(results) if results else 0
+    
     try:
         logger.info("Visualization agent tool invoked: query_length=%d, rows=%d", 
                    len(sql_query) if sql_query else 0, 
@@ -1032,12 +1047,42 @@ def visualization_agent_tool(
             raise ValueError("results must be a list of dictionaries")
         
         # Truncate large datasets to avoid token limits
+        # Strategy: First truncate by row count, then by JSON size if still too large
         original_result_count = len(results)
         truncated_results = results
+        
+        # Step 1: Truncate by row count
         if original_result_count > MAX_RESULT_ROWS_FOR_AGENT:
             logger.warning(f"Large dataset detected ({original_result_count} rows). Truncating to {MAX_RESULT_ROWS_FOR_AGENT} rows to avoid token limits.")
             truncated_results = results[:MAX_RESULT_ROWS_FOR_AGENT]
             logger.info(f"Truncated dataset from {original_result_count} to {len(truncated_results)} rows")
+        
+        # Step 2: Check JSON size and truncate further if needed
+        result_json = json.dumps(truncated_results, default=str)
+        if len(result_json) > MAX_JSON_SIZE_FOR_AGENT:
+            logger.warning(f"JSON size too large ({len(result_json)} chars). Truncating rows until JSON size is acceptable.")
+            # Binary search for optimal row count
+            low, high = 1, len(truncated_results)
+            optimal_count = 1
+            while low <= high:
+                mid = (low + high) // 2
+                test_json = json.dumps(truncated_results[:mid], default=str)
+                if len(test_json) <= MAX_JSON_SIZE_FOR_AGENT:
+                    optimal_count = mid
+                    low = mid + 1
+                else:
+                    high = mid - 1
+            truncated_results = truncated_results[:optimal_count]
+            result_json = json.dumps(truncated_results, default=str)
+            logger.info(f"Further truncated to {len(truncated_results)} rows (JSON size: {len(result_json)} chars)")
+        
+        # Safety check: Ensure we have at least 1 row (or handle empty case)
+        if len(truncated_results) == 0:
+            logger.warning("Truncation resulted in 0 rows. Using first row only.")
+            truncated_results = results[:1] if results else []
+            result_json = json.dumps(truncated_results, default=str)
+        
+        # result_json is now set and will be reused below
         
         # Apply heuristics layer for pre-computed analysis (use truncated data for heuristics too)
         heuristics_context = ""
@@ -1064,8 +1109,8 @@ def visualization_agent_tool(
             system_prompt = ""
         
         # Build enhanced message for Claude (use truncated results)
-        result_json = json.dumps(truncated_results, default=str)
-        row_count_note = f" ({original_result_count} total, showing first {len(truncated_results)})" if original_result_count > MAX_RESULT_ROWS_FOR_AGENT else ""
+        # result_json is already computed during truncation above, reuse it
+        row_count_note = f" ({original_result_count} total, showing first {len(truncated_results)})" if original_result_count > len(truncated_results) else ""
         enhanced_message = f"""Analyze the following SQL query results and generate a complete visualization.
 
 SQL Query:
@@ -1294,12 +1339,20 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         error_message = str(e)
         logger.exception("Error in visualization agent tool: %s", error_message)
         
-        # Check for specific error types
-        is_max_tokens_error = "max_tokens" in error_message.lower() or "MaxTokensReached" in str(type(e).__name__)
+        # Check for specific error types - MaxTokensReachedException
+        is_max_tokens_error = False
+        if MaxTokensReachedException and isinstance(e, MaxTokensReachedException):
+            is_max_tokens_error = True
+        elif "max_tokens" in error_message.lower():
+            is_max_tokens_error = True
+        elif "MaxTokensReached" in str(type(e).__name__):
+            is_max_tokens_error = True
+        elif "unrecoverable state" in error_message.lower() and "max_tokens" in error_message.lower():
+            is_max_tokens_error = True
         
         if is_max_tokens_error:
             error_message = f"Dataset too large for visualization generation. Consider reducing the number of rows or columns. Original error: {error_message}"
-            logger.warning(f"Max tokens error detected. Dataset size: {len(results) if results else 0} rows")
+            logger.warning(f"Max tokens error detected. Dataset size: {original_result_count} rows, truncated to: {len(truncated_results)} rows")
         
         error_response = {
             "query": sql_query if sql_query else "",

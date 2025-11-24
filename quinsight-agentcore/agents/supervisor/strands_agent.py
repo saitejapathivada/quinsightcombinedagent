@@ -324,47 +324,53 @@ async def handler(payload: Dict[str, Any]):
                         viz_duration = time.time() - viz_start
                         logger.info(f"Visualization generated: id={request_id}, duration={viz_duration:.2f}s")
                         
+                        # Validate response before parsing
+                        if not viz_response_str or not isinstance(viz_response_str, str):
+                            logger.error(f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
+                            raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
+                        
                         # Parse visualization response
                         try:
                             viz_response = json.loads(viz_response_str)
                             # Return the full visualization response (includes query, data, visualization, and agent_thinking)
+                            # Ensure all required fields are present for frontend compatibility
                             viz_obj = viz_response.get("visualization", {})
                             result = {
                                 "query": viz_response.get("query", sql_query),
                                 "data": viz_response.get("result", results),
-                                "visualization": viz_obj
+                                "visualization": viz_obj,
+                                "agent_thinking": viz_response.get("agent_thinking", None)  # Always include, even if None
                             }
-                            # Include agent_thinking if present
-                            if "agent_thinking" in viz_response:
-                                agent_thinking = viz_response.get("agent_thinking")
-                                result["agent_thinking"] = agent_thinking
-                                
-                                # Log detailed thinking content for analysis
-                                if agent_thinking:
-                                    try:
-                                        # Truncate very long thinking content to avoid log overflow
-                                        thinking_for_log = agent_thinking
-                                        if len(agent_thinking) > 20000:
-                                            thinking_for_log = agent_thinking[:20000] + "... [truncated]"
-                                            logger.debug(f"Thinking content truncated for logging (original length: {len(agent_thinking)})")
-                                        
-                                        thinking_log_entry = {
-                                            "event_type": "supervisor_received_thinking",
-                                            "timestamp": time.time(),
-                                            "request_id": request_id,
-                                            "question_id": question_id,
-                                            "thinking": thinking_for_log,
-                                            "thinking_length": len(agent_thinking)
-                                        }
-                                        logger.info(f"SUPERVISOR_RECEIVED_THINKING: {json.dumps(thinking_log_entry, default=str, ensure_ascii=False)}")
-                                    except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
-                                        logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-                                        # Log at least basic info even if full logging fails
-                                        logger.info(f"SUPERVISOR_RECEIVED_THINKING (simplified): event=supervisor_received_thinking, request_id={request_id}, thinking_length={len(agent_thinking) if agent_thinking else 0}")
-                                    except Exception as log_error:
-                                        logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-                        except json.JSONDecodeError as e:
-                            logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}")
+                            
+                            # Log detailed thinking content for analysis (if present)
+                            agent_thinking = result.get("agent_thinking")
+                            if agent_thinking:
+                                try:
+                                    # Truncate very long thinking content to avoid log overflow
+                                    thinking_for_log = agent_thinking
+                                    if len(agent_thinking) > 20000:
+                                        thinking_for_log = agent_thinking[:20000] + "... [truncated]"
+                                        logger.debug(f"Thinking content truncated for logging (original length: {len(agent_thinking)})")
+                                    
+                                    thinking_log_entry = {
+                                        "event_type": "supervisor_received_thinking",
+                                        "timestamp": time.time(),
+                                        "request_id": request_id,
+                                        "question_id": question_id,
+                                        "thinking": thinking_for_log,
+                                        "thinking_length": len(agent_thinking)
+                                    }
+                                    logger.info(f"SUPERVISOR_RECEIVED_THINKING: {json.dumps(thinking_log_entry, default=str, ensure_ascii=False)}")
+                                except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
+                                    logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
+                                    # Log at least basic info even if full logging fails
+                                    logger.info(f"SUPERVISOR_RECEIVED_THINKING (simplified): event=supervisor_received_thinking, request_id={request_id}, thinking_length={len(agent_thinking) if agent_thinking else 0}")
+                                except Exception as log_error:
+                                    logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
+                            else:
+                                logger.warning(f"Visualization response missing agent_thinking field: id={request_id}")
+                        except (json.JSONDecodeError, ValueError, TypeError) as e:
+                            logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_preview={str(viz_response_str)[:200] if viz_response_str else 'None'}")
                             # Fallback to basic response
                             result = {
                                 "query": sql_query,
