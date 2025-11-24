@@ -327,13 +327,16 @@ async def handler(payload: Dict[str, Any]):
                         # Parse visualization response
                         try:
                             viz_response = json.loads(viz_response_str)
-                            # Return the full visualization response (includes query, data, and visualization)
+                            # Return the full visualization response (includes query, data, visualization, and agent_thinking)
                             viz_obj = viz_response.get("visualization", {})
                             result = {
                                 "query": viz_response.get("query", sql_query),
                                 "data": viz_response.get("result", results),
                                 "visualization": viz_obj
                             }
+                            # Include agent_thinking if present
+                            if "agent_thinking" in viz_response:
+                                result["agent_thinking"] = viz_response.get("agent_thinking")
                         except json.JSONDecodeError as e:
                             logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}")
                             # Fallback to basic response

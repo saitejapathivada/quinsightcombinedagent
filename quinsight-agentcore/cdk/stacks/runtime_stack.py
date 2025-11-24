@@ -339,9 +339,11 @@ def handler(event, context):
         # FAQ Lambda Function (Tool for Supervisor)
         # ========================================
         # Note: Lambda needs redshift_connector, but boto3 is already in Lambda runtime
-        # We'll deploy the Lambda without bundling first, then add a layer separately
-        # This avoids requiring Docker during CDK deployment
-        lambda_code_path = Path(__file__).parent.parent.parent / "lambda"
+        # Package both lambda/ and shared/ directories since handler imports from shared
+        # Use bundling to create proper structure: lambda/faq_redshift_handler.py and shared/redshift.py
+        project_root = Path(__file__).parent.parent.parent
+        lambda_dir = project_root / "lambda"
+        shared_dir = project_root / "shared"
         
         faq_lambda = lambda_.Function(
             self,
@@ -350,10 +352,28 @@ def handler(event, context):
             runtime=lambda_.Runtime.PYTHON_3_12,
             architecture=lambda_.Architecture.ARM_64,
             code=lambda_.Code.from_asset(
-                str(lambda_code_path),
-                exclude=["*.pyc", "__pycache__", "*.md", "list_questions_handler.py"]
+                str(project_root),
+                bundling=BundlingOptions(
+                    image=lambda_.Runtime.PYTHON_3_12.bundling_image,
+                    command=[
+                        "sh", "-c",
+                        "mkdir -p /asset-output/lambda /asset-output/shared && "
+                        "cp lambda/faq_redshift_handler.py /asset-output/lambda/ && "
+                        "cp shared/__init__.py /asset-output/shared/ 2>/dev/null || true && "
+                        "cp shared/redshift.py /asset-output/shared/ && "
+                        "touch /asset-output/lambda/__init__.py"
+                    ],
+                ),
+                exclude=[
+                    "*.pyc", "__pycache__", "*.md",
+                    "lambda/list_questions_handler.py",  # Exclude other handler
+                    "cdk/", "cdk.out/", ".git/", ".venv/", "venv/",
+                    "agents/", "mcp/", "observability/", "policies/", "prompts/",
+                    "scripts/", "env/", "*.toml", "*.txt", "README.md",
+                    "node_modules/", "*.egg-info/", "test_*.py"
+                ]
             ),
-            handler="faq_redshift_handler.lambda_handler",
+            handler="lambda.faq_redshift_handler.lambda_handler",
             timeout=Duration.seconds(60),
             memory_size=512,
             environment={
@@ -371,12 +391,41 @@ def handler(event, context):
             allow_public_subnet=False,  # Ensure Lambda is in private subnets
         )
         
-        # Output instructions for creating Lambda layer manually
+        # ========================================
+        # Lambda Layer for redshift-connector
+        # ========================================
+        # Create a Lambda layer with redshift-connector for ARM64
+        redshift_layer = lambda_.LayerVersion(
+            self,
+            "RedshiftConnectorLayer",
+            layer_version_name="quinstreet-redshift-connector",
+            description="Lambda layer with redshift-connector for ARM64",
+            compatible_runtimes=[lambda_.Runtime.PYTHON_3_12],
+            compatible_architectures=[lambda_.Architecture.ARM_64],
+            code=lambda_.Code.from_asset(
+                str(project_root),
+                bundling=BundlingOptions(
+                    image=lambda_.Runtime.PYTHON_3_12.bundling_image,
+                    command=[
+                        "sh", "-c",
+                        "pip install redshift-connector>=2.0.0 -t /asset-output/python && "
+                        "find /asset-output/python -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true && "
+                        "find /asset-output/python -name '*.pyc' -delete 2>/dev/null || true"
+                    ],
+                ),
+            ),
+        )
+        
+        # Add the layer to the FAQ Lambda
+        faq_lambda.add_layers(redshift_layer)
+        
+        # Output layer ARN
         CfnOutput(
             self,
-            "RedshiftLayerInstructions",
-            value="To fix 'redshift_connector' import error, create a Lambda layer: mkdir -p python && pip install redshift-connector>=2.0.0 -t python && zip -r layer.zip python && aws lambda publish-layer-version --layer-name redshift-connector --zip-file fileb://layer.zip --compatible-runtimes python3.12 --compatible-architectures arm64",
-            description="Command to create Lambda layer with redshift_connector (run manually, then add layer ARN to Lambda function)",
+            "RedshiftLayerArn",
+            value=redshift_layer.layer_version_arn,
+            description="ARN of the Lambda layer containing redshift-connector",
+            export_name="RedshiftConnectorLayerArn",
         )
 
         # Grant permissions to FAQ Lambda
