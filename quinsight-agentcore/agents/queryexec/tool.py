@@ -31,7 +31,7 @@ import json
 import logging
 import asyncio
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     from strands import Agent, tool
@@ -353,6 +353,183 @@ def _create_queryexec_agent() -> Agent:
     return _queryexec_agent_singleton
 
 
+def _convert_metadata_agent_grounding(metadata_grounding: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Convert Harsha's metadata agent grounding payload format to QueryExec expected format.
+    
+    Harsha's format:
+    {
+        "tables": ["table1", "table2"],
+        "columns": ["col1", "col2"],
+        "joins": [...],
+        "filters": [...],
+        "group_by": [...],
+        "aggregations": [...],
+        "formulas": [...],
+        "order_by": [...],
+        "limit": 10,
+        "having": [...],
+        "question": "..."
+    }
+    
+    QueryExec expected format:
+    {
+        "allowed_tables": [{"table_name": "...", "columns": [...], "schema": "quinsight"}],
+        "semantic_context": {
+            "date_range": "...",
+            "filters": [...],
+            "joins": [...],
+            "group_by": [...],
+            "aggregations": [...],
+            "formulas": [...],
+            "order_by": [...],
+            "having": [...]
+        },
+        "constraints": {
+            "max_rows": 10,
+            "timeout": 30
+        }
+    }
+    
+    Args:
+        metadata_grounding: Grounding payload from Harsha's metadata agent
+        
+    Returns:
+        Converted grounding payload in QueryExec expected format
+    """
+    try:
+        # Extract tables and columns
+        tables = metadata_grounding.get("tables", [])
+        columns = metadata_grounding.get("columns", [])
+        
+        # Build allowed_tables structure
+        # Group columns by table (for now, assume all columns belong to first table or distribute)
+        allowed_tables = []
+        if tables:
+            # If we have multiple tables, we need to map columns to tables
+            # For now, create one table object with all columns
+            # In a more sophisticated implementation, we'd map columns to their respective tables
+            table_name = tables[0] if tables else "unknown"
+            allowed_tables.append({
+                "table_name": table_name,
+                "columns": columns,
+                "schema": "quinsight"  # Default schema
+            })
+            
+            # If multiple tables, add them with empty columns (columns will be inferred)
+            for table in tables[1:]:
+                allowed_tables.append({
+                    "table_name": table,
+                    "columns": [],  # Will be inferred from context
+                    "schema": "quinsight"
+                })
+        
+        # Build semantic_context
+        semantic_context = {
+            "filters": metadata_grounding.get("filters", []),
+            "joins": metadata_grounding.get("joins", []),
+            "group_by": metadata_grounding.get("group_by", []),
+            "aggregations": metadata_grounding.get("aggregations", []),
+            "formulas": metadata_grounding.get("formulas", []),
+            "order_by": metadata_grounding.get("order_by", []),
+            "having": metadata_grounding.get("having", [])
+        }
+        
+        # Extract date range from filters if present
+        date_filters = [f for f in semantic_context["filters"] if "date" in f.get("column", "").lower() or "trx_date" in f.get("column", "").lower()]
+        if date_filters:
+            # Try to extract date range from filters
+            semantic_context["date_range"] = date_filters[0].get("value", {})
+        
+        # Build constraints
+        constraints = {
+            "max_rows": metadata_grounding.get("limit"),
+            "timeout": 30  # Default timeout
+        }
+        
+        # Remove None values
+        constraints = {k: v for k, v in constraints.items() if v is not None}
+        
+        converted = {
+            "allowed_tables": allowed_tables,
+            "semantic_context": semantic_context,
+            "constraints": constraints
+        }
+        
+        logger.info("Converted metadata agent grounding: tables=%d, columns=%d, filters=%d",
+                   len(allowed_tables), len(columns), len(semantic_context.get("filters", [])))
+        
+        return converted
+        
+    except Exception as e:
+        logger.error(f"Error converting metadata agent grounding: {str(e)}", exc_info=True)
+        # Return minimal structure on error
+        return {
+            "allowed_tables": [],
+            "semantic_context": {},
+            "constraints": {}
+        }
+
+
+def _normalize_grounding_payload(
+    grounding: Optional[Dict[str, Any]] = None,
+    metadata_context: Optional[Dict[str, Any]] = None,
+    execution_context: Optional[Dict[str, Any]] = None
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """
+    Normalize grounding payload to metadata_context and execution_context format.
+    
+    This function handles multiple grounding payload formats:
+    1. Harsha's metadata agent format: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
+    2. Standard grounding format: {allowed_tables, semantic_context, constraints}
+    3. Legacy format: direct metadata_context/execution_context
+    
+    Args:
+        grounding: Optional grounding payload from metadata agent. Can be:
+            - Harsha's format: {tables, columns, joins, filters, ...}
+            - Standard format: {allowed_tables, semantic_context, constraints}
+        metadata_context: Optional legacy metadata context (for backward compatibility)
+        execution_context: Optional legacy execution context (for backward compatibility)
+    
+    Returns:
+        Tuple of (normalized_metadata_context, normalized_execution_context)
+    """
+    # If grounding payload is provided, normalize it
+    if grounding:
+        # Check if it's Harsha's metadata agent format (has "tables" key)
+        if "tables" in grounding and "columns" in grounding:
+            # Convert Harsha's format to standard format
+            logger.info("Detected Harsha's metadata agent grounding format, converting...")
+            converted_grounding = _convert_metadata_agent_grounding(grounding)
+            grounding = converted_grounding
+        
+        # Now handle standard format
+        normalized_metadata = {
+            "allowed_tables": grounding.get("allowed_tables", []),
+            "semantic_context": grounding.get("semantic_context", {})
+        }
+        
+        # Extract constraints as execution_context
+        constraints = grounding.get("constraints", {})
+        normalized_execution = {
+            "max_rows": constraints.get("max_rows"),
+            "timeout": constraints.get("timeout"),
+            "request_id": constraints.get("request_id")
+        }
+        
+        # Remove None values
+        normalized_execution = {k: v for k, v in normalized_execution.items() if v is not None}
+        
+        logger.info("Normalized grounding payload: tables=%d, constraints=%d",
+                   len(normalized_metadata.get("allowed_tables", [])),
+                   len(normalized_execution))
+        
+        return normalized_metadata, normalized_execution
+    
+    # Otherwise, use provided metadata_context and execution_context (backward compatibility)
+    return metadata_context or {}, execution_context or {}
+
+
 def _parse_agent_response(
     response: Dict[str, Any],
     user_question: str
@@ -402,6 +579,10 @@ def _parse_agent_response(
         audit_trail = response.get("audit_trail", {})
         
         # Build standardized output format
+        # Include visualization_data (truncated to 50 rows) to avoid token limits when passing to visualization_agent_tool
+        full_data = query_results.get("data", [])
+        visualization_data = query_results.get("visualization_data", full_data[:50] if len(full_data) > 50 else full_data)
+        
         output = {
             "user_question": user_question,
             "query": generated_sql.get("query"),
@@ -411,7 +592,8 @@ def _parse_agent_response(
             "authorization_message": result.get("authorization_message", ""),
             "rows_returned": result.get("rows_returned", 0),
             "columns": query_results.get("columns", []),
-            "data": query_results.get("data", []),
+            "data": full_data,  # Full dataset for final response
+            "visualization_data": visualization_data,  # Truncated dataset (max 50 rows) for visualization_agent_tool
             "performance": performance,
             "audit_trail": audit_trail
         }
@@ -437,6 +619,7 @@ def _parse_agent_response(
 @tool
 def query_exec_agent_tool(
     user_question: str,
+    grounding: Optional[Dict[str, Any]] = None,
     metadata_context: Optional[Dict[str, Any]] = None,
     execution_context: Optional[Dict[str, Any]] = None
 ) -> str:
@@ -449,14 +632,35 @@ def query_exec_agent_tool(
     
     Args:
         user_question: Natural language question to convert to SQL
-        metadata_context: Optional metadata context containing:
+        grounding: Optional grounding payload from metadata agent (can be Dict or JSON string).
+            The tool will handle parsing/normalization internally. Structure:
+            {
+                "allowed_tables": [
+                    {"table_name": "vendors", "columns": ["id", "name", "revenue"], "schema": "quinsight"}
+                ],
+                "semantic_context": {
+                    "date_range": "...",
+                    "filters": {...}
+                },
+                "constraints": {
+                    "max_rows": 100,
+                    "timeout": 30,
+                    "request_id": "..."
+                }
+            }
+        metadata_context: Optional metadata context (legacy format, for backward compatibility):
             - allowed_tables: List of authorized table names
             - allowed_columns: Dict mapping table names to allowed columns
-            - semantic_hints: Optional semantic hints for SQL generation
-        execution_context: Optional execution context containing:
+            - semantic_context: Optional semantic hints for SQL generation
+        execution_context: Optional execution context (legacy format, for backward compatibility):
             - max_rows: Maximum number of rows to return
             - timeout: Query timeout in seconds
             - request_id: Optional request identifier
+        
+    Note:
+        If 'grounding' is provided, it takes precedence over metadata_context/execution_context.
+        The tool handles all parsing/normalization of the grounding payload internally.
+        Grounding can be passed as a Dict or JSON string - both will be parsed correctly.
             
     Returns:
         JSON string with format:
@@ -487,14 +691,40 @@ def query_exec_agent_tool(
         if not isinstance(user_question, str):
             raise ValueError("user_question must be a string")
         
+        # Handle grounding payload - parse if it's a JSON string, otherwise use as-is
+        parsed_grounding = grounding
+        if grounding is not None:
+            if isinstance(grounding, str):
+                # Supervisor agent passed grounding as JSON string - parse it
+                try:
+                    parsed_grounding = json.loads(grounding)
+                    logger.info("Parsed grounding payload from JSON string")
+                except json.JSONDecodeError as e:
+                    logger.warning(f"Failed to parse grounding as JSON: {e}, using as-is")
+                    parsed_grounding = grounding
+            elif isinstance(grounding, dict):
+                # Already a dict - use as-is
+                parsed_grounding = grounding
+            else:
+                logger.warning(f"Unexpected grounding type: {type(grounding)}, using as-is")
+                parsed_grounding = grounding
+        
+        # Normalize grounding payload to internal format (handles both grounding and legacy formats)
+        # All parsing/normalization is handled here - supervisor just passes the payload through
+        normalized_metadata, normalized_execution = _normalize_grounding_payload(
+            grounding=parsed_grounding,
+            metadata_context=metadata_context,
+            execution_context=execution_context
+        )
+        
         # Load validation prompts (for authorization)
         validation_system_prompt, validation_fewshots = _load_validation_prompts()
         
         # Build payload with prompts (validation prompts passed to authorization)
         payload = {
             "user_question": user_question,
-            "metadata_context": metadata_context or {},
-            "execution_context": execution_context or {},
+            "metadata_context": normalized_metadata,
+            "execution_context": normalized_execution,
             "prompts": {
                 "validation_system": validation_system_prompt,
                 "validation_fewshots": validation_fewshots

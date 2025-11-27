@@ -403,7 +403,7 @@ async def generate_sql(
         else:
             formatted_tables.append(f"   - {table}")
     
-    tables_list = "\n".join(formatted_tables) if formatted_tables else "   - No tables specified"
+    tables_list = "\n".join(formatted_tables) if formatted_tables else "   - No tables specified - infer appropriate tables from the user question"
     
     # Format semantic context (critical hints from metadata agent)
     semantic_items = []
@@ -415,7 +415,34 @@ async def generate_sql(
     
     # Build enhanced message with all context for Agent
     # Agent's system prompt contains base instructions, this message adds request-specific context
-    enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
+    if not allowed_tables:
+        # When no tables are specified, guide the agent to infer from the question
+        enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
+
+User Question:
+{user_question}
+
+Allowed Tables:
+{tables_list}
+   - If no tables are specified, infer the most appropriate table(s) from the user question
+   - Common tables in this database may include: vendors, orders, transactions, customers, revenue, etc.
+   - Use your best judgment based on the question context
+
+Allowed Columns:
+   - Infer appropriate columns from the question and table context
+
+Semantic Context:
+{semantic_list}
+
+Constraints:
+   - Maximum rows: {max_rows}
+   - Only SELECT queries allowed
+   - Generate SQL that answers the user's question accurately
+
+Return ONLY the SQL query - no explanations, no markdown, just the SQL statement."""
+    else:
+        # When tables are specified, use strict authorization
+        enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
 
 User Question:
 {user_question}

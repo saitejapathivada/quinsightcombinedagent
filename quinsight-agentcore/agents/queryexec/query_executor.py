@@ -30,20 +30,17 @@ Last Updated: 2025-11-20
 
 import time
 import logging
+import os
+import json
 from typing import Dict, Any
+
+import boto3
 
 from strands.models.bedrock import BedrockModel
 
 from agents.queryexec.config import Config
 from agents.queryexec.generate_sql import generate_sql
 from agents.queryexec.authorize_sql import authorize_sql_hybrid, authorize_sql
-
-try:
-    from shared.redshift import execute_query
-except ImportError:
-    raise ImportError(
-        "shared.redshift module not found. Ensure shared/redshift.py exists."
-    )
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +49,63 @@ logger = logging.getLogger(__name__)
 sql_generation_model = BedrockModel(
     model_id=Config.BEDROCK_MODEL_ID
 )
+
+# Initialize Lambda client for query execution
+# QueryExec now uses Lambda instead of direct Redshift connection
+_lambda_client = None
+
+def get_lambda_client():
+    """Get or create Lambda client (lazy initialization)."""
+    global _lambda_client
+    if _lambda_client is None:
+        region = os.environ.get('AWS_REGION', os.environ.get('AWS_DEFAULT_REGION', 'us-west-2'))
+        _lambda_client = boto3.client('lambda', region_name=region)
+    return _lambda_client
+
+def execute_query_via_lambda(sql_query: str, max_rows: int = 5000) -> Dict[str, Any]:
+    """
+    Execute SQL query via Lambda function (shared service for Redshift queries).
+    
+    Args:
+        sql_query: SQL query string to execute
+        max_rows: Maximum number of rows to return (default: 5000)
+    
+    Returns:
+        Dictionary with status, rows_returned, columns, data, and optional error
+    
+    Raises:
+        RuntimeError: If Lambda invocation fails or returns error
+    """
+    lambda_arn = os.environ.get('QUERY_EXEC_LAMBDA_ARN')
+    if not lambda_arn:
+        raise RuntimeError("QUERY_EXEC_LAMBDA_ARN environment variable not set")
+    
+    logger.info(f"Invoking QueryExec Lambda: {lambda_arn}")
+    
+    lambda_client = get_lambda_client()
+    
+    try:
+        response = lambda_client.invoke(
+            FunctionName=lambda_arn,
+            InvocationType='RequestResponse',  # Synchronous invocation
+            Payload=json.dumps({
+                "sql_query": sql_query,
+                "max_rows": max_rows
+            })
+        )
+        
+        # Parse Lambda response
+        response_payload = json.loads(response['Payload'].read())
+        
+        if response_payload.get('status') == 'FAILED':
+            error_msg = response_payload.get('error', 'Unknown error from Lambda')
+            raise RuntimeError(f"Lambda execution failed: {error_msg}")
+        
+        return response_payload
+        
+    except Exception as e:
+        logger.error(f"Lambda invocation failed: {str(e)}", exc_info=True)
+        raise RuntimeError(f"Failed to invoke QueryExec Lambda: {str(e)}") from e
 
 
 # ==================================================================
@@ -140,15 +194,21 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
         exec_start = time.time()
         
         if authorized:
-            # Execute query on Redshift using shared module
+            # Execute query via Lambda (shared service for Redshift queries)
             try:
-                logger.info("Executing SQL query via shared.redshift module")
-                rows = execute_query(sql_query)
+                max_rows = execution_ctx.get("max_rows", 5000)
+                logger.info(f"Executing SQL query via QueryExec Lambda (max_rows={max_rows})")
+                
+                # Invoke Lambda to execute query
+                lambda_result = execute_query_via_lambda(sql_query, max_rows=max_rows)
+                
                 exec_time = time.time() - exec_start
                 
-                # Extract column names from first row (if any)
-                columns = list(rows[0].keys()) if rows else []
-                row_count = len(rows)
+                # Extract results from Lambda response
+                status = lambda_result.get("status", "FAILED")
+                rows = lambda_result.get("data", [])
+                columns = lambda_result.get("columns", [])
+                row_count = lambda_result.get("rows_returned", 0)
                 
                 # Build schema information
                 schema = []
@@ -162,25 +222,22 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
                             "type": col_type
                         })
                 
-                status = "SUCCESS"
-                logger.info("Query executed successfully, returned %d rows", row_count)
-                
-            except ValueError as e:
-                # Redshift connection configuration error (e.g., missing env vars)
-                exec_time = time.time() - exec_start
-                error_msg = str(e)
-                logger.error("Redshift connection configuration error: %s", error_msg)
-                status = "FAILED"
-                rows = []
-                columns = []
-                row_count = 0
-                schema = []
+                if status == "SUCCESS":
+                    logger.info("Query executed successfully via Lambda, returned %d rows", row_count)
+                else:
+                    error_msg = lambda_result.get("error", "Unknown error from Lambda")
+                    logger.error("Lambda execution failed: %s", error_msg)
+                    status = "FAILED"
+                    rows = []
+                    columns = []
+                    row_count = 0
+                    schema = []
                 
             except RuntimeError as e:
-                # Query execution error from Redshift (e.g., SQL syntax error, timeout)
+                # Lambda invocation or execution error
                 exec_time = time.time() - exec_start
                 error_msg = str(e)
-                logger.error("Redshift query execution error: %s", error_msg, exc_info=True)
+                logger.error("Query execution error via Lambda: %s", error_msg, exc_info=True)
                 status = "FAILED"
                 rows = []
                 columns = []
@@ -190,7 +247,7 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
             except Exception as e:
                 # Unexpected error during query execution
                 exec_time = time.time() - exec_start
-                error_msg = f"Unexpected error executing Redshift query: {str(e)}"
+                error_msg = f"Unexpected error executing query via Lambda: {str(e)}"
                 logger.error(error_msg, exc_info=True)
                 status = "FAILED"
                 rows = []
@@ -227,11 +284,13 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
             "query_results": {
                 "columns": columns,
                 "row_count": row_count,
-                "data": rows
+                "data": rows,
+                "visualization_data": rows[:50] if len(rows) > 50 else rows  # Truncated for visualization to avoid token limits
             } if authorized else {
                 "columns": [],
                 "row_count": 0,
                 "data": [],
+                "visualization_data": [],
                 "message": auth_message
             },
             "performance": {

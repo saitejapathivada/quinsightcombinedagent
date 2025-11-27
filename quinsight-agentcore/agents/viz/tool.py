@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 USE_EXTENDED_THINKING_API = os.getenv('USE_EXTENDED_THINKING_API', 'false').lower() == 'true'
 CLAUDE_MODEL_ID = os.getenv('CLAUDE_MODEL_ID', 'anthropic.claude-3-sonnet-20240229-v1:0')
 BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
+PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v1')  # Default to v1 for backward compatibility
 
 # Constants (only for values used multiple times or in function defaults)
 MAX_THINKING_LENGTH_RESPONSE = 1000  # Max length for thinking in API response (to avoid token limits)
@@ -134,7 +135,14 @@ def _create_viz_agent() -> Agent:
             ])
             
             # Try to load system prompt from file using helper
-            system_prompt = _load_file_from_paths('system.md', prompt_paths)
+            # Support v2/v3 prompts via PROMPT_VERSION environment variable
+            if PROMPT_VERSION == 'v3':
+                prompt_filename = 'system_v3.md'
+            elif PROMPT_VERSION == 'v2':
+                prompt_filename = 'system_v2.md'
+            else:
+                prompt_filename = 'system.md'
+            system_prompt = _load_file_from_paths(prompt_filename, prompt_paths)
             
             # If not loaded, use default prompt
             if not system_prompt:
@@ -231,7 +239,14 @@ def _load_thinking_instructions() -> Optional[str]:
     ])
     
     # Use helper function to load file
-    thinking_instructions = _load_file_from_paths('thinking_instructions.md', thinking_paths)
+    # Support v2/v3 thinking instructions via PROMPT_VERSION environment variable
+    if PROMPT_VERSION == 'v3':
+        thinking_filename = 'thinking_instructions_v3.md'
+    elif PROMPT_VERSION == 'v2':
+        thinking_filename = 'thinking_instructions_v2.md'
+    else:
+        thinking_filename = 'thinking_instructions.md'
+    thinking_instructions = _load_file_from_paths(thinking_filename, thinking_paths)
     
     # File not found - this is OK, thinking instructions are optional
     if not thinking_instructions:
@@ -999,7 +1014,7 @@ def _parse_agent_response_with_thinking(
 @tool
 def visualization_agent_tool(
     sql_query: str,
-    results: List[Dict[str, Any]],
+    results: Any,  # Can be List[Dict[str, Any]] or JSON string
     metadata: Optional[Dict[str, Any]] = None
 ) -> str:
     """
@@ -1014,8 +1029,9 @@ def visualization_agent_tool(
     
     Args:
         sql_query: The SQL query that generated the results
-        results: List of dictionaries representing query results
-        metadata: Optional metadata dictionary
+        results: List of dictionaries representing query results, OR a JSON string that will be parsed.
+            The tool handles both formats automatically.
+        metadata: Optional metadata dictionary (can be Dict or JSON string - will be parsed)
         
     Returns:
         JSON string with format:
@@ -1029,32 +1045,52 @@ def visualization_agent_tool(
     Raises:
         ValueError: If required parameters are missing
     """
+    # Parse results if it's a JSON string (from supervisor agent)
+    parsed_results = results
+    if isinstance(results, str):
+        try:
+            parsed_results = json.loads(results)
+            logger.info("Parsed results from JSON string (length=%d)", len(results))
+        except json.JSONDecodeError as e:
+            logger.error("Failed to parse results JSON string: %s", str(e))
+            raise ValueError(f"results must be a valid JSON string or list: {str(e)}")
+    
+    # Parse metadata if it's a JSON string
+    parsed_metadata = metadata
+    if metadata is not None and isinstance(metadata, str):
+        try:
+            parsed_metadata = json.loads(metadata)
+            logger.info("Parsed metadata from JSON string")
+        except json.JSONDecodeError as e:
+            logger.warning("Failed to parse metadata JSON string, using as-is: %s", str(e))
+            parsed_metadata = metadata
+    
     # Initialize variables for error handling
-    truncated_results = results if results else []
-    original_result_count = len(results) if results else 0
+    truncated_results = parsed_results if parsed_results else []
+    original_result_count = len(parsed_results) if parsed_results else 0
     
     try:
         logger.info("Visualization agent tool invoked: query_length=%d, rows=%d", 
                    len(sql_query) if sql_query else 0, 
-                   len(results) if results else 0)
+                   len(parsed_results) if parsed_results else 0)
         
         # Validate inputs
         if not sql_query:
             raise ValueError("Missing required parameter: sql_query")
-        if not results:
+        if not parsed_results:
             raise ValueError("Missing required parameter: results")
-        if not isinstance(results, list):
-            raise ValueError("results must be a list of dictionaries")
+        if not isinstance(parsed_results, list):
+            raise ValueError("results must be a list of dictionaries (or a JSON string representing a list)")
         
         # Truncate large datasets to avoid token limits
         # Strategy: First truncate by row count, then by JSON size if still too large
-        original_result_count = len(results)
-        truncated_results = results
+        original_result_count = len(parsed_results)
+        truncated_results = parsed_results
         
         # Step 1: Truncate by row count
         if original_result_count > MAX_RESULT_ROWS_FOR_AGENT:
             logger.warning(f"Large dataset detected ({original_result_count} rows). Truncating to {MAX_RESULT_ROWS_FOR_AGENT} rows to avoid token limits.")
-            truncated_results = results[:MAX_RESULT_ROWS_FOR_AGENT]
+            truncated_results = parsed_results[:MAX_RESULT_ROWS_FOR_AGENT]
             logger.info(f"Truncated dataset from {original_result_count} to {len(truncated_results)} rows")
         
         # Step 2: Check JSON size and truncate further if needed
@@ -1079,7 +1115,7 @@ def visualization_agent_tool(
         # Safety check: Ensure we have at least 1 row (or handle empty case)
         if len(truncated_results) == 0:
             logger.warning("Truncation resulted in 0 rows. Using first row only.")
-            truncated_results = results[:1] if results else []
+            truncated_results = parsed_results[:1] if parsed_results else []
             result_json = json.dumps(truncated_results, default=str)
         
         # result_json is now set and will be reused below
@@ -1128,7 +1164,13 @@ Query Results ({len(truncated_results)} rows{row_count_note}):
             thinking_instructions = _load_thinking_instructions()
             if thinking_instructions:
                 enhanced_message += f"\n\n{thinking_instructions}"
-                logger.info("Thinking instructions loaded from file and appended to message")
+                if PROMPT_VERSION == 'v2':
+                    prompt_version_note = " (V2 enhanced prompts)"
+                elif PROMPT_VERSION == 'v3':
+                    prompt_version_note = " (V3 fast enterprise prompts)"
+                else:
+                    prompt_version_note = ""
+                logger.info(f"Thinking instructions loaded from file and appended to message{prompt_version_note}")
             else:
                 # Fallback if file doesn't exist - use inline instructions
                 logger.warning("Thinking instructions file not found, using fallback inline instructions")
@@ -1212,10 +1254,10 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 "event_type": "viz_agent_invocation",
                 "timestamp": time.time(),
                 "sql_query": sql_query,
-                "result_count": len(results),
+                "result_count": original_result_count,
                 "enhanced_message": truncated_message,
                 "enhanced_message_length": len(enhanced_message),
-                "metadata": metadata,
+                "metadata": parsed_metadata,
                 "use_extended_thinking_api": USE_EXTENDED_THINKING_API,
                 "model_id": CLAUDE_MODEL_ID
             }
@@ -1223,7 +1265,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
             logger.warning(f"Failed to log request (non-fatal): {str(log_error)}")
             # Log at least basic info even if full logging fails
-            logger.info(f"VIZ_AGENT_REQUEST (simplified): event=viz_agent_invocation, sql_query_length={len(sql_query)}, result_count={len(results)}")
+            logger.info(f"VIZ_AGENT_REQUEST (simplified): event=viz_agent_invocation, sql_query_length={len(sql_query)}, result_count={original_result_count}")
         except Exception as log_error:
             logger.warning(f"Failed to log request (non-fatal): {str(log_error)}")
         
@@ -1287,9 +1329,10 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
         
         # Log thinking content separately for easy analysis (Level 2 logging)
+        # Full detailed thinking is logged here, while truncated version goes in JSON response
         if thinking_content:
             try:
-                # Truncate very long thinking content to avoid log overflow
+                # Truncate very long thinking content to avoid log overflow (but keep much more than response)
                 thinking_for_log = thinking_content
                 if len(thinking_content) > 20000:  # Max length for thinking in logs (truncated if longer)
                     thinking_for_log = thinking_content[:20000] + "... [truncated]"
@@ -1301,7 +1344,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                     "thinking": thinking_for_log,
                     "thinking_length": len(thinking_content),
                     "sql_query": sql_query,
-                    "metadata": metadata
+                    "metadata": parsed_metadata,
+                    "prompt_version": PROMPT_VERSION  # Indicate which prompt version was used
                 }
                 logger.info(f"VIZ_AGENT_THINKING: {json.dumps(thinking_log_entry, default=str, ensure_ascii=False)}")
             except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
@@ -1316,8 +1360,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             text_content,
             thinking_content,
             sql_query,
-            results,
-            metadata
+            parsed_results,
+            parsed_metadata
         )
         
         logger.info("Visualization generation complete")

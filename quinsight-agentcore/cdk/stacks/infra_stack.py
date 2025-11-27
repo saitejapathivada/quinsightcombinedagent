@@ -31,10 +31,15 @@ class AgentCoreInfraStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         # ECR Repository for Supervisor agent images
+        # Use stack name to determine repository name (V4 stacks get V4 suffix)
+        repo_name = "quinstreet-supervisor-agent"
+        if "V4" in construct_id:
+            repo_name = "quinstreet-supervisor-agent-v4"
+        
         self.ecr_repository = ecr.Repository(
             self,
             "SupervisorAgentRepository",
-            repository_name="quinstreet-supervisor-agent",
+            repository_name=repo_name,
             removal_policy=RemovalPolicy.DESTROY,
             empty_on_delete=True,
             image_scan_on_push=True,
@@ -51,10 +56,15 @@ class AgentCoreInfraStack(Stack):
         )
         
         # S3 bucket for agent source code (populated by Runtime stack's CDK Asset)
+        # Use stack name to determine bucket name (V4 stacks get V4 suffix)
+        bucket_suffix = ""
+        if "V4" in construct_id:
+            bucket_suffix = "-v4"
+        
         self.source_bucket = s3.Bucket(
             self,
             "AgentSourceBucket",
-            bucket_name=f"quinstreet-agent-source-{self.account}-{self.region}",
+            bucket_name=f"quinstreet-agent-source{bucket_suffix}-{self.account}-{self.region}",
             removal_policy=RemovalPolicy.DESTROY,
             auto_delete_objects=True,
             encryption=s3.BucketEncryption.S3_MANAGED,
@@ -64,10 +74,15 @@ class AgentCoreInfraStack(Stack):
         # CodeBuild project for building Docker images (ARM64)
         # Source will be uploaded by Runtime stack deployment
         # S3 BucketDeployment extracts files to bucket root (no zip)
+        # Use stack name to determine project name (V4 stacks get V4 suffix)
+        build_project_name = "quinstreet-supervisor-agent-build"
+        if "V4" in construct_id:
+            build_project_name = "quinstreet-supervisor-agent-build-v4"
+        
         build_project = codebuild.Project(
             self,
             "SupervisorAgentBuildProject",
-            project_name="quinstreet-supervisor-agent-build",
+            project_name=build_project_name,
             source=codebuild.Source.s3(
                 bucket=self.source_bucket,
                 path="",  # Use bucket root (files are extracted, not zipped)
@@ -146,20 +161,25 @@ class AgentCoreInfraStack(Stack):
         self.source_bucket.grant_read(build_project)
 
         # Outputs
+        # Export name with V4 suffix if this is a V4 stack
+        export_suffix = ""
+        if "V4" in construct_id:
+            export_suffix = "V4"
+        
         CfnOutput(
             self,
             "ECRRepositoryUri",
             value=self.ecr_repository.repository_uri,
             description="ECR Repository URI for Supervisor agent images",
-            export_name="SupervisorAgentECRUri",
+            export_name=f"SupervisorAgentECRUri{export_suffix}",
         )
-
+        
         CfnOutput(
             self,
             "CodeBuildProjectName",
             value=build_project.project_name,
             description="CodeBuild project for building Supervisor agent images",
-            export_name="SupervisorAgentBuildProject",  # Keep same export name
+            export_name=f"SupervisorAgentBuildProject{export_suffix}",
         )
         
         CfnOutput(
@@ -167,6 +187,6 @@ class AgentCoreInfraStack(Stack):
             "SourceBucketName",
             value=self.source_bucket.bucket_name,
             description="S3 bucket for agent source code",
-            export_name="SupervisorAgentSourceBucket",
+            export_name=f"SupervisorAgentSourceBucket{export_suffix}",
         )
 

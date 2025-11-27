@@ -25,6 +25,7 @@ RUN useradd -m -u 1000 bedrock_agentcore
 # Copy application code (from build context root)
 COPY agents/ ./agents/
 COPY prompts/ ./prompts/
+COPY shared/ ./shared/
 
 # Switch to non-root user
 USER bedrock_agentcore

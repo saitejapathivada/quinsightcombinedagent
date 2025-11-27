@@ -23,6 +23,7 @@ from strands.models import BedrockModel
 from typing import Dict, Any, Optional
 from pathlib import Path
 import json
+import re
 import boto3
 import os
 import logging
@@ -42,6 +43,13 @@ try:
 except ImportError as e:
     logging.warning(f"Failed to import query_exec_agent_tool: {e}")
     query_exec_agent_tool = None
+
+# Import metadata agent tool
+try:
+    from agents.metadata import metadata_agent_tool
+except ImportError as e:
+    logging.warning(f"Failed to import metadata_agent_tool: {e}")
+    metadata_agent_tool = None
 
 # Configure logging to output to stdout (for CloudWatch)
 logging.basicConfig(
@@ -210,6 +218,13 @@ if query_exec_agent_tool:
 else:
     logger.warning("Query execution agent tool not available - supervisor will work without query execution capability")
 
+# Metadata agent tool - activated
+if metadata_agent_tool:
+    _tools.append(metadata_agent_tool)
+    logger.info("Metadata agent tool added to supervisor tools")
+else:
+    logger.warning("Metadata agent tool not available - supervisor will work without metadata discovery capability")
+
 # Initialize BedrockModel and Agent
 # Using Claude 3 Sonnet (February 2024) - original stable model, standard Bedrock (no Marketplace needed)
 # Note: This is the original Claude 3 Sonnet, guaranteed to work without Marketplace subscription
@@ -256,7 +271,12 @@ async def handler(payload: Dict[str, Any]):
     OR
     {
         "question_id": null,
-        "question": "What is our revenue trend?"  # For non-FAQ path (future)
+        "question": "What is our revenue trend?",  # For QueryExec path
+        "grounding": {  # Optional: Grounding payload from metadata agent
+            "allowed_tables": [...],
+            "semantic_context": {...},
+            "constraints": {...}
+        }
     }
     
     Yields:
@@ -281,8 +301,9 @@ async def handler(payload: Dict[str, Any]):
         # Extract request parameters
         question_id = payload.get('question_id')
         question = payload.get('question')
+        grounding = payload.get('grounding')  # Grounding payload from metadata agent
         
-        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}")
+        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, has_grounding={bool(grounding)}")
         
         # Route based on input
         if question_id:
@@ -402,24 +423,127 @@ async def handler(payload: Dict[str, Any]):
             yield result
             
         elif question:
-            # Non-FAQ Path - Use agent to respond to question
+            # Non-FAQ Path - Complete flow: Supervisor → Metadata → Supervisor → QueryExec → Supervisor → Viz → Supervisor
             logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question[:50]}...'")
             
             try:
-                # Call the agent with the user's question
+                # Build message for supervisor agent
+                # The supervisor agent will orchestrate the complete flow:
+                # 1. Call metadata_agent_tool to get grounding payload
+                # 2. Call query_exec_agent_tool with grounding payload
+                # 3. Call visualization_agent_tool with query results
+                # 4. Return complete response
+                
+                if grounding:
+                    # Grounding payload already provided (e.g., from external metadata agent)
+                    # Supervisor can skip metadata_agent_tool and go directly to query_exec_agent_tool
+                    grounding_json = json.dumps(grounding)
+                    agent_message = f"""User Question: {question}
+
+CRITICAL: You MUST actually call the tools - do NOT describe what they would do. Execute the tools and use their real responses.
+
+You have received a grounding payload. Follow the Non-FAQ path flow:
+
+1. ACTUALLY CALL query_exec_agent_tool(user_question="{question}", grounding={grounding_json})
+   - DO NOT describe what it would return - actually call it and get the real response
+   - Pass the grounding payload as a JSON string - the tool handles all parsing/normalization internally
+   - The tool returns a JSON string - extract fields directly from the JSON string (query, status, data, columns, visualization_data)
+   - Check status field - if not "SUCCESS", return error and stop
+
+2. If status is "SUCCESS" and data is returned:
+   - Extract query, columns, data, and visualization_data from the JSON string response
+   - IMPORTANT: Use the "visualization_data" field (already truncated to 50 rows) instead of the full "data" field
+   - ACTUALLY CALL visualization_agent_tool(sql_query=query, results=visualization_data_json_string, metadata=metadata_json_string)
+   - Pass visualization_data as a JSON string (extract the visualization_data field from the response)
+   - Pass metadata as a JSON string (the tool will parse it internally)
+   - The tool returns a JSON string - extract the visualization response
+
+3. Return the complete response as a JSON object with fields: query, data (use the full "data" field, not visualization_data), visualization
+
+IMPORTANT: 
+- YOU MUST ACTUALLY CALL THE TOOLS - do NOT describe hypothetical tool outputs
+- All tools return JSON strings - pass JSON strings directly between tools (the tools handle parsing internally)
+- Do NOT try to execute Python code like json.loads() - just pass JSON strings directly
+- Return the final response as a JSON object with fields: query, data, visualization - NOT as text describing what would happen"""
+                    logger.info(f"Non-FAQ path with pre-provided grounding: id={request_id}, tables={len(grounding.get('allowed_tables', []))}")
+                else:
+                    # No grounding provided - supervisor must call metadata_agent_tool first
+                    agent_message = f"""User Question: {question}
+
+CRITICAL: You MUST actually call the tools - do NOT describe what they would do. Execute the tools and use their real responses.
+
+Follow the complete Non-FAQ path flow (Supervisor → Metadata → Supervisor → QueryExec → Supervisor → Viz → Supervisor):
+
+1. ACTUALLY CALL metadata_agent_tool(question="{question}") to get the grounding payload
+   - DO NOT describe what it would return - actually call it and get the real response
+   - The tool returns a JSON string - pass this JSON string directly to query_exec_agent_tool
+   - The query_exec_agent_tool will parse it internally - you do NOT need to parse it
+   - Check if the response contains "error" - if present, return error to user and stop
+
+2. ACTUALLY CALL query_exec_agent_tool(user_question="{question}", grounding=<grounding_json_string_from_metadata_agent>)
+   - DO NOT describe what it would return - actually call it and get the real response
+   - Pass the JSON string from metadata_agent_tool directly as the grounding parameter
+   - The tool handles all parsing/normalization internally - just pass the JSON string as-is
+   - The tool returns a JSON string - extract fields directly from the JSON string (query, status, data, columns, visualization_data)
+   - Check status field - if not "SUCCESS", return error and stop
+
+3. If status is "SUCCESS" and data is returned:
+   - Extract query, columns, data, and visualization_data from the JSON string response
+   - IMPORTANT: Use the "visualization_data" field (already truncated to 50 rows) instead of the full "data" field
+   - ACTUALLY CALL visualization_agent_tool(sql_query=query, results=visualization_data_json_string, metadata=metadata_json_string)
+   - Pass visualization_data as a JSON string (extract the visualization_data field from the response)
+   - Pass metadata as a JSON string (the tool will parse it internally)
+   - The tool returns a JSON string - extract the visualization response
+
+4. Return the complete response as a JSON object with fields: query, data (use the full "data" field, not visualization_data), visualization
+
+IMPORTANT: 
+- YOU MUST ACTUALLY CALL THE TOOLS - do NOT describe hypothetical tool outputs
+- All tools return JSON strings - pass JSON strings directly between tools (the tools handle parsing internally)
+- Do NOT try to execute Python code like json.loads() - just pass JSON strings directly
+- Return the final response as a JSON object with fields: query, data, visualization - NOT as text describing what would happen"""
+                    logger.info(f"Non-FAQ path - will call metadata agent first: id={request_id}")
+                
+                # Call the supervisor agent with the question (and grounding context if available)
                 agent_start = time.time()
-                agent_response = supervisor_agent(question)
+                agent_response = supervisor_agent(agent_message)
                 agent_duration = time.time() - agent_start
                 
                 # Extract the text response from the agent
                 response_text = agent_response.message['content'][0]['text']
                 logger.info(f"Agent responded successfully: id={request_id}, agent_duration={agent_duration:.2f}s, response_length={len(response_text)}")
                 
-                result = {
-                    "query": None,
-                    "data": [],
-                    "message": response_text
-                }
+                # Try to parse JSON response if the agent returned structured data
+                # The agent should return JSON with query, data, and visualization
+                try:
+                    # Check if response contains JSON
+                    if '{' in response_text and '}' in response_text:
+                        # Try to extract JSON from response
+                        json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
+                        if json_match:
+                            parsed_response = json.loads(json_match.group())
+                            result = parsed_response
+                        else:
+                            # Response is text, wrap it
+                            result = {
+                                "query": None,
+                                "data": [],
+                                "message": response_text
+                            }
+                    else:
+                        result = {
+                            "query": None,
+                            "data": [],
+                            "message": response_text
+                        }
+                except (json.JSONDecodeError, ValueError) as parse_error:
+                    logger.warning(f"Could not parse agent response as JSON: {parse_error}, using text response")
+                    result = {
+                        "query": None,
+                        "data": [],
+                        "message": response_text
+                    }
+                
             except Exception as e:
                 logger.error(f"Agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
                 result = {
@@ -430,7 +554,7 @@ async def handler(payload: Dict[str, Any]):
                 }
             
             total_duration = time.time() - request_start
-            logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s")
+            logger.info(f"Request completed: id={request_id}, path=queryexec, duration={total_duration:.2f}s")
             yield result
         else:
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")

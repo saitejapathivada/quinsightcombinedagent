@@ -41,13 +41,20 @@ class QuinstreetAPIStack(Stack):
             table_name=faq_table_name
         )
 
+        # Use V4-specific names if construct_id contains "V4"
+        is_v4 = "V4" in construct_id
+        api_name = "Quinstreet Analytics API V4" if is_v4 else "Quinstreet Analytics API"
+        lambda_name = "quinstreet-list-questions-v4" if is_v4 else "quinstreet-list-questions"
+        api_endpoint_export = "QuinstreetAPIEndpointV4" if is_v4 else "QuinstreetAPIEndpoint"
+        questions_endpoint_export = "QuestionsEndpointV4" if is_v4 else "QuestionsEndpoint"
+
         # ========================================
         # API Gateway REST API
         # ========================================
         api = apigw.RestApi(
             self,
             "QuinstreetAPI",
-            rest_api_name="Quinstreet Analytics API",
+            rest_api_name=api_name,
             description="REST API for Quinstreet Analytics Platform frontend",
             deploy_options=apigw.StageOptions(
                 stage_name="prod",
@@ -70,7 +77,7 @@ class QuinstreetAPIStack(Stack):
         list_questions_lambda = lambda_.Function(
             self,
             "ListQuestionsLambda",
-            function_name="quinstreet-list-questions",
+            function_name=lambda_name,
             runtime=lambda_.Runtime.PYTHON_3_12,
             architecture=lambda_.Architecture.ARM_64,
             code=lambda_.Code.from_asset(
@@ -132,7 +139,7 @@ class QuinstreetAPIStack(Stack):
             "APIEndpoint",
             value=api.url,
             description="API Gateway endpoint URL",
-            export_name="QuinstreetAPIEndpoint",
+            export_name=api_endpoint_export,
         )
 
         CfnOutput(
@@ -140,6 +147,6 @@ class QuinstreetAPIStack(Stack):
             "QuestionsEndpoint",
             value=f"{api.url}questions",
             description="Questions list endpoint: GET /questions",
-            export_name="QuestionsEndpoint",
+            export_name=questions_endpoint_export,
         )
 

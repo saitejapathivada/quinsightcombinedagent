@@ -565,7 +565,13 @@ def handler(event, context):
             environment_variables={
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
                 "LOG_LEVEL": "INFO",  # Enable detailed logging
-                "IMAGE_VERSION": f"v{source_hash}"  # Also track in env var
+                "IMAGE_VERSION": f"v{source_hash}",  # Also track in env var
+                # Redshift configuration for QueryExec Agent
+                "REDSHIFT_HOST": redshift_config.get("host", ""),
+                "REDSHIFT_PORT": str(redshift_config.get("port", 5439)),
+                "REDSHIFT_USER": redshift_config.get("user", ""),
+                "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
+                "REDSHIFT_DATABASE": redshift_config.get("database", ""),
             },
             description="Supervisor Agent Runtime for Quinstreet data analytics"
         )

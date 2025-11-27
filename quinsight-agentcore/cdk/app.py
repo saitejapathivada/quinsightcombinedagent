@@ -50,6 +50,11 @@ runtime_stack = AgentCoreRuntimeStack(
 # Add dependency
 runtime_stack.add_dependency(infra_stack)
 
+# Note: To deploy V2, V3, or V4 as separate stacks, use:
+#   cdk deploy --app app_v2.py QuinstreetAgentCoreRuntimeV2
+#   cdk deploy --app app_v3.py QuinstreetAgentCoreRuntimeV3
+#   cdk deploy --app app_v4.py QuinstreetAgentCoreRuntimeV4
+
 # Stack 3: API Gateway for standalone REST APIs
 api_stack = QuinstreetAPIStack(
     app,
