@@ -4,49 +4,65 @@ frontend:
     preBuild:
       commands:
         - |
-          echo "=== PreBuild Phase ==="
+          echo "============================================"
+          echo "PREBUILD PHASE STARTING"
+          echo "============================================"
           echo "Current directory: $(pwd)"
           ls -la
           
-          # Navigate to the correct directory and run all commands there
-          if [ -f "quinsight-frontend/package.json" ]; then
-            echo "Found package.json in quinsight-frontend subdirectory"
+          # Determine working directory and store it
+          if [ -f "package.json" ]; then
+            echo "package.json found in current directory"
+            echo "." > /tmp/workdir.txt
+          elif [ -f "quinsight-frontend/package.json" ]; then
+            echo "package.json found in quinsight-frontend subdirectory"
+            echo "quinsight-frontend" > /tmp/workdir.txt
             cd quinsight-frontend
-          elif [ -f "package.json" ]; then
-            echo "Found package.json in current directory"
           else
-            echo "ERROR: package.json not found!"
+            echo "ERROR: Cannot find package.json"
+            echo "Searching for package.json:"
             find . -maxdepth 3 -name "package.json" -type f 2>/dev/null || true
             exit 1
           fi
           
           echo "Working directory: $(pwd)"
-          ls -la package.json || exit 1
+          echo "Verifying package.json:"
+          cat package.json | head -3 || exit 1
           
-          # Run npm commands in the same directory
+          # Run npm commands
           nvm use 18
           npm ci
     build:
       commands:
         - |
-          echo "=== Build Phase ==="
-          # Navigate to the correct directory
-          if [ -f "quinsight-frontend/package.json" ]; then
+          echo "============================================"
+          echo "BUILD PHASE STARTING"
+          echo "============================================"
+          
+          # Navigate to working directory
+          if [ -f /tmp/workdir.txt ]; then
+            WORK_DIR=$(cat /tmp/workdir.txt)
+            if [ "$WORK_DIR" != "." ]; then
+              cd $WORK_DIR
+            fi
+          elif [ -f "package.json" ]; then
+            echo "package.json in current directory"
+          elif [ -f "quinsight-frontend/package.json" ]; then
             cd quinsight-frontend
-          elif [ ! -f "package.json" ]; then
-            echo "ERROR: package.json not found!"
+          else
+            echo "ERROR: Cannot find package.json"
             exit 1
           fi
           
           echo "Building from: $(pwd)"
           npm run build
   artifacts:
-    baseDirectory: quinsight-frontend/build
+    baseDirectory: build
     files:
       - '**/*'
   cache:
     paths:
-      - quinsight-frontend/node_modules/**/*
+      - node_modules/**/*
   customHeaders:
     - pattern: '**/*'
       headers:
