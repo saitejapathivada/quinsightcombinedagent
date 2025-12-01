@@ -3,18 +3,20 @@ frontend:
   phases:
     preBuild:
       commands:
+        - cd quinsight-frontend
         - nvm use 18
         - npm ci
     build:
       commands:
+        - cd quinsight-frontend
         - npm run build
   artifacts:
-    baseDirectory: build
+    baseDirectory: quinsight-frontend/build
     files:
       - '**/*'
   cache:
     paths:
-      - node_modules/**/*
+      - quinsight-frontend/node_modules/**/*
   customHeaders:
     - pattern: '**/*'
       headers:
@@ -32,4 +34,3 @@ frontend:
     - source: '/<*>'
       target: '/index.html'
       status: '200'
-
