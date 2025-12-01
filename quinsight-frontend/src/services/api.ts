@@ -5,31 +5,292 @@
  * Backend team should implement these endpoints and update the base URL in .env
  */
 
+import { SignatureV4 } from '@aws-sdk/signature-v4';
+import { HttpRequest } from '@aws-sdk/protocol-http';
+import { Sha256 } from '@aws-crypto/sha256-js';
+
 // API Configuration
-// For AWS API Gateway, set VITE_API_BASE_URL to your API Gateway base URL
-// FAQ List API: https://phyrckuwi1.execute-api.us-west-2.amazonaws.com/dev
-// FAQ Execution API: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev
-// For local development, set to: http://localhost:8000/api
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
-// Separate base URL for FAQ execution if different API Gateway
-// Default to the FAQ execution API Gateway URL
-// FAQ Execution API Gateway - update this if your API Gateway ID is different
-// Current: 486shrrn02 (from your logs)
-// Previous: dzjuknl5v9
-const FAQ_EXECUTION_BASE_URL = import.meta.env.VITE_FAQ_EXECUTION_BASE_URL || 
-  import.meta.env.VITE_API_BASE_URL || 
-  'https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev';
+// API Base URL for FAQ Questions endpoint
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 
+  'https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod';
+  
+// Bedrock AgentCore Runtime endpoint (direct)
+const BEDROCK_AGENTCORE_ENDPOINT = import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT || 
+  'https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-EyOPBl4nMu/invocations?qualifier=DEFAULT';
+
+// Proxy endpoint (simple solution - handles SigV4 signing on server)
+// Set VITE_USE_PROXY=true to use the proxy instead of direct signing
+const USE_PROXY = import.meta.env.VITE_USE_PROXY === 'true' || import.meta.env.VITE_USE_PROXY === '1';
+const PROXY_URL = import.meta.env.VITE_PROXY_URL || 'http://localhost:3001';
+const PROXY_ENDPOINT = `${PROXY_URL}/api/bedrock/invoke`;
 
 // Log configuration on load
 console.log('API Configuration:', {
   API_BASE_URL,
-  FAQ_EXECUTION_BASE_URL,
+  BEDROCK_AGENTCORE_ENDPOINT,
+  USE_PROXY,
+  PROXY_URL: USE_PROXY ? PROXY_ENDPOINT : 'N/A',
   env: {
     VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL,
-    VITE_FAQ_EXECUTION_BASE_URL: import.meta.env.VITE_FAQ_EXECUTION_BASE_URL,
+    VITE_BEDROCK_AGENTCORE_ENDPOINT: import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT,
+    VITE_USE_PROXY: import.meta.env.VITE_USE_PROXY,
+    VITE_PROXY_URL: import.meta.env.VITE_PROXY_URL,
+    hasAccessKey: !!import.meta.env.VITE_AWS_ACCESS_KEY_ID,
+    hasSecretKey: !!import.meta.env.VITE_AWS_SECRET_ACCESS_KEY,
+    hasSessionToken: !!import.meta.env.VITE_AWS_SESSION_TOKEN,
   }
 });
-const API_TIMEOUT = 30000; // 30 seconds
+const API_TIMEOUT = 120000; // 120 seconds - Bedrock queries can take longer
+
+// Generate unique session ID (33+ characters as required by Bedrock AgentCore)
+function generateSessionId(): string {
+  // Generate a UUID-like string with timestamp to ensure uniqueness and 33+ characters
+  const timestamp = Date.now().toString(36);
+  const random = Math.random().toString(36).substring(2, 15);
+  const extra = Math.random().toString(36).substring(2, 15);
+  return `session-${timestamp}-${random}-${extra}`.substring(0, 40); // Ensure at least 33 chars
+}
+
+// AWS Credentials from environment variables (temporary - will be handled differently going forward)
+// Note: Vite requires VITE_ prefix for environment variables to be accessible in browser
+function getAwsCredentials() {
+  const accessKeyId = import.meta.env.VITE_AWS_ACCESS_KEY_ID || import.meta.env.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = import.meta.env.VITE_AWS_SECRET_ACCESS_KEY || import.meta.env.AWS_SECRET_ACCESS_KEY;
+  const sessionToken = import.meta.env.VITE_AWS_SESSION_TOKEN || import.meta.env.AWS_SESSION_TOKEN;
+  
+  if (!accessKeyId || !secretAccessKey) {
+    console.warn('AWS credentials not found in environment variables. Please set VITE_AWS_ACCESS_KEY_ID and VITE_AWS_SECRET_ACCESS_KEY in .env file');
+    console.warn('Available env vars:', {
+      hasAccessKey: !!import.meta.env.VITE_AWS_ACCESS_KEY_ID,
+      hasSecretKey: !!import.meta.env.VITE_AWS_SECRET_ACCESS_KEY,
+      hasSessionToken: !!import.meta.env.VITE_AWS_SESSION_TOKEN,
+    });
+    return null;
+  }
+  
+  return {
+    accessKeyId,
+    secretAccessKey,
+    sessionToken, // Optional, for temporary credentials
+  };
+}
+
+// Sign request with AWS SigV4 for Bedrock AgentCore
+// Returns signed request details that can be used with fetch()
+async function signRequest(url: string, method: string, body: string, headers: Record<string, string>): Promise<{
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: string | undefined;
+}> {
+  const credentials = getAwsCredentials();
+  
+  if (!credentials) {
+    // Bedrock AgentCore requires authentication - throw error if credentials not available
+    const error = new Error('AWS credentials not found. Please set VITE_AWS_ACCESS_KEY_ID, VITE_AWS_SECRET_ACCESS_KEY (and optionally VITE_AWS_SESSION_TOKEN) in your .env file.');
+    console.error('SigV4 Signing Error:', error.message);
+    throw error;
+  }
+  
+  console.log('Signing request with AWS credentials (Access Key ID:', credentials.accessKeyId.substring(0, 8) + '...)');
+  
+  // Parse URL to extract region
+  const urlObj = new URL(url);
+  const region = urlObj.hostname.includes('us-west-2') ? 'us-west-2' : 'us-east-1';
+  
+  // CRITICAL: Preserve original path encoding for signing
+  // urlObj.pathname is URL-decoded, but AWS SigV4 requires the original encoded path
+  // Extract path+query from original URL string to preserve % encoding (e.g., %3A for :)
+  const urlAfterHost = url.substring(url.indexOf(urlObj.hostname) + urlObj.hostname.length);
+  const originalPathWithQuery = urlAfterHost.split('#')[0]; // Remove fragment if any
+  
+  // Create signer with SHA256 crypto implementation
+  // Note: Service must be 'bedrock-agentcore' for Bedrock AgentCore API
+  const signer = new SignatureV4({
+    credentials,
+    region,
+    service: 'bedrock-agentcore',
+    sha256: Sha256,
+  });
+  
+  // Prepare headers for signing
+  // AWS SigV4 requires headers to be normalized (lowercase) for canonical request
+  // CRITICAL: 'host' header MUST be included in signed headers
+  const normalizedHeaders: Record<string, string> = {};
+  
+  // Add user-provided headers first (normalize to lowercase)
+  Object.entries(headers).forEach(([key, value]) => {
+    normalizedHeaders[key.toLowerCase()] = String(value);
+  });
+  
+  // Ensure Content-Type is set for POST requests with body
+  if (method === 'POST' && body && !normalizedHeaders['content-type']) {
+    normalizedHeaders['content-type'] = 'application/json';
+  }
+  
+  // CRITICAL: Add host header - MUST be included in signed headers for AWS SigV4
+  // Use lowercase key to match AWS SigV4 canonical request format
+  normalizedHeaders['host'] = urlObj.hostname;
+  
+  // Normalize body to string if provided
+  // CRITICAL: Use body exactly as provided (like Python's requests.json=payload)
+  // Do NOT re-stringify as it can change key order, null handling, or formatting
+  // Python's requests library serializes once and we sign that exact serialization
+  let bodyString: string | undefined;
+  if (body) {
+    // If body is already a string (already JSON.stringify'd), use it as-is
+    // Only stringify if it's an object (shouldn't happen in our code, but handle it)
+    bodyString = typeof body === 'string' ? body : JSON.stringify(body);
+  }
+  
+  // Create HTTP request for signing
+  // Protocol should be 'https' or 'http' (without colon)
+  // CRITICAL: Remove trailing colon from protocol
+  const protocol = urlObj.protocol.endsWith(':') 
+    ? urlObj.protocol.slice(0, -1) 
+    : urlObj.protocol;
+  
+  // Log protocol before creating request
+  console.log('Protocol check:', {
+    original: urlObj.protocol,
+    cleaned: protocol,
+    cleanedLength: protocol.length,
+  });
+  
+  // Use original path with preserved encoding (important for ARN with encoded characters like %3A)
+  // The AWS SDK expects the path as it appears in the URL (with encoding preserved)
+  console.log('Path encoding check:', {
+    originalUrl: url,
+    decodedPathname: urlObj.pathname,
+    decodedSearch: urlObj.search,
+    originalPathWithQuery: originalPathWithQuery,
+    pathsMatch: (urlObj.pathname + urlObj.search) === originalPathWithQuery,
+  });
+  
+  const request = new HttpRequest({
+    method,
+    protocol: protocol, // 'https' (not 'https:')
+    hostname: urlObj.hostname,
+    path: originalPathWithQuery, // Use original encoded path+query
+    headers: normalizedHeaders,
+    body: method !== 'GET' && bodyString ? bodyString : undefined,
+  });
+  
+  // Log after request creation to see if SDK modified it
+  console.log('Request before signing:', {
+    method: request.method,
+    protocol: request.protocol,
+    protocolLength: request.protocol?.length,
+    protocolType: typeof request.protocol,
+    hostname: request.hostname,
+    path: request.path,
+    pathLength: request.path?.length,
+    headers: request.headers,
+    headerCount: Object.keys(request.headers || {}).length,
+    bodyLength: request.body ? String(request.body).length : 0,
+    bodyPreview: request.body ? String(request.body).substring(0, 100) : 'none',
+  });
+  
+  // Sign the request
+  const signedRequest = await signer.sign(request);
+  
+  console.log('Signed request:', {
+    method: signedRequest.method,
+    headers: signedRequest.headers,
+    bodyLength: signedRequest.body ? String(signedRequest.body).length : 0,
+    bodyType: signedRequest.body ? typeof signedRequest.body : 'none',
+  });
+  
+  // Convert signed request headers to plain object for fetch()
+  // CRITICAL: Include ALL headers from signedRequest.headers exactly as they are
+  // Don't filter or reorder - use the headers exactly as returned by the SDK
+  const fetchHeaders: Record<string, string> = {};
+  
+  // Extract ALL headers from signed request in the order they appear
+  // The SDK has already calculated the signature with these headers in this exact format
+  Object.entries(signedRequest.headers).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) {
+      // Handle array values (e.g., ['value1', 'value2'])
+      const headerValue = Array.isArray(value) ? value.join(', ') : String(value);
+      // Use the exact key case from SDK - don't modify it
+      // CRITICAL: Include Authorization header with exact case
+      fetchHeaders[key] = headerValue;
+    }
+  });
+  
+  // Log to verify Authorization header is included
+  console.log('Authorization header check:', {
+    hasAuthorization: 'authorization' in fetchHeaders || 'Authorization' in fetchHeaders,
+    authorizationKey: Object.keys(fetchHeaders).find(k => k.toLowerCase() === 'authorization'),
+    allHeaderKeys: Object.keys(fetchHeaders),
+  });
+  
+  // Log signed headers for debugging
+  console.log('Signed headers from SDK:', signedRequest.headers);
+  console.log('Headers being sent to fetch:', fetchHeaders);
+  
+  // CRITICAL: Use the exact body from the signed request
+  // The body that was signed must match exactly what we send
+  // Convert signed body to string if needed
+  let signedBody: string | undefined;
+  if (signedRequest.body !== undefined && signedRequest.body !== null) {
+    // The SDK returns the body as-is (string) after signing
+    signedBody = typeof signedRequest.body === 'string' 
+      ? signedRequest.body 
+      : String(signedRequest.body);
+  } else if (method !== 'GET' && bodyString) {
+    // Fallback to original body string if SDK didn't return it
+    signedBody = bodyString;
+  }
+  
+  // Log body comparison for debugging
+  console.log('Body comparison:', {
+    originalBody: bodyString ? bodyString.substring(0, 100) : 'none',
+    signedBody: signedBody ? signedBody.substring(0, 100) : 'none',
+    bodiesMatch: bodyString === signedBody,
+    originalLength: bodyString ? bodyString.length : 0,
+    signedLength: signedBody ? signedBody.length : 0,
+  });
+  
+  // Verify all signed headers are included
+  const signedHeaderNames = Object.keys(signedRequest.headers)
+    .filter(key => signedRequest.headers[key] !== undefined && signedRequest.headers[key] !== null)
+    .map(key => key.toLowerCase());
+  const fetchHeaderNames = Object.keys(fetchHeaders).map(key => key.toLowerCase());
+  
+  console.log('Header verification:', {
+    signedHeaderNames,
+    fetchHeaderNames,
+    allSignedHeadersIncluded: signedHeaderNames.every(h => fetchHeaderNames.includes(h)),
+    extraHeadersInFetch: fetchHeaderNames.filter(h => !signedHeaderNames.includes(h)),
+    missingHeadersInFetch: signedHeaderNames.filter(h => !fetchHeaderNames.includes(h)),
+  });
+  
+  // Construct the exact URL that was used for signing
+  // CRITICAL: Use the same URL format (protocol + hostname + path) that was signed
+  const signedUrl = `${urlObj.protocol}//${urlObj.hostname}${originalPathWithQuery}`;
+  
+  // Log final request details
+  console.log('Final fetch request:', {
+    originalUrl: url,
+    signedUrl: signedUrl,
+    urlsMatch: url === signedUrl,
+    method: signedRequest.method,
+    headers: fetchHeaders,
+    headerCount: Object.keys(fetchHeaders).length,
+    bodyLength: signedBody ? signedBody.length : 0,
+    bodyPreview: signedBody ? signedBody.substring(0, 100) : 'none',
+  });
+  
+  // Return signed request details as plain object (not Request object)
+  // CRITICAL: Use the exact URL that was signed (with preserved encoding)
+  return {
+    url: signedUrl, // Use the URL we constructed for signing
+    method: signedRequest.method,
+    headers: fetchHeaders,
+    body: signedBody,
+  };
+}
 
 // Types for API requests and responses
 export interface QueryRequest {
@@ -144,27 +405,73 @@ export interface SystemHealthResponse {
 }
 
 /**
- * Execute a natural language query
- * POST /api/query/execute
+ * Execute a natural language query using Bedrock AgentCore
+ * POST to Bedrock AgentCore Runtime endpoint
+ * 
+ * Note: This endpoint requires AWS SigV4 authentication. 
+ * For browser-based calls, authentication should be handled via:
+ * 1. AWS SDK with credentials configured
+ * 2. Backend proxy that handles SigV4 signing
+ * 3. API Gateway with IAM authentication
  */
 export async function executeQuery(request: QueryRequest): Promise<QueryResponse> {
+  const sessionId = request.sessionId || generateSessionId();
+  // Match Python's json.dumps() output exactly - ensure same key order and formatting
+  // Python: {'question_id': None, 'question': question}
+  const requestBodyForProxy = JSON.stringify({
+    question_id: null,
+    question: request.query,
+    session_id: sessionId, // Include session_id in body for proxy
+  }, null, 0);
+  
+  const requestBodyForDirect = JSON.stringify({
+    question_id: null,
+    question: request.query,
+  }, null, 0); // No pretty-printing, compact format (matches Python's default)
+  
   try {
-    const response = await fetch(`${API_BASE_URL}/query/execute`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-      signal: AbortSignal.timeout(API_TIMEOUT),
-    });
+    let response: Response;
+    
+    if (USE_PROXY) {
+      // Use proxy server (handles SigV4 signing on backend)
+      console.log('Using proxy server:', PROXY_ENDPOINT);
+      response = await fetch(PROXY_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: requestBodyForProxy,
+        signal: AbortSignal.timeout(API_TIMEOUT),
+      });
+    } else {
+      // Direct signing (client-side SigV4)
+      const signedRequest = await signRequest(
+        BEDROCK_AGENTCORE_ENDPOINT,
+        'POST',
+        requestBodyForDirect,
+        {
+          'Content-Type': 'application/json',
+          'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': sessionId,
+        }
+      );
+      
+      // Use signed request details directly with fetch()
+      response = await fetch(signedRequest.url, {
+        method: signedRequest.method,
+        headers: signedRequest.headers,
+        body: signedRequest.body,
+        signal: AbortSignal.timeout(API_TIMEOUT),
+      });
+    }
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
     }
 
-    const data: QueryResponse = await response.json();
-    return data;
+    // Parse Bedrock AgentCore response format
+    const bedrockResponse = await response.json();
+    return transformBedrockResponse(bedrockResponse);
   } catch (error) {
     console.error('Error executing query:', error);
     throw error;
@@ -357,11 +664,11 @@ export interface FaqQuestion {
 }
 
 /**
- * FAQ API Response (raw format from backend)
+ * Bedrock AgentCore API Response (raw format from backend)
  */
-interface FaqApiResponse {
+interface BedrockAgentCoreResponse {
   query: string;
-  result: any[];
+  data: any[];
   visualization?: {
     status: string;
     kpis?: Array<{
@@ -377,9 +684,21 @@ interface FaqApiResponse {
     visualization?: {
       type: string;
       title: string;
-      chart_data: {
-        labels: string[];
-        datasets: Array<{
+      chart_data?: {
+        // New format from Bedrock AgentCore
+        data?: Array<Record<string, any>>;
+        dataKeys?: Array<{
+          key: string;
+          name: string;
+          stroke?: string;
+          fill?: string;
+        }>;
+        xAxisKey?: string;
+        xAxisLabel?: string;
+        yAxisLabel?: string;
+        // Legacy format (for backward compatibility)
+        labels?: string[];
+        datasets?: Array<{
           label: string;
           data: number[];
           borderColor?: string;
@@ -420,12 +739,13 @@ interface FaqApiResponse {
 
 /**
  * Get FAQ queries
- * GET /api/queries/faq
+ * GET /questions
  * 
  * Returns list of FAQ questions with IDs from DynamoDB
+ * Endpoint: https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod/questions
  */
 export async function getFaqQueries(): Promise<FaqQuestion[]> {
-  const url = `${API_BASE_URL}/api/queries/faq`;
+  const url = `${API_BASE_URL}/questions`;
   console.log('Fetching FAQ queries from:', url);
   
   try {
@@ -439,17 +759,24 @@ export async function getFaqQueries(): Promise<FaqQuestion[]> {
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error('FAQ API error response:', response.status, errorText);
+      console.error('FAQ Questions API error response:', response.status, errorText);
       throw new Error(`HTTP error! status: ${response.status}`);
     }
 
     const data = await response.json();
-    console.log('FAQ API response:', data);
+    console.log('FAQ Questions API response:', data);
     
-    // Backend should return: { queries: [{ id: "1", question: "..." }, ...] }
+    // Backend returns: { queries: [{ id: "faq_001", question: "..." }, ...] }
     const queries = data.queries || [];
     console.log('Parsed FAQ queries:', queries);
-    return queries;
+    
+    // Ensure we have the correct structure
+    const formattedQueries: FaqQuestion[] = queries.map((q: any) => ({
+      id: q.id || '',
+      question: q.question || ''
+    }));
+    
+    return formattedQueries;
   } catch (error) {
     console.error('Error getting FAQ queries:', error);
     console.error('API_BASE_URL:', API_BASE_URL);
@@ -460,75 +787,117 @@ export async function getFaqQueries(): Promise<FaqQuestion[]> {
 }
 
 /**
- * Execute FAQ query by ID
- * GET /faq/:questionId
+ * Transform Bedrock AgentCore response to QueryResponse format
+ */
+function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): QueryResponse {
+  return {
+    success: true,
+    data: {
+      sqlQuery: bedrockResponse.query || '',
+      tableData: bedrockResponse.data || [],
+      summary: {},
+      visualization: bedrockResponse.visualization ? {
+        status: bedrockResponse.visualization.status || 'complete',
+        kpis: bedrockResponse.visualization.kpis,
+        data: bedrockResponse.visualization.data,
+        visualization: bedrockResponse.visualization.visualization ? {
+          ...bedrockResponse.visualization.visualization,
+          // chart_data can be in new format (data, dataKeys) or old format (labels, datasets)
+          chart_data: bedrockResponse.visualization.visualization.chart_data as any,
+        } : undefined,
+        insights: bedrockResponse.visualization.insights,
+        metadata: bedrockResponse.visualization.metadata,
+      } : undefined,
+      insights: bedrockResponse.visualization?.insights?.key_findings || [],
+    },
+    metadata: {
+      executionTime: 0,
+      tokensUsed: 0,
+      cost: 0,
+    },
+  };
+}
+
+/**
+ * Execute FAQ query by ID using Bedrock AgentCore
+ * POST to Bedrock AgentCore Runtime endpoint
  * 
- * This endpoint returns SQL query and results from Redshift
- * 
- * URL format: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev/faq/<questionId>
- * Example: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev/faq/2
- * 
- * The questionId is dynamically appended based on which FAQ question the user clicks
+ * Note: This endpoint requires AWS SigV4 authentication.
+ * For browser-based calls, authentication should be handled via:
+ * 1. AWS SDK with credentials configured
+ * 2. Backend proxy that handles SigV4 signing
+ * 3. API Gateway with IAM authentication
  */
 export async function executeFaqById(questionId: string): Promise<QueryResponse> {
-  // Construct URL dynamically: base URL + /faq/ + question ID
-  // Example: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev/faq/2
-  const url = `${FAQ_EXECUTION_BASE_URL}/faq/${questionId}`;
+  const sessionId = generateSessionId();
+  // Match Python's json.dumps() output exactly - ensure same key order and formatting
+  // Python: {'question_id': question_id, 'question': None}
+  const requestBodyForProxy = JSON.stringify({
+    question_id: questionId,
+    question: null,
+    session_id: sessionId, // Include session_id in body for proxy
+  }, null, 0);
+  
+  const requestBodyForDirect = JSON.stringify({
+    question_id: questionId,
+    question: null,
+  }, null, 0); // No pretty-printing, compact format (matches Python's default)
+  
   console.log('Executing FAQ query:', questionId);
-  console.log('FAQ Execution URL:', url);
-  console.log('FAQ_EXECUTION_BASE_URL:', FAQ_EXECUTION_BASE_URL);
+  console.log('Using proxy:', USE_PROXY ? PROXY_ENDPOINT : 'Direct signing');
+  console.log('Session ID:', sessionId);
   
   try {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(API_TIMEOUT),
-    });
+    let response: Response;
+    
+    if (USE_PROXY) {
+      // Use proxy server (handles SigV4 signing on backend)
+      console.log('Using proxy server:', PROXY_ENDPOINT);
+      response = await fetch(PROXY_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: requestBodyForProxy,
+        signal: AbortSignal.timeout(API_TIMEOUT),
+      });
+    } else {
+      // Direct signing (client-side SigV4)
+      const signedRequest = await signRequest(
+        BEDROCK_AGENTCORE_ENDPOINT,
+        'POST',
+        requestBodyForDirect,
+        {
+          'Content-Type': 'application/json',
+          'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': sessionId,
+        }
+      );
+      
+      // Use signed request details directly with fetch()
+      response = await fetch(signedRequest.url, {
+        method: signedRequest.method,
+        headers: signedRequest.headers,
+        body: signedRequest.body,
+        signal: AbortSignal.timeout(API_TIMEOUT),
+      });
+    }
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
-      console.error('FAQ API error response:', response.status, errorText);
+      console.error('Bedrock AgentCore error response:', response.status, errorText);
       throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
     }
 
-    const apiData: FaqApiResponse = await response.json();
-    console.log('FAQ API response received:', apiData);
+    const bedrockResponse = await response.json();
+    console.log('Bedrock AgentCore response received:', bedrockResponse);
     
-    // Transform API response to QueryResponse format
-    const queryResponse: QueryResponse = {
-      success: true,
-      data: {
-        sqlQuery: apiData.query || '',
-        tableData: apiData.result || [],
-        summary: {},
-        // Include visualization data if available
-        visualization: apiData.visualization ? {
-          status: apiData.visualization.status || 'complete',
-          kpis: apiData.visualization.kpis,
-          data: apiData.visualization.data,
-          visualization: apiData.visualization.visualization,
-          insights: apiData.visualization.insights,
-          metadata: apiData.visualization.metadata,
-        } : undefined,
-        // Extract key findings as insights array for backward compatibility
-        insights: apiData.visualization?.insights?.key_findings || [],
-      },
-      metadata: {
-        executionTime: 0,
-        tokensUsed: 0,
-        cost: 0,
-      },
-    };
-
-    return queryResponse;
+    return transformBedrockResponse(bedrockResponse);
   } catch (error) {
     console.error('Error executing FAQ query:', error);
     console.error('Full error details:', {
       message: error instanceof Error ? error.message : String(error),
-      url: url,
-      baseUrl: FAQ_EXECUTION_BASE_URL,
+      endpoint: BEDROCK_AGENTCORE_ENDPOINT,
+      questionId: questionId,
     });
     throw error;
   }

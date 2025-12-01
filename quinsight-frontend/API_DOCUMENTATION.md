@@ -39,19 +39,13 @@ Both modes use the same API endpoints but display results differently.
 ## Base URLs and Configuration
 
 ### Environment Variables
-The frontend uses two base URLs:
+The frontend uses a single base URL for all endpoints:
 
-1. **Main API Base URL** (`VITE_API_BASE_URL`)
-   - Production: AWS API Gateway URL (to be configured)
+1. **API Base URL** (`VITE_API_BASE_URL`)
+   - Production: `https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod`
+   - Default: `https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod` (if not set in .env)
    - Format: `https://{api-gateway-id}.execute-api.{region}.amazonaws.com/{stage}`
-   - Example: `https://abc123xyz.execute-api.us-west-2.amazonaws.com/prod`
-   - Used for: Most API endpoints
-
-2. **FAQ Execution Base URL** (`VITE_FAQ_EXECUTION_BASE_URL`)
-   - Production: AWS API Gateway URL (can be same as main API or separate)
-   - Current: `https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev`
-   - Used for: FAQ query execution
-   - Note: Can be same as main API base URL if all endpoints are on one Gateway
+   - Used for: All API endpoints (FAQ questions, FAQ execution, etc.)
 
 ### API Timeouts
 - Standard endpoints: **30 seconds**
@@ -533,7 +527,7 @@ Execute a pre-defined FAQ question by ID.
 
 **Endpoint:** `GET /faq/:questionId`
 
-**Note:** This endpoint uses a different base URL (`FAQ_EXECUTION_BASE_URL`)
+**Note:** This endpoint uses the same base URL as other API endpoints
 
 **Request Headers:**
 ```

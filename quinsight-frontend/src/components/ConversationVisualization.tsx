@@ -178,10 +178,53 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
   const type = data.type || 'default_bar';
   const chartData = data.chartData || [];
+  const config = data.config || {};
+  
+  // Extract axis labels from config (new format: config.xAxis.label.value)
+  const getXAxisLabel = () => {
+    // Try new format first: config.xAxis.label.value
+    if (config?.xAxis?.label?.value) {
+      return config.xAxis.label.value;
+    }
+    // Fallback to old format: config.scales.x.title.text
+    if (config?.scales?.x?.title?.text) {
+      return config.scales.x.title.text;
+    }
+    return '';
+  };
+  
+  const getYAxisLabel = () => {
+    // Try new format first: config.yAxis.label.value
+    if (config?.yAxis?.label?.value) {
+      return config.yAxis.label.value;
+    }
+    // Fallback to old format: config.scales.y.title.text
+    if (config?.scales?.y?.title?.text) {
+      return config.scales.y.title.text;
+    }
+    return '';
+  };
+  
+  // For combo charts with multiple Y-axes
+  const getYAxisLabels = () => {
+    // Check if we have left/right Y-axis labels
+    if (config?.yAxis?.left?.label?.value || config?.yAxis?.right?.label?.value) {
+      return {
+        left: config.yAxis.left?.label?.value || '',
+        right: config.yAxis.right?.label?.value || ''
+      };
+    }
+    // Single Y-axis
+    const yLabel = getYAxisLabel();
+    return yLabel || '';
+  };
   
   console.log('ConversationVisualization - Type:', type);
   console.log('ConversationVisualization - Chart data length:', chartData.length);
   console.log('ConversationVisualization - First data point:', chartData[0]);
+  console.log('ConversationVisualization - Config:', config);
+  console.log('ConversationVisualization - X-axis label:', getXAxisLabel());
+  console.log('ConversationVisualization - Y-axis label:', getYAxisLabel());
   
   // Helper function to determine if a field should be formatted as currency
   const isCurrencyField = (fieldName: string): boolean => {
@@ -232,6 +275,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 textAnchor="end"
                 height={60}
                 interval={0}
+                label={{ 
+                  value: getXAxisLabel(), 
+                  position: 'insideBottom', 
+                  offset: -5,
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
               />
               <YAxis 
                 stroke="#9CA3AF"
@@ -240,6 +289,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 axisLine={false}
                 tickFormatter={tickFormatter}
                 width={60}
+                label={{ 
+                  value: getYAxisLabel(), 
+                  angle: -90, 
+                  position: 'insideLeft',
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
               />
               <Tooltip 
                 formatter={tooltipFormatter}
@@ -283,6 +338,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
+                  label={{ 
+                    value: getXAxisLabel(), 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="left"
@@ -292,6 +353,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createNumberAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().left || '' 
+                      : getYAxisLabel(), 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="right"
@@ -301,6 +370,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createCurrencyAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().right || '' 
+                      : getYAxisLabel(), 
+                    angle: 90, 
+                    position: 'insideRight',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <Tooltip 
                   formatter={(value, name) => {
@@ -355,6 +432,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
+                  label={{ 
+                    value: getXAxisLabel(), 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="left"
@@ -364,6 +447,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createCurrencyAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().left || '' 
+                      : getYAxisLabel(), 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="right"
@@ -373,6 +464,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createCurrencyAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().right || '' 
+                      : getYAxisLabel(), 
+                    angle: 90, 
+                    position: 'insideRight',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <Tooltip 
                   formatter={(value, name) => {
@@ -481,6 +580,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 textAnchor="end"
                 height={60}
                 interval={0}
+                label={{ 
+                  value: getXAxisLabel(), 
+                  position: 'insideBottom', 
+                  offset: -5,
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
               />
               <YAxis 
                 stroke="#9CA3AF"
@@ -489,6 +594,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 axisLine={false}
                 tickFormatter={useCurrency ? createCurrencyAxisFormatter() : createNumberAxisFormatter()}
                 width={60}
+                label={{ 
+                  value: getYAxisLabel(), 
+                  angle: -90, 
+                  position: 'insideLeft',
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
               />
               <Tooltip 
                 formatter={(value) => [
@@ -573,6 +684,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 tickLine={false}
                 axisLine={false}
                 height={40}
+                label={{ 
+                  value: getXAxisLabel(), 
+                  position: 'insideBottom', 
+                  offset: -5,
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
               />
               <YAxis 
                 stroke="#9CA3AF"
@@ -581,6 +698,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 axisLine={false}
                 tickFormatter={createNumberAxisFormatter()}
                 width={60}
+                label={{ 
+                  value: getYAxisLabel(), 
+                  angle: -90, 
+                  position: 'insideLeft',
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
               />
               <Tooltip 
                 formatter={(value) => [formatNumber(value as number), valueKey]}

@@ -31,9 +31,21 @@ export interface QueryResponse {
       visualization?: {
         type: string;
         title: string;
-        chart_data: {
-          labels: string[];
-          datasets: Array<{
+        chart_data?: {
+          // New Bedrock AgentCore format
+          data?: Array<Record<string, any>>;
+          dataKeys?: Array<{
+            key: string;
+            name: string;
+            stroke?: string;
+            fill?: string;
+          }>;
+          xAxisKey?: string;
+          xAxisLabel?: string;
+          yAxisLabel?: string;
+          // Legacy Chart.js format (for backward compatibility)
+          labels?: string[];
+          datasets?: Array<{
             label: string;
             data: number[];
             borderColor?: string;

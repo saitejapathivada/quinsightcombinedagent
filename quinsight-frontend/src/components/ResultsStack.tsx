@@ -245,6 +245,33 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     );
   }
 
+  // Extract axis labels from config (supports both new and old formats)
+  const getXAxisLabel = () => {
+    const config = apiData?.visualization?.visualization?.config;
+    // Try new format first: config.xAxis.label.value
+    if (config?.xAxis?.label?.value) {
+      return config.xAxis.label.value;
+    }
+    // Fallback to old format: config.scales.x.title.text
+    if (config?.scales?.x?.title?.text) {
+      return config.scales.x.title.text;
+    }
+    return '';
+  };
+  
+  const getYAxisLabel = () => {
+    const config = apiData?.visualization?.visualization?.config;
+    // Try new format first: config.yAxis.label.value
+    if (config?.yAxis?.label?.value) {
+      return config.yAxis.label.value;
+    }
+    // Fallback to old format: config.scales.y.title.text
+    if (config?.scales?.y?.title?.text) {
+      return config.scales.y.title.text;
+    }
+    return '';
+  };
+
   // Use API data only
   const data = {
     type: apiData.visualization?.visualization?.type || 'default',
@@ -313,6 +340,12 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                   textAnchor="end"
                   height={80}
                   interval={0}
+                  label={{ 
+                    value: getXAxisLabel(), 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   stroke="#9CA3AF" 
@@ -322,6 +355,12 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                       return '$' + (value / 1000).toFixed(0) + 'K';
                     }
                     return '$' + value.toFixed(0);
+                  }}
+                  label={{ 
+                    value: getYAxisLabel(), 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                 />
                 <Tooltip 
@@ -461,11 +500,23 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               textAnchor="end"
               height={80}
               interval={0}
+              label={{ 
+                value: getXAxisLabel(), 
+                position: 'insideBottom', 
+                offset: -5,
+                style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+              }}
             />
             <YAxis 
               stroke="#9CA3AF" 
               fontSize={11}
               tickFormatter={tickFormatter}
+              label={{ 
+                value: getYAxisLabel(), 
+                angle: -90, 
+                position: 'insideLeft',
+                style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+              }}
             />
             <Tooltip 
               contentStyle={{

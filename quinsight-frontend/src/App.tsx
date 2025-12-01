@@ -109,12 +109,25 @@ export default function App() {
         console.log('Fetching FAQ queries...');
         const faq = await getFaqQueries();
         console.log('FAQ queries received:', faq);
-        // Sort FAQ queries by ID (numeric if possible, otherwise alphabetical)
+        // Sort FAQ queries by ID (extract numeric part from IDs like "faq_003")
         const sortedFaq = [...faq].sort((a, b) => {
-          const idA = parseInt(a.id, 10);
-          const idB = parseInt(b.id, 10);
-          // If both IDs are numeric, sort numerically
-          if (!isNaN(idA) && !isNaN(idB)) {
+          // Extract numeric part from IDs like "faq_003" or just "003"
+          const extractNumber = (id: string): number => {
+            // Match pattern like "faq_003" or "_003" or just "003"
+            const match = id.match(/_?(\d+)$/);
+            if (match && match[1]) {
+              return parseInt(match[1], 10);
+            }
+            // Fallback: try to parse the whole ID as number
+            const num = parseInt(id, 10);
+            return isNaN(num) ? 0 : num;
+          };
+          
+          const idA = extractNumber(a.id);
+          const idB = extractNumber(b.id);
+          
+          // If both IDs have numeric parts, sort numerically
+          if (idA !== 0 && idB !== 0) {
             return idA - idB;
           }
           // Otherwise, sort alphabetically
@@ -282,9 +295,22 @@ export default function App() {
     setIsRightSidebarCollapsed(prev => !prev);
   };
 
-  // Convert Chart.js format (labels + datasets) to Recharts format (array of objects)
+  // Convert chart data to Recharts format (array of objects)
+  // Handles both new format (data array) and old format (labels + datasets)
   const convertChartDataToRechartsFormat = (chartData: any, chartType?: string): any[] => {
-    if (!chartData || !chartData.labels || !chartData.datasets) {
+    if (!chartData) {
+      return [];
+    }
+
+    // NEW FORMAT: If chart_data has 'data' array (Bedrock AgentCore format)
+    // The data is already in Recharts format, just return it
+    if (chartData.data && Array.isArray(chartData.data)) {
+      console.log('Using new chart_data format (data array)');
+      return chartData.data;
+    }
+
+    // OLD FORMAT: Chart.js format (labels + datasets)
+    if (!chartData.labels || !chartData.datasets) {
       return [];
     }
 
@@ -506,7 +532,8 @@ export default function App() {
             description: response.data.visualization?.visualization?.title || 'Data visualization',
             query: currentQuery,
             type: chartType,
-            chartData: convertedChartData
+            chartData: convertedChartData,
+            config: response.data.visualization?.visualization?.config || {}
       });
     }, 450);
     
@@ -925,7 +952,8 @@ export default function App() {
               description: response.data.visualization?.visualization?.title || 'Data visualization',
               query: questionText,
               type: chartType,
-              chartData: convertedChartData
+              chartData: convertedChartData,
+              config: response.data.visualization?.visualization?.config || {}
             });
           } catch (error) {
             console.error('Error adding visualization message:', error);
