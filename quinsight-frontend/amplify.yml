@@ -3,13 +3,43 @@ frontend:
   phases:
     preBuild:
       commands:
-        - cd quinsight-frontend
-        - nvm use 18
-        - npm ci
+        - |
+          echo "=== PreBuild Phase ==="
+          echo "Current directory: $(pwd)"
+          ls -la
+          
+          # Navigate to the correct directory and run all commands there
+          if [ -f "quinsight-frontend/package.json" ]; then
+            echo "Found package.json in quinsight-frontend subdirectory"
+            cd quinsight-frontend
+          elif [ -f "package.json" ]; then
+            echo "Found package.json in current directory"
+          else
+            echo "ERROR: package.json not found!"
+            find . -maxdepth 3 -name "package.json" -type f 2>/dev/null || true
+            exit 1
+          fi
+          
+          echo "Working directory: $(pwd)"
+          ls -la package.json || exit 1
+          
+          # Run npm commands in the same directory
+          nvm use 18
+          npm ci
     build:
       commands:
-        - cd quinsight-frontend
-        - npm run build
+        - |
+          echo "=== Build Phase ==="
+          # Navigate to the correct directory
+          if [ -f "quinsight-frontend/package.json" ]; then
+            cd quinsight-frontend
+          elif [ ! -f "package.json" ]; then
+            echo "ERROR: package.json not found!"
+            exit 1
+          fi
+          
+          echo "Building from: $(pwd)"
+          npm run build
   artifacts:
     baseDirectory: quinsight-frontend/build
     files:
