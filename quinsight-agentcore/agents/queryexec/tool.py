@@ -1,30 +1,96 @@
 """
-Query Execution Agent Tool
+Query Execution Agent Tool - SQL Generation, Authorization, and Execution
 
 This module implements the Query Execution Agent as a callable tool function for the
-Supervisor Agent, following the Strands Agents SDK "Agents as Tools" pattern.
+Supervisor Agent, following the Strands Agents SDK "Agents as Tools" pattern. The
+QueryExec Agent provides end-to-end SQL query generation and execution capabilities
+with comprehensive authorization and validation.
 
-The tool provides end-to-end SQL query generation and execution capabilities:
-    1. Loads prompt templates from files (matching viz agent pattern)
-    2. Converts natural language questions to SQL using Claude 3 Sonnet
-    3. Performs comprehensive authorization checks (hybrid: Python + LLM)
-    4. Executes authorized queries on Amazon Redshift provisioned cluster
-    5. Returns structured results with metadata and performance metrics
+ARCHITECTURE OVERVIEW:
+---------------------
+The QueryExec Agent operates in a multi-phase workflow:
+1. Grounding Payload Normalization: Converts Harsha's grounding payload format to
+   QueryExec internal format (tables, columns, filters, etc.)
+2. SQL Generation: Uses Claude 3 Sonnet with system prompt and few-shot examples
+   to generate SQL queries from natural language questions
+3. Hybrid Authorization: Performs two-stage validation:
+   a. Python Rules: Syntax validation, table/column whitelist checks, SQL injection
+      prevention, read-only enforcement
+   b. LLM Semantic Validation: Semantic analysis of query intent and business logic
+4. Query Execution: Invokes shared Lambda function (query_exec_redshift_handler)
+   which executes the SQL on Amazon Redshift provisioned cluster
+5. Result Processing: Formats results with metadata, performance metrics, and audit trail
 
-Key Features:
-    - Prompt loading with multiple path fallbacks (Docker + local development)
-    - Cached prompts for performance (singleton pattern)
-    - Async execution handling
-    - Comprehensive error handling and logging
-    - Structured JSON output with audit trail
+GROUNDING PAYLOAD NORMALIZATION:
+--------------------------------
+The agent accepts grounding payloads from the Metadata Agent (Harsha's format) and
+normalizes them to QueryExec internal format:
+- Tables: List of table names
+- Columns: List of column names with table prefixes
+- Filters: WHERE clause conditions
+- Aggregations: GROUP BY and aggregate functions
+- Formulas: Calculated fields
+- Ordering: ORDER BY clauses
+- Limits: Result set constraints
 
-Architecture:
-    - Prompts are loaded in tool.py (following viz agent pattern)
-    - Core workflow is handled by query_executor.py
-    - Uses shared.redshift module for database access
+HYBRID AUTHORIZATION STRATEGY:
+-----------------------------
+The agent implements a two-stage authorization approach:
+1. Python Rules (Fast, Deterministic):
+   - SQL syntax validation
+   - Table/column whitelist enforcement
+   - SQL injection prevention (keyword blocking)
+   - Read-only query enforcement (SELECT only)
+   - Row limit enforcement
+2. LLM Semantic Validation (Comprehensive, Context-Aware):
+   - Semantic analysis of query intent
+   - Business logic validation
+   - Data access pattern verification
+   - Anomaly detection
+
+QUERY EXECUTION ARCHITECTURE:
+-----------------------------
+Queries are executed via a shared Lambda function (query_exec_redshift_handler) that:
+- Validates SQL query structure (SELECT only)
+- Connects to Redshift using redshift-connector library
+- Executes query with proper error handling
+- Returns structured results with columns, data, and metadata
+- Implements row limit enforcement (max_rows parameter)
+
+PERFORMANCE OPTIMIZATIONS:
+--------------------------
+- Singleton pattern for agent instance (reused across invocations)
+- Cached prompts (generation and validation) loaded once per process
+- Multiple path resolution for prompts/config (Docker + local development)
+- Async execution handling for non-blocking operations
+- Truncated visualization_data (15 rows) to avoid token limits in downstream agents
+
+RESPONSE STRUCTURE:
+------------------
+The agent returns a comprehensive JSON response:
+{
+    "user_question": "...",
+    "query": "SELECT ...",
+    "status": "SUCCESS" | "UNAUTHORIZED" | "FAILED",
+    "authorized": true | false,
+    "rows_returned": 100,
+    "columns": ["col1", "col2", ...],
+    "data": [{...}, {...}, ...],
+    "visualization_data": [{...}, ...],  # Truncated to 15 rows
+    "generated_sql": {...},
+    "query_results": {...},
+    "performance": {...},
+    "audit_trail": {...}
+}
+
+INTEGRATION:
+------------
+The QueryExec Agent is called directly by the Supervisor Agent in the non-FAQ path.
+It receives the grounding payload from the Metadata Agent and returns query results
+that are then passed to the Visualization Agent.
 
 Author: PTG Team
-Last Updated: 2025-11-20
+Last Updated: 2025-11-26
 """
 
 import json
@@ -32,6 +98,7 @@ import logging
 import asyncio
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     from strands import Agent, tool
@@ -49,6 +116,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Event loop handling: We use ThreadPoolExecutor for nested event loops instead of nest_asyncio
+# This avoids conflicts with uvicorn's asyncio.run() usage
+
 # Singleton agent instance for performance optimization
 _queryexec_agent_singleton = None
 
@@ -57,6 +127,21 @@ _generation_system_prompt = None
 _generation_fewshots = None
 _validation_system_prompt = None
 _validation_fewshots = None
+
+
+def _run_async_in_thread(coro_func, *args, **kwargs):
+    """
+    Helper function to run an async function in a new event loop within a thread.
+    This is used when we're already in a running event loop (e.g., Bedrock AgentCore Runtime).
+    """
+    # Create a new event loop in this thread
+    new_loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(new_loop)
+    try:
+        # Run the coroutine in the new loop
+        return new_loop.run_until_complete(coro_func(*args, **kwargs))
+    finally:
+        new_loop.close()
 
 
 def _load_generation_prompts() -> tuple[str, str]:
@@ -579,9 +664,9 @@ def _parse_agent_response(
         audit_trail = response.get("audit_trail", {})
         
         # Build standardized output format
-        # Include visualization_data (truncated to 50 rows) to avoid token limits when passing to visualization_agent_tool
+        # Include visualization_data (truncated to 10 rows) to avoid token limits when passing to visualization_agent_tool
         full_data = query_results.get("data", [])
-        visualization_data = query_results.get("visualization_data", full_data[:50] if len(full_data) > 50 else full_data)
+        visualization_data = query_results.get("visualization_data", full_data[:10] if len(full_data) > 10 else full_data)
         
         output = {
             "user_question": user_question,
@@ -593,7 +678,7 @@ def _parse_agent_response(
             "rows_returned": result.get("rows_returned", 0),
             "columns": query_results.get("columns", []),
             "data": full_data,  # Full dataset for final response
-            "visualization_data": visualization_data,  # Truncated dataset (max 50 rows) for visualization_agent_tool
+            "visualization_data": visualization_data,  # Truncated dataset (max 15 rows) for visualization_agent_tool
             "performance": performance,
             "audit_trail": audit_trail
         }
@@ -735,16 +820,28 @@ def query_exec_agent_tool(
         
         # Call process_query (async function, need to run in event loop)
         # Note: SQL generation now uses Agent instance (true "Agent as Tool" pattern)
+        # Handle nested event loops by using a thread pool if loop is already running
         try:
             # Try to get existing event loop
             loop = asyncio.get_event_loop()
+            if loop.is_running():
+                # Event loop is already running (e.g., in Bedrock AgentCore Runtime)
+                # Use ThreadPoolExecutor to run the async function in a separate thread
+                logger.debug("Event loop is running, using ThreadPoolExecutor for async execution")
+                with ThreadPoolExecutor() as executor:
+                    future = executor.submit(_run_async_in_thread, process_query, payload)
+                    response = future.result()
+            else:
+                # Event loop exists but is not running, safe to use run_until_complete
+                response = loop.run_until_complete(process_query(payload))
         except RuntimeError:
             # No event loop exists, create a new one
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
-        
-        # Run async function
-        response = loop.run_until_complete(process_query(payload))
+            try:
+                response = loop.run_until_complete(process_query(payload))
+            finally:
+                loop.close()
         
         logger.info("Query processing complete: status=%s, rows=%d",
                    response.get("result", {}).get("status", "UNKNOWN"),

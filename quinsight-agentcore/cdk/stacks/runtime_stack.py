@@ -13,6 +13,7 @@ Based on: https://github.com/aws-samples/sample-amazon-bedrock-agentcore-fullsta
 
 import json
 import base64
+import os
 from pathlib import Path
 from aws_cdk import (
     Stack,
@@ -293,6 +294,22 @@ def handler(event, context):
         )
 
         # ========================================
+        # DynamoDB Table for Metadata Instructions
+        # ========================================
+        self.metadata_instructions_table = dynamodb.Table(
+            self,
+            "MetadataInstructionsTable",
+            table_name="quinstreet_metadata_instructions",
+            partition_key=dynamodb.Attribute(
+                name="instructions_type",
+                type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+            point_in_time_recovery=True,
+        )
+
+        # ========================================
         # VPC Configuration for Redshift Access
         # ========================================
         vpc_id = vpc_config.get("vpc_id")
@@ -345,34 +362,30 @@ def handler(event, context):
         lambda_dir = project_root / "lambda"
         shared_dir = project_root / "shared"
         
+        # Create Lambda bundle locally (no Docker required)
+        # NOTE: All paths are relative using Path(__file__).parent, making this portable
+        # across different machines and environments. The bundle directory is created
+        # relative to the CDK stack file location.
+        import shutil
+        bundle_dir = Path(__file__).parent / "cdk.out" / "faq-lambda-bundle"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        (bundle_dir / "lambda").mkdir(exist_ok=True)
+        (bundle_dir / "shared").mkdir(exist_ok=True)
+        
+        # Copy files (using relative paths from project_root)
+        shutil.copy2(lambda_dir / "faq_redshift_handler.py", bundle_dir / "lambda" / "faq_redshift_handler.py")
+        if (shared_dir / "__init__.py").exists():
+            shutil.copy2(shared_dir / "__init__.py", bundle_dir / "shared" / "__init__.py")
+        shutil.copy2(shared_dir / "redshift.py", bundle_dir / "shared" / "redshift.py")
+        (bundle_dir / "lambda" / "__init__.py").touch()
+        
         faq_lambda = lambda_.Function(
             self,
             "FAQLambda",
             function_name="quinstreet-faq-handler",
             runtime=lambda_.Runtime.PYTHON_3_12,
             architecture=lambda_.Architecture.ARM_64,
-            code=lambda_.Code.from_asset(
-                str(project_root),
-                bundling=BundlingOptions(
-                    image=lambda_.Runtime.PYTHON_3_12.bundling_image,
-                    command=[
-                        "sh", "-c",
-                        "mkdir -p /asset-output/lambda /asset-output/shared && "
-                        "cp lambda/faq_redshift_handler.py /asset-output/lambda/ && "
-                        "cp shared/__init__.py /asset-output/shared/ 2>/dev/null || true && "
-                        "cp shared/redshift.py /asset-output/shared/ && "
-                        "touch /asset-output/lambda/__init__.py"
-                    ],
-                ),
-                exclude=[
-                    "*.pyc", "__pycache__", "*.md",
-                    "lambda/list_questions_handler.py",  # Exclude other handler
-                    "cdk/", "cdk.out/", ".git/", ".venv/", "venv/",
-                    "agents/", "mcp/", "observability/", "policies/", "prompts/",
-                    "scripts/", "env/", "*.toml", "*.txt", "README.md",
-                    "node_modules/", "*.egg-info/", "test_*.py"
-                ]
-            ),
+            code=lambda_.Code.from_asset(str(bundle_dir)),
             handler="lambda.faq_redshift_handler.lambda_handler",
             timeout=Duration.seconds(60),
             memory_size=512,
@@ -395,6 +408,48 @@ def handler(event, context):
         # Lambda Layer for redshift-connector
         # ========================================
         # Create a Lambda layer with redshift-connector for ARM64
+        # NOTE: Using local pip install. For ARM64 Lambda, this should work as
+        # redshift-connector is mostly pure Python. If there are architecture-specific
+        # issues, they will surface at Lambda runtime, not deployment time.
+        import subprocess
+        layer_bundle_dir = Path(__file__).parent / "cdk.out" / "redshift-layer-bundle"
+        layer_bundle_dir.mkdir(parents=True, exist_ok=True)
+        python_dir = layer_bundle_dir / "python"
+        python_dir.mkdir(exist_ok=True)
+        
+        # Install redshift-connector locally (no Docker required)
+        # NOTE: This installs for the current Python/architecture, but redshift-connector
+        # is mostly pure Python and should work on ARM64 Lambda runtime.
+        try:
+            result = subprocess.run(
+                ["pip", "install", "redshift-connector>=2.0.0", "-t", str(python_dir), "--platform", "linux_arm64", "--only-binary", ":all:", "--no-deps"],
+                check=False,
+                capture_output=True,
+                text=True
+            )
+            
+            # If platform-specific install fails, try regular install (pure Python packages work)
+            if result.returncode != 0:
+                print(f"[WARNING] Platform-specific install failed, trying regular install: {result.stderr}")
+                result = subprocess.run(
+                    ["pip", "install", "redshift-connector>=2.0.0", "-t", str(python_dir)],
+                    check=True,
+                    capture_output=True,
+                    text=True
+                )
+            
+            # Clean up __pycache__ and .pyc files
+            for root, dirs, files in os.walk(python_dir):
+                if "__pycache__" in dirs:
+                    shutil.rmtree(os.path.join(root, "__pycache__"))
+                for file in files:
+                    if file.endswith(".pyc"):
+                        os.remove(os.path.join(root, file))
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(f"Failed to install redshift-connector: {e.stderr}")
+        except FileNotFoundError:
+            raise RuntimeError("pip not found. Please ensure Python and pip are installed.")
+        
         redshift_layer = lambda_.LayerVersion(
             self,
             "RedshiftConnectorLayer",
@@ -402,18 +457,7 @@ def handler(event, context):
             description="Lambda layer with redshift-connector for ARM64",
             compatible_runtimes=[lambda_.Runtime.PYTHON_3_12],
             compatible_architectures=[lambda_.Architecture.ARM_64],
-            code=lambda_.Code.from_asset(
-                str(project_root),
-                bundling=BundlingOptions(
-                    image=lambda_.Runtime.PYTHON_3_12.bundling_image,
-                    command=[
-                        "sh", "-c",
-                        "pip install redshift-connector>=2.0.0 -t /asset-output/python && "
-                        "find /asset-output/python -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true && "
-                        "find /asset-output/python -name '*.pyc' -delete 2>/dev/null || true"
-                    ],
-                ),
-            ),
+            code=lambda_.Code.from_asset(str(layer_bundle_dir)),
         )
         
         # Add the layer to the FAQ Lambda
@@ -432,6 +476,55 @@ def handler(event, context):
         self.faq_table.grant_read_data(faq_lambda)
         
         # Note: Removed Redshift Data API permissions as we're using direct connection with psycopg2
+
+        # ========================================
+        # Query Execution Lambda Function (Shared Service)
+        # ========================================
+        # This Lambda executes SQL queries on Redshift and is used by both:
+        # 1. Non-FAQ path (QueryExec agent calls this Lambda)
+        # 2. FAQ path (future - will replace direct Redshift connection in FAQ Lambda)
+        # Create QueryExec Lambda bundle locally (no Docker required)
+        # NOTE: All paths are relative using Path(__file__).parent, making this portable
+        # across different machines and environments. The bundle directory is created
+        # relative to the CDK stack file location.
+        query_exec_bundle_dir = Path(__file__).parent / "cdk.out" / "queryexec-lambda-bundle"
+        query_exec_bundle_dir.mkdir(parents=True, exist_ok=True)
+        (query_exec_bundle_dir / "lambda").mkdir(exist_ok=True)
+        (query_exec_bundle_dir / "shared").mkdir(exist_ok=True)
+        
+        # Copy files (using relative paths from project_root)
+        shutil.copy2(lambda_dir / "query_exec_redshift_handler.py", query_exec_bundle_dir / "lambda" / "query_exec_redshift_handler.py")
+        if (shared_dir / "__init__.py").exists():
+            shutil.copy2(shared_dir / "__init__.py", query_exec_bundle_dir / "shared" / "__init__.py")
+        shutil.copy2(shared_dir / "redshift.py", query_exec_bundle_dir / "shared" / "redshift.py")
+        (query_exec_bundle_dir / "lambda" / "__init__.py").touch()
+        
+        query_exec_lambda = lambda_.Function(
+            self,
+            "QueryExecLambda",
+            function_name="quinstreet-query-exec-handler",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            code=lambda_.Code.from_asset(str(query_exec_bundle_dir)),
+            handler="lambda.query_exec_redshift_handler.lambda_handler",
+            timeout=Duration.seconds(300),  # 5 minutes for long-running queries
+            memory_size=512,
+            environment={
+                "REDSHIFT_HOST": redshift_config.get("host", ""),
+                "REDSHIFT_PORT": str(redshift_config.get("port", 5439)),
+                "REDSHIFT_USER": redshift_config.get("user", ""),
+                "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
+                "REDSHIFT_DATABASE": redshift_config.get("database", ""),
+            },
+            log_retention=logs.RetentionDays.ONE_WEEK,
+            vpc=vpc if vpc_id else None,
+            vpc_subnets=ec2.SubnetSelection(subnets=subnets) if subnets else None,
+            security_groups=[lambda_security_group] if lambda_security_group else None,
+            allow_public_subnet=False,  # Ensure Lambda is in private subnets
+        )
+        
+        # Add the redshift-connector layer to QueryExec Lambda
+        query_exec_lambda.add_layers(redshift_layer)
 
         # ========================================
         # Bedrock AgentCore Runtime for Supervisor
@@ -463,6 +556,9 @@ def handler(event, context):
                     f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
                     f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
                     f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
+                    # Claude 3.7 Sonnet (supports extended thinking API) - Update with actual model ID when available
+                    # Example format: anthropic.claude-3-7-sonnet-YYYYMMDD-vX:0
+                    # f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-7-sonnet-20241120-v1:0",
                 ],
             )
         )
@@ -488,6 +584,12 @@ def handler(event, context):
 
         # Grant permission to invoke FAQ Lambda
         faq_lambda.grant_invoke(agentcore_role)
+
+        # Grant permission to invoke QueryExec Lambda (for Non-FAQ path)
+        query_exec_lambda.grant_invoke(agentcore_role)
+
+        # Grant DynamoDB read permissions for metadata instructions table
+        self.metadata_instructions_table.grant_read_data(agentcore_role)
 
         # Grant ECR permissions for pulling Docker image
         ecr_repository.grant_pull(agentcore_role)
@@ -564,14 +666,14 @@ def handler(event, context):
             protocol_configuration='HTTP',
             environment_variables={
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
+                "METADATA_INSTRUCTIONS_TABLE_NAME": self.metadata_instructions_table.table_name,
+                "QUERY_EXEC_LAMBDA_ARN": query_exec_lambda.function_arn,
                 "LOG_LEVEL": "INFO",  # Enable detailed logging
                 "IMAGE_VERSION": f"v{source_hash}",  # Also track in env var
-                # Redshift configuration for QueryExec Agent
-                "REDSHIFT_HOST": redshift_config.get("host", ""),
-                "REDSHIFT_PORT": str(redshift_config.get("port", 5439)),
-                "REDSHIFT_USER": redshift_config.get("user", ""),
-                "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
-                "REDSHIFT_DATABASE": redshift_config.get("database", ""),
+                # Visualization Agent configuration
+                "USE_EXTENDED_THINKING_API": "false",  # Set to "true" to use Claude 3.7 Sonnet extended thinking API
+                "CLAUDE_MODEL_ID": "anthropic.claude-3-sonnet-20240229-v1:0",  # Default model (change to claude-3-7-sonnet for extended thinking)
+                "PROMPT_VERSION": "v1",  # Prompt version: v1, v2, or v3
             },
             description="Supervisor Agent Runtime for Quinstreet data analytics"
         )
@@ -601,6 +703,22 @@ def handler(event, context):
             value=faq_lambda.function_arn,
             description="FAQ Lambda function ARN",
             export_name="FAQLambdaArn",
+        )
+
+        CfnOutput(
+            self,
+            "QueryExecLambdaArn",
+            value=query_exec_lambda.function_arn,
+            description="Query Execution Lambda function ARN (shared service for Redshift queries)",
+            export_name="QueryExecLambdaArn",
+        )
+
+        CfnOutput(
+            self,
+            "MetadataInstructionsTableName",
+            value=self.metadata_instructions_table.table_name,
+            description="DynamoDB table for metadata instructions",
+            export_name="MetadataInstructionsTableName",
         )
 
         CfnOutput(

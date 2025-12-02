@@ -285,7 +285,7 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "columns": columns,
                 "row_count": row_count,
                 "data": rows,
-                "visualization_data": rows[:50] if len(rows) > 50 else rows  # Truncated for visualization to avoid token limits
+                "visualization_data": rows[:10] if len(rows) > 10 else rows  # Truncated for visualization to avoid token limits (10 rows max)
             } if authorized else {
                 "columns": [],
                 "row_count": 0,
@@ -328,7 +328,8 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
             "query_results": {
                 "columns": [],
                 "row_count": 0,
-                "data": []
+                "data": [],
+                "visualization_data": []
             },
             "performance": {
                 "sql_generation_ms": 0,

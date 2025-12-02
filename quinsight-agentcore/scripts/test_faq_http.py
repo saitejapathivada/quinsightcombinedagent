@@ -41,7 +41,7 @@ auth = AWS4Auth(
 # Get Runtime ARN from CloudFormation outputs
 try:
     cf_client = boto3.client('cloudformation', region_name=region)
-    stack_name = 'QuinstreetAgentCoreRuntime'
+    stack_name = 'QuinstreetAgentCoreRuntimeV2'  # Updated for V2
     response = cf_client.describe_stacks(StackName=stack_name)
     outputs = response['Stacks'][0]['Outputs']
     
@@ -60,7 +60,7 @@ try:
         
 except Exception as e:
     print(f"ERROR: Failed to get Supervisor Agent Runtime ARN: {e}")
-    print("Please ensure the QuinstreetAgentCoreRuntime stack is deployed.")
+    print("Please ensure the QuinstreetAgentCoreRuntimeV2 stack is deployed.")
     sys.exit(1)
 
 # URL encode the ARN
@@ -83,7 +83,7 @@ else:
     print("[INFO] No question_id provided, fetching all questions from DynamoDB...")
     try:
         dynamodb = boto3.resource('dynamodb', region_name=region)
-        faq_table = dynamodb.Table('quinstreet_FAQ')
+        faq_table = dynamodb.Table('quinstreet_FAQ_v2')  # Updated for V2
         
         question_ids = []
         last_evaluated_key = None

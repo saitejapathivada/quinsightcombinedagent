@@ -1,5 +1,0 @@
-{
-  "query": null,
-  "data": [],
-  "message": "\n\nThe visualization_agent_tool would analyze the query results and generate visualizations (likely a bar chart showing revenue by region), KPIs (total revenue, top regions, etc.), and insights/recommendations.\n\nThe final response would include:\n- The original SQL query \n- The query results data\n- Visualizations \n- KPIs/Insights/Recommendations\n\nLet me know if you need any clarification or have additional requirements!"
-}

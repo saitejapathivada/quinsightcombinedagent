@@ -1,15 +1,51 @@
-# macOS artifacts
+# =============================================================================
+# .gitignore - Production-Ready Configuration
+# =============================================================================
+# This file defines patterns for files and directories that should be ignored
+# by Git. It is organized by category for maintainability.
+# =============================================================================
+
+# =============================================================================
+# Operating System Files
+# =============================================================================
+
+# macOS
 .DS_Store
 .AppleDouble
 .LSOverride
 Icon
 ._*
+.Spotlight-V100
+.Trashes
 
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# Linux
+*~
+.directory
+.Trash-*
+
+# =============================================================================
 # Python
+# =============================================================================
+
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
+
+# Distribution / packaging
 .Python
 build/
 develop-eggs/
@@ -23,85 +59,263 @@ parts/
 sdist/
 var/
 wheels/
+pip-wheel-metadata/
+share/python-wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+MANIFEST
 
-# Python cache and build artifacts
-*.pyc
-*.pyo
-*.pyd
-.mypy_cache/
-.ruff_cache/
-.pytest_cache/
-.coverage
-.coverage.*
+# PyInstaller
+*.manifest
+*.spec
+
+# Unit test / coverage reports
 htmlcov/
 .tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
 .hypothesis/
+.pytest_cache/
 
 # Virtual environments
 venv/
 env/
 ENV/
+env.bak/
+venv.bak/
 .venv/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv
+.python-version
+
+# pipenv
+Pipfile.lock
+
+# PEP 582
+__pypackages__/
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath parsed files
+*.sage.py
+
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
 env.bak/
 venv.bak/
 
-# IDEs
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# pytype static type analyzer
+.pytype/
+
+# Ruff
+.ruff_cache/
+
+# =============================================================================
+# Development Tools & IDEs
+# =============================================================================
+
+# VSCode
 .vscode/
+*.code-workspace
+
+# IntelliJ IDEA / PyCharm
 .idea/
-*.swp
-*.swo
-*~
-.project
-.pydevproject
-.settings/
+*.iml
+*.iws
+*.ipr
+out/
+
+# Sublime Text
 *.sublime-project
 *.sublime-workspace
 
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
-.hypothesis/
-*.cover
+# Vim
+*.swp
+*.swo
+*~
+.netrwhist
 
-# Logs
+# Emacs
+*~
+\#*\#
+/.emacs.desktop
+/.emacs.desktop.lock
+*.elc
+auto-save-list
+tramp
+.\#*
+
+# Eclipse
+.project
+.pydevproject
+.settings/
+.classpath
+.buildpath
+bin/
+tmp/
+*.tmp
+*.bak
+*.swp
+*~.nib
+local.properties
+.loadpath
+.recommenders
+
+# =============================================================================
+# AWS & Cloud Infrastructure
+# =============================================================================
+
+# AWS SAM
+.aws-sam/
+samconfig.toml
+
+# AWS CDK
+cdk.out/
+cdk.out.deploy/
+cdk.context.json
+*.stack.history
+cdk-assets.json
+
+# AWS CLI
+.aws/
+
+# Terraform (if used)
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+*.tfvars
+*.tfvars.json
+
+# =============================================================================
+# Node.js (for CDK and build tools)
+# =============================================================================
+
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+.npm
+.eslintcache
+.node_repl_history
+*.tgz
+.yarn-integrity
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# =============================================================================
+# Docker
+# =============================================================================
+
+# Docker override files (project-specific)
+docker-compose.override.yml
+.dockerignore.local
+
+# =============================================================================
+# Logs & Monitoring
+# =============================================================================
+
+# Log files
 *.log
 logs/
 *.log.*
+log/
 
+# Application logs
+app.log
+error.log
+access.log
+
+# =============================================================================
 # Database
+# =============================================================================
+
 *.db
 *.sqlite
 *.sqlite3
+*.db-shm
+*.db-wal
+
+# =============================================================================
+# Secrets & Credentials
+# =============================================================================
 
 # Environment variables
 .env
 .env.local
 .env.*.local
+.env.development
+.env.production
+.env.test
 *.env
 
-# AWS
-.aws-sam/
-aws-exports.js
+# Secrets directory
+secrets/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+credentials.json
+config/local.json
+.secrets/
 
-# CDK
-cdk.out/
-cdk.context.json
-*.stack.history
+# AWS credentials (if accidentally committed)
+.aws/credentials
+.aws/config
 
-# Node.js (for CDK CLI only - installed globally, not in project)
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+# =============================================================================
+# Test Outputs & Artifacts
+# =============================================================================
 
-# Docker
-.dockerignore
-docker-compose.override.yml
+# Test output files
+test_output.json
+output.json
+sample_*.json
+test-results/
+test-reports/
+
+# Test comparison outputs (temporary test artifacts)
+*_comparison_*.json
+v1_v2_*.json
+queryexec_full_flow_*.json
+
+# =============================================================================
+# Build Artifacts & Temporary Files
+# =============================================================================
 
 # Temporary files
 *.tmp
@@ -109,20 +323,30 @@ docker-compose.override.yml
 *.bak
 *.swp
 *~
+*.orig
+*.rej
 
-# Test outputs
-test_output.json
-output.json
-sample_*.json
-payload.json
+# Build artifacts
+*.o
+*.a
+*.lib
+*.dll
+*.exe
+*.dylib
 
-# Legacy infrastructure paths
-infrastructure/
+# CDK stack build outputs
+**/stacks/cdk.out/
 
-# Documentation temp files
+# Corrupted or malformed files
+=2.0.0
+
+# =============================================================================
+# Documentation (Temporary/Generated)
+# =============================================================================
+
+# Temporary documentation files
 *_GUIDE.md
 *_PLAN.md
-*_SUMMARY.md
 *_STATUS.md
 *_RESULTS.md
 *_ANALYSIS.md
@@ -138,16 +362,34 @@ infrastructure/
 COMPREHENSIVE_*.md
 GAP_*.md
 FIXES_*.md
+*_VERIFICATION.md
+*_REVIEW*.md
+*_INTEGRATION.md
+*_SCHEMA.md
+AGENT_*.md
+ARCHITECTURE_*.md
+HARSHA_*.md
+GROUNDING_*.md
 
-# Secrets and credentials
-secrets/
-*.pem
-*.key
-*.crt
-credentials.json
-config/local.json
+# Exceptions: Keep useful comparison and summary documentation
+# These files are intentionally tracked for reference:
+# - *_COMPARISON*.md (e.g., V1_V2_V3_COMPARISON_SUMMARY.md)
+# - *_SUMMARY.md (e.g., V1_V2_V3_COMPARISON_SUMMARY.md)
 
-# Temporary/corrupted files
-=2.0.0
-*.tmp
-*.temp
+# =============================================================================
+# Legacy & Deprecated
+# =============================================================================
+
+# Legacy infrastructure paths
+infrastructure/
+
+# =============================================================================
+# Project-Specific
+# =============================================================================
+
+# CDK payload files (temporary)
+payload.json
+
+# =============================================================================
+# End of .gitignore
+# =============================================================================

@@ -88,8 +88,9 @@ Two-stack pattern following AWS best practices:
 - AWS CLI configured
 - Python 3.12+
 - Node.js (for CDK)
-- Docker (for building images)
 - AWS Account with Bedrock access
+
+**Note:** Docker is NOT required locally. CodeBuild handles Docker image builds in the cloud automatically.
 
 ### Deploy
 
@@ -115,9 +116,9 @@ This will:
 **Deployment Process:**
 - CDK bundles agent code and uploads to S3
 - Lambda custom resource triggers CodeBuild
-- CodeBuild builds ARM64 Docker image and pushes to ECR
+- CodeBuild builds ARM64 Docker image in the cloud and pushes to ECR (no local Docker needed)
 - AgentCore Runtime is created with the built image
-- **Total time: 10-15 minutes** (mostly Docker build)
+- **Total time: 10-15 minutes** (mostly Docker build in CodeBuild)
 
 **Note**: Currently uses AWS SigV4 authentication for direct HTTPS access. Cognito auth will be added later.
 
@@ -188,7 +189,9 @@ cd agents/supervisor
 python -c "from strands_agent import handler; print(handler({'question_id': 'faq_001'}, None))"
 ```
 
-### Build Docker Image Locally
+### Build Docker Image Locally (Optional - for testing only)
+
+**Note:** Local Docker builds are optional and only needed for local testing. Deployment uses CodeBuild in the cloud.
 
 ```bash
 cd quinsight-agentcore

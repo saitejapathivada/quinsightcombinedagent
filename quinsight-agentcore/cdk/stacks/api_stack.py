@@ -41,12 +41,24 @@ class QuinstreetAPIStack(Stack):
             table_name=faq_table_name
         )
 
-        # Use V4-specific names if construct_id contains "V4"
+        # Use version-specific names if construct_id contains "V2" or "V4"
+        is_v2 = "V2" in construct_id
         is_v4 = "V4" in construct_id
-        api_name = "Quinstreet Analytics API V4" if is_v4 else "Quinstreet Analytics API"
-        lambda_name = "quinstreet-list-questions-v4" if is_v4 else "quinstreet-list-questions"
-        api_endpoint_export = "QuinstreetAPIEndpointV4" if is_v4 else "QuinstreetAPIEndpoint"
-        questions_endpoint_export = "QuestionsEndpointV4" if is_v4 else "QuestionsEndpoint"
+        if is_v2:
+            api_name = "Quinstreet Analytics API V2"
+            lambda_name = "quinstreet-list-questions-v2"
+            api_endpoint_export = "QuinstreetAPIEndpointV2"
+            questions_endpoint_export = "QuestionsEndpointV2"
+        elif is_v4:
+            api_name = "Quinstreet Analytics API V4"
+            lambda_name = "quinstreet-list-questions-v4"
+            api_endpoint_export = "QuinstreetAPIEndpointV4"
+            questions_endpoint_export = "QuestionsEndpointV4"
+        else:
+            api_name = "Quinstreet Analytics API"
+            lambda_name = "quinstreet-list-questions"
+            api_endpoint_export = "QuinstreetAPIEndpoint"
+            questions_endpoint_export = "QuestionsEndpoint"
 
         # ========================================
         # API Gateway REST API

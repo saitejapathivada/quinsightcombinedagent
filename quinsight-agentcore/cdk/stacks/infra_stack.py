@@ -31,9 +31,11 @@ class AgentCoreInfraStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         # ECR Repository for Supervisor agent images
-        # Use stack name to determine repository name (V4 stacks get V4 suffix)
+        # Use stack name to determine repository name (V2/V4 stacks get suffix)
         repo_name = "quinstreet-supervisor-agent"
-        if "V4" in construct_id:
+        if "V2" in construct_id:
+            repo_name = "quinstreet-supervisor-agent-v2"
+        elif "V4" in construct_id:
             repo_name = "quinstreet-supervisor-agent-v4"
         
         self.ecr_repository = ecr.Repository(
@@ -56,9 +58,11 @@ class AgentCoreInfraStack(Stack):
         )
         
         # S3 bucket for agent source code (populated by Runtime stack's CDK Asset)
-        # Use stack name to determine bucket name (V4 stacks get V4 suffix)
+        # Use stack name to determine bucket name (V2/V4 stacks get suffix)
         bucket_suffix = ""
-        if "V4" in construct_id:
+        if "V2" in construct_id:
+            bucket_suffix = "-v2"
+        elif "V4" in construct_id:
             bucket_suffix = "-v4"
         
         self.source_bucket = s3.Bucket(
@@ -74,9 +78,11 @@ class AgentCoreInfraStack(Stack):
         # CodeBuild project for building Docker images (ARM64)
         # Source will be uploaded by Runtime stack deployment
         # S3 BucketDeployment extracts files to bucket root (no zip)
-        # Use stack name to determine project name (V4 stacks get V4 suffix)
+        # Use stack name to determine project name (V2/V4 stacks get suffix)
         build_project_name = "quinstreet-supervisor-agent-build"
-        if "V4" in construct_id:
+        if "V2" in construct_id:
+            build_project_name = "quinstreet-supervisor-agent-build-v2"
+        elif "V4" in construct_id:
             build_project_name = "quinstreet-supervisor-agent-build-v4"
         
         build_project = codebuild.Project(
@@ -161,9 +167,11 @@ class AgentCoreInfraStack(Stack):
         self.source_bucket.grant_read(build_project)
 
         # Outputs
-        # Export name with V4 suffix if this is a V4 stack
+        # Export name with V2/V4 suffix if this is a versioned stack
         export_suffix = ""
-        if "V4" in construct_id:
+        if "V2" in construct_id:
+            export_suffix = "V2"
+        elif "V4" in construct_id:
             export_suffix = "V4"
         
         CfnOutput(

@@ -1,12 +1,55 @@
 """
-Metadata Agent Tool
+Metadata Agent Tool - Schema Discovery and Grounding Payload Generation
 
-Implements the Metadata Agent as a callable tool function for the Supervisor Agent.
-Uses the Strands Agents SDK "Agents as Tools" pattern to provide metadata
-grounding capabilities.
+This module implements the Metadata Agent as a callable tool function following the
+Strands Agents SDK "Agents as Tools" pattern. The Metadata Agent is responsible for
+converting natural language questions into structured grounding payloads that contain
+schema information required for SQL generation.
 
-The tool converts natural language questions to structured grounding payloads
-by loading instructions from DynamoDB and combining them with a system prompt.
+ARCHITECTURE:
+------------
+The Metadata Agent operates in two phases:
+1. Schema Discovery: Loads metadata instructions from DynamoDB table (quinstreet_metadata_instructions)
+2. Grounding Generation: Uses Claude 3 Sonnet to analyze the question and extract:
+   - Tables: Relevant database tables for the query
+   - Columns: Required columns from those tables
+   - Joins: Table relationships and join conditions
+   - Filters: WHERE clause conditions
+   - Aggregations: GROUP BY and aggregate functions
+   - Formulas: Calculated fields and expressions
+   - Ordering: ORDER BY clauses
+   - Limits: Result set size constraints
+   - Having: HAVING clause conditions for grouped data
+
+GROUNDING PAYLOAD STRUCTURE:
+----------------------------
+The agent generates a JSON payload with the following structure:
+{
+    "tables": ["table1", "table2"],
+    "columns": ["col1", "col2", "col3"],
+    "joins": [{"type": "INNER", "table1": "...", "table2": "...", "condition": "..."}],
+    "filters": [{"column": "...", "operator": "...", "value": "..."}],
+    "group_by": ["col1"],
+    "aggregations": [{"function": "SUM", "column": "revenue"}],
+    "formulas": [{"name": "profit", "expression": "revenue - cost"}],
+    "order_by": [{"column": "...", "direction": "ASC"}],
+    "limit": 100,
+    "having": [{"column": "...", "operator": "...", "value": "..."}],
+    "question": "original NL question"
+}
+
+PERFORMANCE OPTIMIZATIONS:
+--------------------------
+- Singleton pattern for agent instance (reused across invocations)
+- Cached metadata instructions from DynamoDB (per instructions_type)
+- Lazy initialization of AWS clients (DynamoDB, config)
+- Multiple path resolution for prompts/config (Docker + local development)
+
+INTEGRATION:
+------------
+The Metadata Agent is called directly by the Supervisor Agent in the non-FAQ path.
+The grounding payload it generates is then passed to the QueryExec Agent for SQL
+generation and execution.
 """
 
 import json
@@ -28,18 +71,35 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Singleton agent instance for performance optimization
+# Singleton pattern for agent instance - reused across all invocations for performance
+# The agent is initialized once and reused, reducing initialization overhead
 _metadata_agent_singleton = None
+
+# Cache for metadata instructions loaded from DynamoDB
+# Instructions are cached per instructions_type to avoid repeated DynamoDB reads
+# Cache structure: {instructions_type: instructions_text}
 _metadata_instructions_cache = None
 
-# AWS clients (initialized lazily)
+# AWS clients initialized lazily to avoid module-level initialization failures
+# Lazy initialization supports both local development and Docker deployment scenarios
 _dynamodb_resource = None
 _config_cache = None
 
 def get_dynamodb_resource():
-    """Get or create DynamoDB resource."""
+    """
+    Get or create DynamoDB resource using lazy initialization pattern.
+    
+    Lazy initialization ensures the DynamoDB resource is only created when needed,
+    avoiding module-level initialization failures in environments where AWS credentials
+    may not be immediately available (e.g., during import in local development).
+    
+    Returns:
+        boto3 DynamoDB resource instance (singleton pattern)
+    """
     global _dynamodb_resource
     if _dynamodb_resource is None:
+        # Get region from environment variable or default to us-west-2
+        # Supports both AWS_REGION and AWS_DEFAULT_REGION for compatibility
         region = os.environ.get('AWS_REGION', os.environ.get('AWS_DEFAULT_REGION', 'us-west-2'))
         _dynamodb_resource = boto3.resource('dynamodb', region_name=region)
     return _dynamodb_resource
@@ -47,11 +107,30 @@ def get_dynamodb_resource():
 
 def _load_config() -> dict:
     """
-    Load configuration from env/dev.json.
-    Caches the config for performance.
+    Load configuration from env/dev.json with caching for performance.
+    
+    This function implements a singleton pattern with caching, loading the configuration
+    file only once per process. It tries multiple file paths to support both Docker
+    container and local development environments.
+    
+    PATH RESOLUTION ORDER:
+    1. /app/env/dev.json (Docker container path)
+    2. Relative path from tool.py location (quinsight-agentcore/env/dev.json)
+    3. env/dev.json (current working directory)
+    4. ./env/dev.json (relative to CWD)
+    
+    CONFIGURATION STRUCTURE:
+    The config file contains:
+    {
+        "bedrock_model_id": "anthropic.claude-3-sonnet-20240229-v1:0",
+        ...
+    }
     
     Returns:
-        Configuration dictionary
+        Configuration dictionary with bedrock_model_id and other settings
+        
+    Note:
+        Configuration is cached after first load. Subsequent calls return cached values.
     """
     global _config_cache
     
@@ -108,13 +187,37 @@ def _load_config() -> dict:
 
 def _load_metadata_instructions(instructions_type: str = "default") -> Optional[str]:
     """
-    Load metadata instructions from DynamoDB.
+    Load metadata instructions from DynamoDB table with caching.
+    
+    This function retrieves schema metadata instructions from the DynamoDB table
+    (quinstreet_metadata_instructions). The instructions contain information about:
+    - Available tables and their schemas
+    - Column definitions and data types
+    - Table relationships and join conditions
+    - Business logic and formulas
+    - Data constraints and validation rules
+    
+    CACHING STRATEGY:
+    Instructions are cached per instructions_type to avoid repeated DynamoDB reads.
+    The cache is stored in memory and persists for the lifetime of the process.
+    
+    DYNAMODB TABLE STRUCTURE:
+    Table: quinstreet_metadata_instructions
+    Partition Key: instructions_type (String)
+    Attributes:
+        - Instructions: String (contains the full metadata instructions text)
     
     Args:
         instructions_type: Type of instructions to load (default: "default")
+                         Future: Will support role-based types (e.g., "admin", "user")
+                         determined from JWT token
         
     Returns:
-        Instructions text string, or None if not found
+        Instructions text string containing schema metadata, or None if not found
+        
+    Note:
+        Instructions are cached after first load. Subsequent calls with the same
+        instructions_type return cached values without DynamoDB read.
     """
     global _metadata_instructions_cache
     
@@ -158,19 +261,42 @@ def _load_metadata_instructions(instructions_type: str = "default") -> Optional[
 
 def _create_metadata_agent(instructions_type: str = "default") -> Agent:
     """
-    Create and initialize Strands Agent for metadata grounding.
+    Create and initialize Strands Agent for metadata grounding using singleton pattern.
     
-    Implements singleton pattern for performance. Agent is configured with
-    Claude 3.5 Sonnet and loads system prompt from file + DynamoDB instructions.
+    This function implements the singleton pattern to ensure the agent is only created
+    once per process, reducing initialization overhead. The agent is configured with:
+    - Claude 3 Sonnet model (from config file)
+    - System prompt loaded from prompts/metadata/system.md
+    - DynamoDB metadata instructions appended to system prompt
+    
+    AGENT CONFIGURATION:
+    The agent combines:
+    1. Base system prompt (from file): Defines the agent's role and output format
+    2. DynamoDB instructions: Schema metadata, tables, columns, relationships
+    
+    The combined prompt enables the agent to understand the database schema and generate
+    accurate grounding payloads that reference valid tables and columns.
+    
+    PATH RESOLUTION:
+    System prompt is loaded from multiple possible paths:
+    1. /app/prompts/metadata/system.md (Docker container path)
+    2. Relative path from tool.py location
+    3. prompts/metadata/system.md (current working directory)
+    4. ./prompts/metadata/system.md (relative to CWD)
     
     Args:
-        instructions_type: Type of instructions to load (default: "default")
+        instructions_type: Type of instructions to load from DynamoDB (default: "default")
+                         Used to select the appropriate metadata instructions for the context
         
     Returns:
-        Initialized Strands Agent instance (singleton)
+        Initialized Strands Agent instance (singleton - reused across all invocations)
         
     Raises:
-        Exception: If agent initialization fails
+        Exception: If agent initialization fails (e.g., model not found, prompt file error)
+        
+    Note:
+        Agent instance is cached in _metadata_agent_singleton. Subsequent calls return
+        the same instance without re-initialization.
     """
     global _metadata_agent_singleton
     
@@ -269,11 +395,49 @@ def _parse_agent_response(response: Any) -> str:
     """
     Parse and format agent response into grounding payload JSON format.
     
+    This function handles multiple response formats from the Strands Agent SDK and
+    extracts the JSON grounding payload. It performs:
+    1. Content extraction from various response structures
+    2. Markdown code block removal (```json ... ```)
+    3. JSON parsing and validation
+    4. Error handling with structured error responses
+    
+    RESPONSE FORMAT HANDLING:
+    The function supports multiple response formats:
+    - String: Direct JSON string
+    - Dict: Dictionary with JSON string
+    - AgentResult: Strands SDK response object with message/content attributes
+    - Custom objects: Objects with content/text attributes
+    
+    JSON EXTRACTION:
+    If the response contains markdown code blocks, they are stripped before parsing.
+    If JSON is embedded in text, regex extraction is attempted.
+    
+    ERROR HANDLING:
+    If parsing fails, the function returns a structured error payload:
+    {
+        "error": "Failed to parse agent response as JSON",
+        "raw_response": "..."
+    }
+    
     Args:
-        response: Response from Strands Agent
+        response: Response from Strands Agent (various formats supported)
         
     Returns:
-        JSON string with grounding payload structure
+        JSON string with grounding payload structure:
+        {
+            "tables": [...],
+            "columns": [...],
+            "joins": [...],
+            "filters": [...],
+            ...
+        }
+        
+        Or error payload:
+        {
+            "error": "...",
+            "raw_response": "..."
+        }
     """
     try:
         # Extract text content from AgentResult - handle multiple response formats
@@ -370,13 +534,44 @@ def metadata_agent_tool(question: str, instructions_type: str = "default") -> st
     """
     Convert natural language question to structured grounding payload.
     
-    Loads metadata instructions from DynamoDB and uses them with the system prompt
-    to convert the question into a structured payload with tables, columns, joins,
-    filters, aggregations, and formulas.
+    This is the main entry point for the Metadata Agent tool. It orchestrates the
+    complete grounding payload generation process:
+    1. Validates input parameters
+    2. Loads metadata instructions from DynamoDB (cached)
+    3. Gets or creates the metadata agent (singleton)
+    4. Invokes the agent with the question and instructions
+    5. Parses and validates the response
+    6. Ensures question field is included in payload
+    
+    GROUNDING PAYLOAD GENERATION:
+    The agent analyzes the natural language question and extracts:
+    - Tables: Relevant database tables (from schema metadata)
+    - Columns: Required columns from those tables
+    - Joins: Table relationships and join conditions
+    - Filters: WHERE clause conditions (including relative dates)
+    - Aggregations: GROUP BY and aggregate functions
+    - Formulas: Calculated fields and expressions
+    - Ordering: ORDER BY clauses
+    - Limits: Result set size constraints
+    - Having: HAVING clause conditions
+    
+    RELATIVE DATE HANDLING:
+    The agent is instructed to use relative date objects for relative dates:
+    - "last month" → {"relative": "last", "unit": "month", "count": 1}
+    - NOT hardcoded dates like "2024-10-01"
+    
+    ERROR HANDLING:
+    All errors are caught and returned as structured error payloads:
+    {
+        "error": "Error message",
+        "question": "original question"
+    }
     
     Args:
         question: Natural language question from the user
+                 Example: "Show me top 10 vendors by revenue last month"
         instructions_type: Type of instructions to load from DynamoDB (default: "default")
+                         Future: Will support role-based types (e.g., "admin", "user")
         
     Returns:
         JSON string with grounding payload structure:
@@ -388,11 +583,24 @@ def metadata_agent_tool(question: str, instructions_type: str = "default") -> st
             "group_by": ["col1"],
             "aggregations": [{"function": "SUM", "column": "revenue"}],
             "formulas": [{"name": "profit", "expression": "revenue - cost"}],
+            "order_by": [{"column": "...", "direction": "DESC"}],
+            "limit": 10,
+            "having": [...],
             "question": "original NL question"
         }
         
+        Or error payload:
+        {
+            "error": "Error message",
+            "question": "original question"
+        }
+        
     Raises:
-        ValueError: If required parameters are missing
+        ValueError: If required parameters are missing (question is None or empty)
+        
+    Note:
+        This function is decorated with @tool to make it callable as a Strands tool.
+        It is called directly by the Supervisor Agent in the non-FAQ path.
     """
     try:
         logger.info("Metadata agent tool invoked: question_length=%d, instructions_type=%s", 

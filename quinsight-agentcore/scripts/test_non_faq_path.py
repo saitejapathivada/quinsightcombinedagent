@@ -45,7 +45,7 @@ def test_non_faq_path(question: str = None):
     # Get runtime endpoint from CloudFormation
     cf_client = boto3.client('cloudformation', region_name=region)
     try:
-        response = cf_client.describe_stacks(StackName='QuinstreetAgentCoreRuntimeV4')
+        response = cf_client.describe_stacks(StackName='QuinstreetAgentCoreRuntimeV2')  # Updated for V2
         outputs = response['Stacks'][0]['Outputs']
         runtime_arn = None
         for output in outputs:

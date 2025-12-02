@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """
-CDK App V2 - Quinstreet Supervisor with FAQ (Enhanced Prompts)
+CDK App V2 - Quinstreet Supervisor with FAQ (V2)
 
-Deploys three stacks:
-1. AgentCoreInfra - CodeBuild pipeline for Docker image (ECR) - shared with v1
-2. AgentCoreRuntimeV2 - Supervisor Agent V2 + FAQ Lambda + DynamoDB (with PROMPT_VERSION=v2)
-3. API - Standalone REST APIs for frontend (API Gateway) - shared with v1
+Deploys three stacks with V2 naming:
+1. AgentCoreInfraV2 - CodeBuild pipeline for Docker image (ECR)
+2. AgentCoreRuntimeV2 - Supervisor Agent + FAQ Lambda + DynamoDB
+3. APIV2 - Standalone REST APIs for frontend (API Gateway)
 
-This version uses enhanced prompts (system_v2.md and thinking_instructions_v2.md).
-Auth will be added later.
 Based on: https://github.com/aws-samples/sample-amazon-bedrock-agentcore-fullstack-webapp
 """
 
@@ -19,9 +17,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import aws_cdk as cdk
-from stacks.infra_stack import AgentCoreInfraStack
+from stacks.infra_stack_v2 import AgentCoreInfraStackV2
 from stacks.runtime_stack_v2 import AgentCoreRuntimeStackV2
-from stacks.api_stack import QuinstreetAPIStack
+from stacks.api_stack_v2 import QuinstreetAPIStackV2
 
 # Environment
 # Get account ID from AWS credentials
@@ -31,44 +29,37 @@ env = cdk.Environment(account=account_id, region='us-west-2')
 
 app = cdk.App()
 
-# Stack 1: Infrastructure (CodeBuild pipeline for Docker image) - shared with v1
-# Note: This uses the same infra stack as v1, so if v1 is already deployed, 
-# you can comment this out and import the existing stack
-infra_stack = AgentCoreInfraStack(
+# Stack 1: Infrastructure (CodeBuild pipeline for Docker image) - V2
+infra_stack = AgentCoreInfraStackV2(
     app,
-    "QuinstreetAgentCoreInfra",
+    "QuinstreetAgentCoreInfraV2",
     env=env,
-    description="Quinstreet Supervisor - Infrastructure Stack (CodeBuild, ECR) - Shared with V1"
+    description="Quinstreet Supervisor - Infrastructure Stack V2 (CodeBuild, ECR)"
 )
 
-# Stack 2: Runtime V2 (Supervisor Agent V2 + FAQ Lambda + DynamoDB)
-# This uses PROMPT_VERSION=v2 environment variable to load enhanced prompts
-runtime_stack_v2 = AgentCoreRuntimeStackV2(
+# Stack 2: Runtime (Supervisor Agent + FAQ Lambda + DynamoDB) - V2
+runtime_stack = AgentCoreRuntimeStackV2(
     app,
     "QuinstreetAgentCoreRuntimeV2",
     ecr_repository=infra_stack.ecr_repository,
     env=env,
-    description="Quinstreet Supervisor - Runtime Stack V2 (AgentCore with Enhanced Prompts, Lambda, DynamoDB)"
+    description="Quinstreet Supervisor - Runtime Stack V2 (AgentCore, Lambda, DynamoDB)"
 )
 
 # Add dependency
-runtime_stack_v2.add_dependency(infra_stack)
+runtime_stack.add_dependency(infra_stack)
 
-# Stack 3: API Gateway for standalone REST APIs - shared with v1
-# Note: This uses the same FAQ table, so it can be shared
-# If v1 API stack is already deployed, you can comment this out
-api_stack = QuinstreetAPIStack(
+# Stack 3: API Gateway for standalone REST APIs - V2
+api_stack = QuinstreetAPIStackV2(
     app,
-    "QuinstreetAPI",
-    faq_table_name="quinstreet_FAQ",  # Use the shared table name
+    "QuinstreetAPIV2",
+    faq_table_name=runtime_stack.faq_table.table_name,  # Get table name from Runtime stack
     env=env,
-    description="Quinstreet Analytics - API Gateway for standalone REST APIs - Shared with V1"
+    description="Quinstreet Analytics - API Gateway V2 for standalone REST APIs"
 )
 
 # Add dependency on Runtime stack (to ensure DynamoDB table exists)
-# Note: The table is created by v1 stack, so this dependency ensures v1 is deployed first
-# If v1 is already deployed, you can remove this dependency
-# api_stack.add_dependency(runtime_stack_v2)
+api_stack.add_dependency(runtime_stack)
 
 app.synth()
 

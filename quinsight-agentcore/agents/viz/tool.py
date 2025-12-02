@@ -6,11 +6,11 @@ Uses the Strands Agents SDK "Agents as Tools" pattern to provide visualization
 generation capabilities.
 
 The tool analyzes SQL query results and generates Recharts-compatible visualizations
-with KPIs, insights, and recommendations using Claude 3 Sonnet (current) or Claude 3.5 Sonnet (future).
+with KPIs, insights, and recommendations using Claude 3 Sonnet (current) or Claude 3.7 Sonnet (future).
 
 Supports two thinking capture methods:
 1. Prompt-based thinking (current - Claude 3 Sonnet)
-2. API-based extended thinking (future - Claude 3.5 Sonnet)
+2. API-based extended thinking (future - Claude 3.7 Sonnet and later)
 """
 
 import json
@@ -58,8 +58,8 @@ PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v1')  # Default to v1 for backward
 MAX_THINKING_LENGTH_RESPONSE = 1000  # Max length for thinking in API response (to avoid token limits)
 MAX_LOG_RESPONSE_LENGTH = 50000  # Max length for raw response in logs
 MAX_ERROR_PREVIEW_LENGTH = 2000  # Max length for error response previews
-MAX_RESULT_ROWS_FOR_AGENT = 50  # Max number of rows to send to agent (truncate if larger to avoid token limits)
-MAX_JSON_SIZE_FOR_AGENT = 20000  # Max JSON size in characters to send to agent (truncate if larger to avoid token limits)
+MAX_RESULT_ROWS_FOR_AGENT = 10  # Max number of rows to send to agent (truncate if larger to avoid token limits)
+MAX_JSON_SIZE_FOR_AGENT = 6000  # Max JSON size in characters to send to agent (truncate if larger to avoid token limits)
 
 # Singleton agent instance for performance optimization
 _viz_agent_singleton = None
@@ -100,7 +100,7 @@ def _create_viz_agent() -> Agent:
     Create and initialize Strands Agent for visualization generation.
     
     Implements singleton pattern for performance. Agent is configured with
-    Claude 3 Sonnet (current) or Claude 3.5 Sonnet (future) and loads system prompt from file.
+    Claude 3 Sonnet (current) or Claude 3.7 Sonnet (future) and loads system prompt from file.
     
     Returns:
         Initialized Strands Agent instance (singleton)
@@ -184,7 +184,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             # Create agent - use BedrockModel if extended thinking is enabled and model supports it
             # Note: Strands Agent doesn't accept max_tokens parameter - it uses model defaults
             # We handle large datasets via data truncation (MAX_RESULT_ROWS_FOR_AGENT)
-            if USE_EXTENDED_THINKING_API and 'claude-3-5-sonnet' in CLAUDE_MODEL_ID:
+            # Extended thinking is only available from Claude 3.7 Sonnet and later
+            if USE_EXTENDED_THINKING_API and 'claude-3-7-sonnet' in CLAUDE_MODEL_ID:
                 logger.info("Using BedrockModel for extended thinking API support")
                 bedrock_model = BedrockModel(model_id=CLAUDE_MODEL_ID)
                 _viz_agent_singleton = Agent(
@@ -502,10 +503,10 @@ def _invoke_with_extended_thinking_api(
     system_prompt: str
 ) -> Tuple[Optional[str], str, Dict[str, Any]]:
     """
-    Invoke Claude 3.5 Sonnet via Bedrock with extended thinking enabled (API-based).
+    Invoke Claude 3.7 Sonnet (or later) via Bedrock with extended thinking enabled (API-based).
     
     This function uses boto3 directly to enable the thinking parameter.
-    Used when USE_EXTENDED_THINKING_API=true and model is Claude 3.5 Sonnet.
+    Used when USE_EXTENDED_THINKING_API=true and model is Claude 3.7 Sonnet or later.
     
     Args:
         enhanced_message: User message to send to Claude
@@ -1021,11 +1022,11 @@ def visualization_agent_tool(
     Generate data visualizations from SQL query results.
     
     Analyzes query results and generates Recharts-compatible visualizations with
-    KPIs, insights, and recommendations using Claude 3 Sonnet (current) or Claude 3.5 Sonnet (future).
+    KPIs, insights, and recommendations using Claude 3 Sonnet (current) or Claude 3.7 Sonnet (future).
     
     Supports two thinking capture methods:
     1. Prompt-based thinking (current - Claude 3 Sonnet)
-    2. API-based extended thinking (future - Claude 3.5 Sonnet)
+    2. API-based extended thinking (future - Claude 3.7 Sonnet and later)
     
     Args:
         sql_query: The SQL query that generated the results
@@ -1159,7 +1160,8 @@ Query Results ({len(truncated_results)} rows{row_count_note}):
             enhanced_message += f"\n\nData Analysis Context:\n{heuristics_context}"
         
         # Add thinking instructions if using prompt-based thinking
-        if not USE_EXTENDED_THINKING_API or 'claude-3-5-sonnet' not in CLAUDE_MODEL_ID:
+        # Extended thinking API is only available from Claude 3.7 Sonnet and later
+        if not USE_EXTENDED_THINKING_API or 'claude-3-7-sonnet' not in CLAUDE_MODEL_ID:
             # Load thinking instructions from separate file
             thinking_instructions = _load_thinking_instructions()
             if thinking_instructions:
@@ -1270,8 +1272,9 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             logger.warning(f"Failed to log request (non-fatal): {str(log_error)}")
         
         # Invoke Claude with appropriate method
+        # Extended thinking API is only available from Claude 3.7 Sonnet and later
         try:
-            if USE_EXTENDED_THINKING_API and 'claude-3-5-sonnet' in CLAUDE_MODEL_ID:
+            if USE_EXTENDED_THINKING_API and 'claude-3-7-sonnet' in CLAUDE_MODEL_ID:
                 logger.info("Invoking Claude with extended thinking API (message length=%d)", len(enhanced_message))
                 thinking_content, text_content, raw_response = _invoke_with_extended_thinking_api(
                     enhanced_message, system_prompt

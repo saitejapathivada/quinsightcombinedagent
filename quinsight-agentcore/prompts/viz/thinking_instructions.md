@@ -21,7 +21,6 @@ Be thorough and detailed in your reasoning. This thinking will be used for analy
 [JSON]
 {
   "query": "<the original SQL query from the input message>",
-  "result": [<the original query results array from the input message>],
   "visualization": {
     "status": "complete",
     "kpis": [...],
@@ -32,6 +31,8 @@ Be thorough and detailed in your reasoning. This thinking will be used for analy
   }
 }
 [/JSON]
+
+**IMPORTANT**: Do NOT include the full "result" array in your JSON response. The query results are already provided in the input message, and including them again would consume excessive tokens. Only include the visualization structure as shown above.
 
 **CRITICAL REQUIREMENTS**:
 - The [THINKING] section is MANDATORY and must always be included

@@ -1,14 +1,23 @@
 """
 Seed DynamoDB with sample FAQ queries
 
-Run: python scripts/seed_dynamodb.py
+Run: 
+    python scripts/seed_dynamodb.py                    # Default: quinstreet_FAQ
+    python scripts/seed_dynamodb.py --table-name quinstreet_FAQ_v2  # V2 table
 """
 
 import boto3
 import json
+import sys
+import argparse
+
+# Parse command line arguments
+parser = argparse.ArgumentParser(description='Seed DynamoDB FAQ table')
+parser.add_argument('--table-name', default='quinstreet_FAQ', help='DynamoDB table name (default: quinstreet_FAQ)')
+args = parser.parse_args()
 
 dynamodb = boto3.resource('dynamodb')
-table = dynamodb.Table('quinstreet_FAQ')
+table = dynamodb.Table(args.table_name)
 
 # Sample FAQ questions
 sample_faqs = [
