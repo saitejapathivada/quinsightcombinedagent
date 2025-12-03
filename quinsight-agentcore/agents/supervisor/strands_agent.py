@@ -511,15 +511,15 @@ async def handler(payload: Dict[str, Any]):
                             # Extract visualization object from response
                             # The viz agent returns: {query, result, visualization, agent_thinking}
                             # We extract visualization and query, but exclude agent_thinking from client response
-                                                    viz_obj = viz_response.get("visualization", {}) or {}
-                                                    
-                                                    # Enrich visualization metadata with row counts
-                                                    if isinstance(viz_obj, dict):
-                                                        viz_metadata = viz_obj.setdefault("metadata", {})
-                                                        viz_metadata.setdefault("total_rows", row_count)
-                                                        viz_metadata.setdefault("visualization_rows", len(visualization_data))
-                                                    
-                                                    # Extract agent_thinking for CloudWatch logging only
+                            viz_obj = viz_response.get("visualization", {}) or {}
+                            
+                            # Enrich visualization metadata with row counts
+                            if isinstance(viz_obj, dict):
+                                viz_metadata = viz_obj.setdefault("metadata", {})
+                                viz_metadata.setdefault("total_rows", row_count)
+                                viz_metadata.setdefault("visualization_rows", len(results))
+                            
+                            # Extract agent_thinking for CloudWatch logging only
                             # agent_thinking contains the agent's reasoning process but is not included
                             # in the JSON response to clients (only logged for analysis)
                             agent_thinking = viz_response.get("agent_thinking")
@@ -528,7 +528,7 @@ async def handler(payload: Dict[str, Any]):
                             # Client receives: {query, data, visualization}
                             result = {
                                 "query": viz_response.get("query", sql_query),
-                                                        "data": full_data,
+                                "data": results,
                                 "visualization": viz_obj
                             }
                             
@@ -813,7 +813,7 @@ async def handler(payload: Dict[str, Any]):
                                                 "data": full_data,  # Use full data in response
                                                 "columns": columns
                                             }
-                                        
+                                
                                 except json.JSONDecodeError as e:
                                     logger.error(f"Failed to parse QueryExec response JSON: id={request_id}, error={str(e)}")
                                     result = {
@@ -823,7 +823,7 @@ async def handler(payload: Dict[str, Any]):
                                         "error": f"Failed to parse QueryExec response: {str(e)}",
                                         "raw_response": query_exec_result_json[:500] if len(query_exec_result_json) > 500 else query_exec_result_json
                                     }
-                                    
+                            
                             except Exception as e:
                                 # QueryExec agent invocation failed (exception during tool call)
                                 # Fallback: return grounding payload only for backward compatibility
@@ -847,7 +847,7 @@ async def handler(payload: Dict[str, Any]):
                                 "grounding_payload": grounding_payload,
                                 "message": "Grounding payload generated successfully. Query execution will be handled separately."
                             }
-                        
+                
                 except json.JSONDecodeError as e:
                     logger.error(f"Failed to parse grounding payload JSON: id={request_id}, error={str(e)}")
                     result = {

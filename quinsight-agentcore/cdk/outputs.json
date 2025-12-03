@@ -10,19 +10,19 @@
     "QueryExecLambdaArn": "arn:aws:lambda:us-west-2:635442761850:function:quinstreet-query-exec-handler",
     "ECRImageUri": "635442761850.dkr.ecr.us-west-2.amazonaws.com/quinstreet-supervisor-agent:latest",
     "FAQLambdaArn": "arn:aws:lambda:us-west-2:635442761850:function:quinstreet-faq-handler",
-    "RedshiftLayerArn": "arn:aws:lambda:us-west-2:635442761850:layer:quinstreet-redshift-connector:23",
-    "AgentCoreRuntimeId": "quinstreet_supervisor-EyOPBl4nMu",
+    "RedshiftLayerArn": "arn:aws:lambda:us-west-2:635442761850:layer:quinstreet-redshift-connector:25",
+    "AgentCoreRuntimeId": "quinstreet_supervisor-CsMGXK5qRI",
     "MetadataInstructionsTableName": "quinstreet_metadata_instructions",
-    "AgentCoreRuntimeArn": "arn:aws:bedrock-agentcore:us-west-2:635442761850:runtime/quinstreet_supervisor-EyOPBl4nMu",
-    "SupervisorEndpoint": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn:aws:bedrock-agentcore:us-west-2:635442761850:runtime/quinstreet_supervisor-EyOPBl4nMu/invocations?qualifier=DEFAULT",
+    "AgentCoreRuntimeArn": "arn:aws:bedrock-agentcore:us-west-2:635442761850:runtime/quinstreet_supervisor-CsMGXK5qRI",
+    "SupervisorEndpoint": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn:aws:bedrock-agentcore:us-west-2:635442761850:runtime/quinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT",
     "FAQTableName": "quinstreet_FAQ",
-    "AgentCoreRoleArn": "arn:aws:iam::635442761850:role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-YOkzcH26AEjd",
-    "LambdaSecurityGroupId": "sg-0274441070441072e",
+    "AgentCoreRoleArn": "arn:aws:iam::635442761850:role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-9yeXZhoGhlWc",
+    "LambdaSecurityGroupId": "sg-0c846873ff5feeea0",
     "ExportsOutputRefFAQTable4665F307E6B84315": "quinstreet_FAQ"
   },
   "QuinstreetAPI": {
-    "APIEndpoint": "https://dbyu8hpn3b.execute-api.us-west-2.amazonaws.com/prod/",
-    "QuinstreetAPIEndpointAF5BD6A0": "https://dbyu8hpn3b.execute-api.us-west-2.amazonaws.com/prod/",
-    "QuestionsEndpoint": "https://dbyu8hpn3b.execute-api.us-west-2.amazonaws.com/prod/questions"
+    "APIEndpoint": "https://f4q273rej2.execute-api.us-west-2.amazonaws.com/prod/",
+    "QuinstreetAPIEndpointAF5BD6A0": "https://f4q273rej2.execute-api.us-west-2.amazonaws.com/prod/",
+    "QuestionsEndpoint": "https://f4q273rej2.execute-api.us-west-2.amazonaws.com/prod/questions"
   }
 }

@@ -421,22 +421,13 @@ def handler(event, context):
         # NOTE: This installs for the current Python/architecture, but redshift-connector
         # is mostly pure Python and should work on ARM64 Lambda runtime.
         try:
+            # Install with all dependencies (removed --no-deps flag)
             result = subprocess.run(
-                ["pip", "install", "redshift-connector>=2.0.0", "-t", str(python_dir), "--platform", "linux_arm64", "--only-binary", ":all:", "--no-deps"],
-                check=False,
+                ["pip", "install", "redshift-connector>=2.0.0", "-t", str(python_dir)],
+                check=True,
                 capture_output=True,
                 text=True
             )
-            
-            # If platform-specific install fails, try regular install (pure Python packages work)
-            if result.returncode != 0:
-                print(f"[WARNING] Platform-specific install failed, trying regular install: {result.stderr}")
-                result = subprocess.run(
-                    ["pip", "install", "redshift-connector>=2.0.0", "-t", str(python_dir)],
-                    check=True,
-                    capture_output=True,
-                    text=True
-                )
             
             # Clean up __pycache__ and .pyc files
             for root, dirs, files in os.walk(python_dir):
