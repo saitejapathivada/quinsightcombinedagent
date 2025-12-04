@@ -1,1 +1,4 @@
-{}
+{
+  "filters": [],
+  "notes": "Empty filters array means no additional inline filters are applied. User has access to columns defined in policies/iam/user.json"
+}
