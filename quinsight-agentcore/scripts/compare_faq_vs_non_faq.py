@@ -162,9 +162,11 @@ faq_start = time.time()
 try:
     faq_response = requests.post(url, auth=auth, json=faq_payload, 
                                  headers={'Content-Type': 'application/json', 'X-Session-Id': faq_session_id},
-                                 stream=True)
+                                 stream=True,
+                                 timeout=120)  # 2 minute timeout
     
     print(f"  HTTP Status: {faq_response.status_code}")
+    print(f"  Response Headers: {dict(faq_response.headers)}")
     
     if faq_response.status_code != 200:
         print(f"{Colors.FAIL}✗ FAQ path returned HTTP {faq_response.status_code}{Colors.ENDC}")
@@ -173,12 +175,15 @@ try:
     
     faq_data = None
     line_count = 0
-    for line in faq_response.iter_lines():
-        if line:
-            line_count += 1
-            line_str = line.decode('utf-8')
-            if line_str.startswith('data: '):
-                faq_data = json.loads(line_str[6:])
+    try:
+        for line in faq_response.iter_lines():
+            if line:
+                line_count += 1
+                line_str = line.decode('utf-8')
+                if line_str.startswith('data: '):
+                    faq_data = json.loads(line_str[6:])
+    except Exception as stream_error:
+        print(f"{Colors.WARNING}⚠ Stream read error: {stream_error}{Colors.ENDC}")
     
     faq_duration = time.time() - faq_start
     
@@ -199,6 +204,10 @@ except Exception as e:
     import traceback
     traceback.print_exc()
     sys.exit(1)
+
+# Wait a moment between requests to avoid connection issues
+print(f"\n{Colors.OKCYAN}Waiting 5 seconds before next test...{Colors.ENDC}")
+time.sleep(5)
 
 # ============================================================================
 # TEST 2: NON-FAQ PATH
@@ -221,9 +230,16 @@ try:
                                      stream=True)
     
     non_faq_data = None
-    for line in non_faq_response.iter_lines():
-        if line and line.decode('utf-8').startswith('data: '):
-            non_faq_data = json.loads(line.decode('utf-8')[6:])
+    line_count = 0
+    try:
+        for line in non_faq_response.iter_lines():
+            if line:
+                line_count += 1
+                line_str = line.decode('utf-8')
+                if line_str.startswith('data: '):
+                    non_faq_data = json.loads(line_str[6:])
+    except Exception as stream_error:
+        print(f"{Colors.WARNING}⚠ Stream read error: {stream_error}{Colors.ENDC}")
     
     non_faq_duration = time.time() - non_faq_start
     
