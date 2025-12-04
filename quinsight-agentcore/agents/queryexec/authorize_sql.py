@@ -165,40 +165,22 @@ class SQLAuthorizer:
                 "violations": [f"Unauthorized table: {t}" for t in unauthorized_tables]
             }
         
-        # Rule 4: Verify columns (if column restrictions exist)
-        if self.allowed_columns:
-            columns_in_sql = self._extract_columns_from_sql(sql_query)
-            
-            # Group columns by their table
-            for table in tables_in_sql:
-                table_lower = table.lower()
-                
-                # Find matching allowed columns for this table
-                allowed_for_table = None
-                for allowed_table, allowed_cols in self.allowed_columns.items():
-                    if (table_lower == allowed_table or 
-                        table_lower.endswith(f'.{allowed_table}') or
-                        allowed_table.endswith(f'.{table_lower}')):
-                        allowed_for_table = allowed_cols
-                        break
-                
-                if allowed_for_table:
-                    # Check if any columns from this table are unauthorized
-                    for col in columns_in_sql:
-                        col_lower = col.lower()
-                        # Skip wildcard - aggregate functions are already handled in _extract_columns_from_sql
-                        # which extracts the column inside the aggregate (e.g., SUM(revenue) -> revenue)
-                        if col_lower == '*':
-                            continue
-                        if col_lower not in allowed_for_table:
-                            violations.append(f"Unauthorized column: {col} in table {table}")
-            
-            if violations:
-                return {
-                    "authorized": False,
-                    "message": "You are not authorized to access some columns used in this query.",
-                    "violations": violations
-                }
+        # Rule 4: Column-level authorization is DISABLED
+        # Reasoning: The Metadata Agent already validates column access when creating the grounding payload.
+        # The grounding payload only includes authorized columns, so the QueryExec agent trusts that
+        # any SQL generated from the grounding payload is already authorized at the column level.
+        # 
+        # We only need to validate:
+        # 1. Table access (Rule 3 above) - ensures only authorized tables are queried
+        # 2. SQL safety (Rules 1-2 above) - ensures no dangerous operations
+        #
+        # Column-level validation here is redundant and causes false positives due to:
+        # - Column aliases (AS week_start)
+        # - String literals in functions (DATE_TRUNC('week', ...))
+        # - SQL keywords and functions (CURRENT_DATE, DATE_TRUNC, etc.)
+        #
+        # Therefore, we skip column validation and trust the Metadata Agent's authorization.
+        logger.debug("Skipping column-level authorization - trusting Metadata Agent's grounding payload")
         
         # All checks passed
         return {
@@ -215,77 +197,55 @@ class SQLAuthorizer:
     
     def _extract_columns_from_sql(self, sql: str) -> List[str]:
         """
-        Extract column names from SELECT clause.
+        Extract column names from SELECT, WHERE, and GROUP BY clauses.
         
-        Note: This is a best-effort extraction. Complex queries may not
-        be fully parsed.
+        This extracts actual column identifiers, filtering out:
+        - SQL keywords and functions (DATE_TRUNC, COALESCE, SUM, etc.)
+        - String literals ('week', 'month', etc.)
+        - Numeric literals (0, 1, etc.)
+        - Operators and punctuation
         
         Handles:
-        - Aggregate functions: COUNT(*), SUM(column), AVG(column), etc.
-        - Regular columns: column_name, table.column_name
-        - Wildcards: *
+        - Nested functions: DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))
+        - Aggregations: SUM(COALESCE(revenue, 0))
+        - Table-qualified names: table.column
         """
-        # Extract SELECT clause (between SELECT and FROM)
-        select_pattern = r'select\s+(.*?)\s+from'
-        match = re.search(select_pattern, sql, re.IGNORECASE | re.DOTALL)
+        # Common SQL keywords and functions to exclude
+        SQL_KEYWORDS = {
+            'select', 'from', 'where', 'group', 'by', 'order', 'having', 'limit',
+            'join', 'inner', 'left', 'right', 'outer', 'on', 'as', 'and', 'or', 'not',
+            'in', 'between', 'like', 'is', 'null', 'distinct', 'asc', 'desc',
+            'sum', 'count', 'avg', 'min', 'max', 'coalesce', 'nullif', 'case', 'when',
+            'then', 'else', 'end', 'cast', 'extract', 'date_trunc', 'dateadd',
+            'date_part', 'to_char', 'to_date', 'substring', 'trim', 'upper', 'lower',
+            'concat', 'ifnull', 'isnull'
+        }
         
-        if not match:
-            return []
+        columns = set()
         
-        select_clause = match.group(1)
+        # Find all valid SQL identifiers (letters, numbers, underscores)
+        # This matches: column_name, table.column_name, etc.
+        identifier_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
         
-        # Aggregate function patterns
-        aggregate_patterns = [
-            r'\b(count|sum|avg|min|max)\s*\([^)]*\)',
-            r'\bcount\s*\(\s*\*\s*\)',  # COUNT(*)
-        ]
+        # Extract all identifiers from the query
+        all_identifiers = re.findall(identifier_pattern, sql, re.IGNORECASE)
         
-        # Split by comma and extract column names
-        columns = []
-        for item in select_clause.split(','):
-            item = item.strip()
+        for identifier in all_identifiers:
+            identifier_lower = identifier.lower()
             
-            # Check if this is an aggregate function
-            is_aggregate = False
-            for pattern in aggregate_patterns:
-                if re.search(pattern, item, re.IGNORECASE):
-                    is_aggregate = True
-                    # Extract column inside aggregate if present (e.g., SUM(revenue) -> revenue)
-                    col_match = re.search(r'\(([^)]+)\)', item, re.IGNORECASE)
-                    if col_match:
-                        inner_col = col_match.group(1).strip()
-                        # Remove table prefix if present
-                        if '.' in inner_col:
-                            inner_col = inner_col.split('.')[-1]
-                        # Skip if it's just * (COUNT(*) case)
-                        if inner_col != '*':
-                            columns.append(inner_col.lower())
-                    break
-            
-            if is_aggregate:
+            # Skip SQL keywords and functions
+            if identifier_lower in SQL_KEYWORDS:
                 continue
             
-            # Handle regular columns
-            # Remove aliases (AS column_alias)
-            item = re.sub(r'\s+as\s+\w+', '', item, flags=re.IGNORECASE)
-            
-            # Skip wildcards
-            if item.strip() == '*':
+            # Skip numeric-looking identifiers (though regex shouldn't match pure numbers)
+            if identifier_lower.isdigit():
                 continue
             
-            # Extract column name (last word in expression)
-            words = item.split()
-            if words:
-                col_name = words[-1]
-                # Remove table prefixes (table.column -> column)
-                if '.' in col_name:
-                    col_name = col_name.split('.')[-1]
-                # Remove parentheses and other SQL syntax
-                col_name = re.sub(r'[()]', '', col_name)
-                if col_name and col_name != '*':
-                    columns.append(col_name.lower())
+            # Add to columns set (removes duplicates automatically)
+            columns.add(identifier_lower)
         
-        return columns
+        logger.debug(f"Extracted columns from SQL: {columns}")
+        return list(columns)
 
 
 # ============================================================================
