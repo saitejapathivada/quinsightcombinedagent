@@ -700,8 +700,9 @@ def handler(event, context):
         
         # Add Azure AD JWT authorizer configuration if enabled
         if azure_ad_enabled and azure_discovery_url and azure_client_id:
+            # Use CustomJWTAuthorizerConfigurationProperty for type safety
             runtime_props["authorizer_configuration"] = bedrockagentcore.CfnRuntime.AuthorizerConfigurationProperty(
-                custom_jwt_authorizer=bedrockagentcore.CfnRuntime.CustomJwtAuthorizerProperty(
+                custom_jwt_authorizer=bedrockagentcore.CfnRuntime.CustomJWTAuthorizerConfigurationProperty(
                     discovery_url=azure_discovery_url,
                     # Accept both client ID (for ID tokens) and API audience (for access tokens)
                     # Access tokens use api://clientId format as audience
