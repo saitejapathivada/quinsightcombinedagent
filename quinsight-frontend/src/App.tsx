@@ -7,6 +7,7 @@ import { ExecutionStepper, ExecutionStep } from "./components/ExecutionStepper";
 import { ResultsStack } from "./components/ResultsStack";
 import { RightRail } from "./components/RightRail";
 import { ConversationVisualization } from "./components/ConversationVisualization";
+import { Login } from "./components/Login";
 import { Card } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -71,6 +72,12 @@ const handleApiError = (error: any): string => {
 };
 
 export default function App() {
+  // Authentication state
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    // Check if user is already authenticated (from localStorage or session)
+    return localStorage.getItem('isAuthenticated') === 'true';
+  });
+
   const [viewMode, setViewMode] = useState<ViewMode>('dashboard');
   const [appState, setAppState] = useState<AppState>('empty');
   const [query, setQuery] = useState('');
@@ -83,6 +90,26 @@ export default function App() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [_isLoading, setIsLoading] = useState(false);
   const [_questionsAsked, setQuestionsAsked] = useState(0);
+
+  // Handle login - TODO: Integrate with AD
+  const handleLogin = () => {
+    // TODO: This will be replaced with AD authentication flow
+    // For now, just set authenticated state
+    setIsAuthenticated(true);
+    localStorage.setItem('isAuthenticated', 'true');
+    
+    // TODO: After AD integration, store user info/tokens here
+  };
+
+  // Handle sign out
+  const handleSignOut = () => {
+    // Clear authentication state
+    setIsAuthenticated(false);
+    localStorage.removeItem('isAuthenticated');
+    
+    // TODO: Clear AD tokens/session when integrated
+    // TODO: Redirect to AD logout endpoint if needed
+  };
   
   // Query result data from API
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
@@ -1639,12 +1666,19 @@ export default function App() {
     </>
   );
 
+  // Show login screen if not authenticated
+  if (!isAuthenticated) {
+    return <Login onLogin={handleLogin} />;
+  }
+
   return (
     <div className="h-screen bg-background text-foreground dark flex flex-col">
       <Header 
         role="Personal Loans" 
         viewMode={viewMode}
         onViewModeChange={setViewMode}
+        onSignOut={handleSignOut}
+        userInitials="ZJB"
       />
 
       {/* Render content based on view mode */}

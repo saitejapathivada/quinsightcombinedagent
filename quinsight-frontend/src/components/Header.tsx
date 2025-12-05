@@ -1,14 +1,24 @@
 import { Badge } from "./ui/badge";
 import { Switch } from "./ui/switch";
-import { BarChart3, MessageSquare } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { BarChart3, MessageSquare, LogOut } from "lucide-react";
 
 export interface HeaderProps {
   role: string;
   viewMode?: 'dashboard' | 'conversation';
   onViewModeChange?: (mode: 'dashboard' | 'conversation') => void;
+  onSignOut?: () => void;
+  userInitials?: string;
 }
 
-export function Header({ role, viewMode = 'dashboard', onViewModeChange }: HeaderProps) {
+export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignOut, userInitials = 'ZJB' }: HeaderProps) {
   return (
     <>
       <header className="border-b border-border/50 bg-background/95 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60">
@@ -60,9 +70,53 @@ export function Header({ role, viewMode = 'dashboard', onViewModeChange }: Heade
             <Badge variant="secondary" className="text-xs">
               {role}
             </Badge>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10">
-              <span className="text-xs font-medium text-primary">ZJB</span>
-            </div>
+            
+            {/* User Avatar with Dropdown Menu */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 hover:bg-primary/20 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+                  <span className="text-xs font-medium text-primary">{userInitials}</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent 
+                align="end" 
+                className="w-48 !bg-[#1C2333] !border !border-[#2B354A] shadow-lg [&_*]:!text-white [&_p]:!text-white"
+                style={{ 
+                  backgroundColor: '#1C2333', 
+                  borderColor: '#2B354A',
+                  borderWidth: '1px',
+                  color: '#E5E7EB'
+                }}
+              >
+                <DropdownMenuLabel 
+                  style={{ color: '#E5E7EB' }} 
+                  className="!text-[#E5E7EB] [&_*]:!text-[#E5E7EB]"
+                >
+                  <div className="flex flex-col space-y-1" style={{ color: '#E5E7EB' }}>
+                    <p 
+                      className="text-sm leading-none !text-white" 
+                      style={{ color: '#E5E7EB', fontWeight: 600 }}
+                    >
+                      User Details
+                    </p>
+                    <p 
+                      className="text-xs leading-none !text-white" 
+                      style={{ color: '#E5E7EB', fontWeight: 400 }}
+                    >
+                      {userInitials}
+                    </p>
+                  </div>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator className="!bg-[#2B354A]" style={{ backgroundColor: '#2B354A' }} />
+                <DropdownMenuItem 
+                  className="cursor-pointer !text-[#A7B1C2] hover:!bg-[#2B354A] hover:!text-[#E5E7EB] focus:!bg-[#2B354A] [&_svg]:!text-[#A7B1C2]"
+                  onClick={onSignOut}
+                >
+                  <LogOut className="mr-2 h-4 w-4" />
+                  <span>Sign Out</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </header>
