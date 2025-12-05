@@ -75,6 +75,21 @@ class AgentCoreRuntimeStack(Stack):
         
         redshift_config = config.get("redshift", {})
         vpc_config = config.get("vpc", {})
+        azure_ad_config = config.get("azure_ad", {})
+        
+        # Azure AD configuration for JWT authentication
+        azure_ad_enabled = azure_ad_config.get("enabled", False)
+        azure_tenant_id = azure_ad_config.get("tenant_id", "")
+        azure_client_id = azure_ad_config.get("client_id", "")
+        
+        # Build Azure AD discovery URL if enabled
+        azure_discovery_url = None
+        azure_api_audience = None
+        if azure_ad_enabled and azure_tenant_id and azure_client_id:
+            # Using v1.0 endpoint because access tokens with custom API scopes use v1.0 issuer format
+            # Access tokens have issuer: https://sts.windows.net/{tenant-id}/ (v1.0 format)
+            azure_discovery_url = f"https://login.microsoftonline.com/{azure_tenant_id}/.well-known/openid-configuration"
+            azure_api_audience = f"api://{azure_client_id}"
         
         # Decode password if it's Base64 encoded
         redshift_password = redshift_config.get("password", "")
@@ -667,49 +682,68 @@ def handler(event, context):
         # Using :latest doesn't trigger version creation, so we use the source hash tag
         image_tag = source_hash  # Use hash as tag to force version creation
         
-        supervisor_runtime = bedrockagentcore.CfnRuntime(
-            self,
-            "SupervisorAgentRuntime",
-            agent_runtime_name="quinstreet_supervisor",
-            role_arn=agentcore_role.role_arn,
-            agent_runtime_artifact=bedrockagentcore.CfnRuntime.AgentRuntimeArtifactProperty(
+        # Build runtime properties dict, conditionally adding Azure AD authorizer
+        runtime_props = {
+            "agent_runtime_name": "quinstreet_supervisor",
+            "role_arn": agentcore_role.role_arn,
+            "agent_runtime_artifact": bedrockagentcore.CfnRuntime.AgentRuntimeArtifactProperty(
                 container_configuration=bedrockagentcore.CfnRuntime.ContainerConfigurationProperty(
                     # Use source_hash tag instead of :latest to trigger version creation
                     container_uri=f"{ecr_repository.repository_uri}:{image_tag}"
                 )
             ),
-            network_configuration=bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
+            "network_configuration": bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
                 network_mode='PUBLIC'
             ),
-            protocol_configuration='HTTP',
-            environment_variables=(
-                {
+            "protocol_configuration": 'HTTP',
+        }
+        
+        # Add Azure AD JWT authorizer configuration if enabled
+        if azure_ad_enabled and azure_discovery_url and azure_client_id:
+            runtime_props["authorizer_configuration"] = bedrockagentcore.CfnRuntime.AuthorizerConfigurationProperty(
+                custom_jwt_authorizer=bedrockagentcore.CfnRuntime.CustomJwtAuthorizerProperty(
+                    discovery_url=azure_discovery_url,
+                    # Accept both client ID (for ID tokens) and API audience (for access tokens)
+                    # Access tokens use api://clientId format as audience
+                    allowed_audience=[azure_client_id, azure_api_audience]
+                )
+            )
+        
+        # Add environment variables
+        runtime_props["environment_variables"] = (
+            {
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
                 "METADATA_INSTRUCTIONS_TABLE_NAME": self.metadata_instructions_table.table_name,
-                    "QUERY_EXEC_LAMBDA_ARN": query_exec_lambda.function_arn,
-                    "LOG_LEVEL": "INFO",
-                    "IMAGE_VERSION": f"v{source_hash}",
-                    # Model configuration loaded from model_config.json
-                    "USE_EXTENDED_THINKING_API": "false",
-                    "PROMPT_VERSION": "v1",
-                } | (
-                    # Load model IDs from config file
-                    {
-                        "SUPERVISOR_MODEL_ID": get_supervisor_model(),
-                        "SQL_GENERATION_MODEL_ID": get_sql_generation_model(),
-                        "SQL_AUTHORIZATION_MODEL_ID": get_sql_authorization_model(),
-                        "METADATA_MODEL_ID": get_metadata_model(),
-                        "VISUALIZATION_MODEL_ID": get_visualization_model(),
-                        # Legacy compatibility
-                        "CLAUDE_MODEL_ID": get_visualization_model(),
-                        "BEDROCK_MODEL_ID": get_sql_generation_model(),
-                    } if MODELS_IMPORTED else {
-                        "CLAUDE_MODEL_ID": "mistral.mistral-large-2407-v1:0",
-                        "BEDROCK_MODEL_ID": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-                    }
-                )
-            ),
-            description="Supervisor Agent Runtime for Quinstreet data analytics"
+                "QUERY_EXEC_LAMBDA_ARN": query_exec_lambda.function_arn,
+                "LOG_LEVEL": "INFO",
+                "IMAGE_VERSION": f"v{source_hash}",
+                # Model configuration loaded from model_config.json
+                "USE_EXTENDED_THINKING_API": "false",
+                "PROMPT_VERSION": "v1",
+            } | (
+                # Load model IDs from config file
+                {
+                    "SUPERVISOR_MODEL_ID": get_supervisor_model(),
+                    "SQL_GENERATION_MODEL_ID": get_sql_generation_model(),
+                    "SQL_AUTHORIZATION_MODEL_ID": get_sql_authorization_model(),
+                    "METADATA_MODEL_ID": get_metadata_model(),
+                    "VISUALIZATION_MODEL_ID": get_visualization_model(),
+                    # Legacy compatibility
+                    "CLAUDE_MODEL_ID": get_visualization_model(),
+                    "BEDROCK_MODEL_ID": get_sql_generation_model(),
+                } if MODELS_IMPORTED else {
+                    "CLAUDE_MODEL_ID": "mistral.mistral-large-2407-v1:0",
+                    "BEDROCK_MODEL_ID": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                }
+            )
+        )
+        
+        runtime_props["description"] = "Supervisor Agent Runtime for Quinstreet data analytics"
+        
+        supervisor_runtime = bedrockagentcore.CfnRuntime(
+            self,
+            "SupervisorAgentRuntime",
+            **runtime_props
         )
         
         # Add dependency on ECR repository (image must exist)
