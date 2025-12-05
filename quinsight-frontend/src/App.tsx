@@ -12,6 +12,14 @@ import { Card } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { CheckCircle, Loader2, MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { 
+  initializeMsal, 
+  handleRedirectPromise, 
+  isAuthenticated as checkAzureAuth, 
+  getUserInfo,
+  logout as azureLogout,
+  login
+} from "./services/auth";
 import { formatCurrency, formatNumber, formatPercentage } from "./components/utils/formatters";
 import { 
   executeQuery as apiExecuteQuery, 
@@ -73,10 +81,9 @@ const handleApiError = (error: any): string => {
 
 export default function App() {
   // Authentication state
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    // Check if user is already authenticated (from localStorage or session)
-    return localStorage.getItem('isAuthenticated') === 'true';
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
+  const [userInfo, setUserInfo] = useState<{ name?: string; email?: string; username?: string } | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>('dashboard');
   const [appState, setAppState] = useState<AppState>('empty');
@@ -91,24 +98,76 @@ export default function App() {
   const [_isLoading, setIsLoading] = useState(false);
   const [_questionsAsked, setQuestionsAsked] = useState(0);
 
-  // Handle login - TODO: Integrate with AD
-  const handleLogin = () => {
-    // TODO: This will be replaced with AD authentication flow
-    // For now, just set authenticated state
-    setIsAuthenticated(true);
-    localStorage.setItem('isAuthenticated', 'true');
-    
-    // TODO: After AD integration, store user info/tokens here
+  // Initialize Azure AD and check authentication on mount
+  useEffect(() => {
+    const initializeAuth = async () => {
+      try {
+        // Initialize MSAL (must be awaited)
+        await initializeMsal();
+        
+        // Handle redirect response from Azure AD
+        const response = await handleRedirectPromise();
+        
+        if (response && response.account) {
+          // User successfully authenticated
+          console.log('Authentication successful:', response.account.username);
+          setIsAuthenticated(true);
+          const user = getUserInfo();
+          setUserInfo(user);
+          localStorage.setItem('isAuthenticated', 'true');
+        } else {
+          // Check if user is already authenticated
+          const authenticated = checkAzureAuth();
+          if (authenticated) {
+            console.log('User already authenticated (from cache)');
+            setIsAuthenticated(true);
+            const user = getUserInfo();
+            setUserInfo(user);
+            localStorage.setItem('isAuthenticated', 'true');
+          } else {
+            console.log('User not authenticated');
+            setIsAuthenticated(false);
+          }
+        }
+      } catch (error) {
+        console.error('Authentication initialization error:', error);
+        setIsAuthenticated(false);
+      } finally {
+        setIsCheckingAuth(false);
+      }
+    };
+
+    initializeAuth();
+  }, []);
+
+  // Handle login - redirects to Azure AD
+  const handleLogin = async () => {
+    try {
+      // This will redirect to Azure AD login page
+      await login();
+    } catch (error) {
+      console.error('Login error:', error);
+      // Fallback: if Azure AD is not configured, use local auth
+      setIsAuthenticated(true);
+      localStorage.setItem('isAuthenticated', 'true');
+    }
   };
 
-  // Handle sign out
-  const handleSignOut = () => {
-    // Clear authentication state
-    setIsAuthenticated(false);
-    localStorage.removeItem('isAuthenticated');
-    
-    // TODO: Clear AD tokens/session when integrated
-    // TODO: Redirect to AD logout endpoint if needed
+  // Handle sign out - clears Azure AD session
+  const handleSignOut = async () => {
+    try {
+      await azureLogout();
+      // azureLogout will redirect, but clear local state just in case
+      setIsAuthenticated(false);
+      setUserInfo(null);
+      localStorage.removeItem('isAuthenticated');
+    } catch (error) {
+      console.error('Logout error:', error);
+      // Fallback: clear local state
+      setIsAuthenticated(false);
+      setUserInfo(null);
+      localStorage.removeItem('isAuthenticated');
+    }
   };
   
   // Query result data from API
@@ -1666,6 +1725,18 @@ export default function App() {
     </>
   );
 
+  // Show loading state while checking authentication
+  if (isCheckingAuth) {
+    return (
+      <div className="h-screen w-screen bg-background dark flex items-center justify-center">
+        <div className="flex flex-col items-center space-y-4">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Checking authentication...</p>
+        </div>
+      </div>
+    );
+  }
+
   // Show login screen if not authenticated
   if (!isAuthenticated) {
     return <Login onLogin={handleLogin} />;
@@ -1678,7 +1749,7 @@ export default function App() {
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onSignOut={handleSignOut}
-        userInitials="ZJB"
+        userInitials={userInfo?.name ? userInfo.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 3) : (userInfo?.email ? userInfo.email.substring(0, 3).toUpperCase() : 'ZJB')}
       />
 
       {/* Render content based on view mode */}

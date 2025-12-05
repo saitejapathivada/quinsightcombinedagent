@@ -1,19 +1,28 @@
 import { Button } from "./ui/button";
 import { LogIn } from "lucide-react";
+import { login } from "../services/auth";
 
 interface LoginProps {
-  onLogin: () => void;
+  onLogin?: () => void;
 }
 
 export function Login({ onLogin }: LoginProps) {
   // TODO: Replace with actual logo path
   const logoImage = '/vite.svg'; // Placeholder - replace with your logo
 
-  const handleLogin = () => {
-    // TODO: Integrate with Active Directory (AD)
-    // For now, this will just call onLogin to proceed
-    // In the future, this will redirect to AD login page
-    onLogin();
+  const handleLogin = async () => {
+    try {
+      // Redirect to Azure AD login
+      await login();
+      // Note: login() will redirect, so onLogin won't be called
+      // But we keep it for fallback/error handling
+    } catch (error) {
+      console.error('Azure AD login error:', error);
+      // Fallback: if Azure AD is not configured, use local auth
+      if (onLogin) {
+        onLogin();
+      }
+    }
   };
 
   return (
