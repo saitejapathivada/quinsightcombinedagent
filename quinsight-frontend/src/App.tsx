@@ -542,8 +542,8 @@ export default function App() {
         const keys = Object.keys(row);
         if (keys.length > 0) {
           const firstKey = keys[0];
-          const firstValue = Object.values(row)[0];
-          return { metric: firstKey, value: String(firstValue), change: '' };
+        const firstValue = Object.values(row)[0];
+        return { metric: firstKey, value: String(firstValue), change: '' };
         }
         return { metric: 'Unknown', value: '', change: '' };
       }
@@ -1226,16 +1226,16 @@ export default function App() {
                     </table>
                   ) : message.data?.convertedData ? (
                     // Fallback to converted format if raw data not available
-                    <div className="space-y-2">
+                <div className="space-y-2">
                       {message.data.convertedData.map((row: any, index: number) => (
                         <div key={index} className="flex justify-between p-2 bg-muted/30 rounded">
                           <span className="text-sm">{row.metric}</span>
-                          <div className="text-right">
+                      <div className="text-right">
                             <span className="font-medium text-sm">{row.value}</span>
                             {row.change && <span className="text-xs text-green-400 ml-2">{row.change}</span>}
-                          </div>
-                        </div>
-                      ))}
+                      </div>
+                    </div>
+                  ))}
                     </div>
                   ) : (
                     <div className="text-center text-muted-foreground text-sm py-4">
@@ -1251,10 +1251,10 @@ export default function App() {
                 <h4 className="font-medium mb-2 text-primary">📈 Visualization</h4>
                 <div className="bg-muted/20 p-4 rounded w-full overflow-x-auto">
                   <div className="w-full" style={{ minWidth: '400px' }}>
-                    <ConversationVisualization 
-                      query={message.data?.query || ''} 
-                      data={message.data}
-                    />
+                  <ConversationVisualization 
+                    query={message.data?.query || ''} 
+                    data={message.data}
+                  />
                   </div>
                   <p className="text-sm mt-2 text-center text-muted-foreground">
                     {message.data?.description}

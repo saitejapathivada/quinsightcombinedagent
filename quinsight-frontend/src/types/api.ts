@@ -61,8 +61,8 @@ export interface QueryResponse {
         };
         config?: any;
         alternative_views?: Array<{
-          type: string;
-          description: string;
+      type: string;
+      description: string;
         }>;
       };
       insights?: {

@@ -231,7 +231,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
     const currencyFields = ['revenue', 'rpi', 'mediaMargin', 'cost', 'price', 'amount', 'total', 'value'];
     return currencyFields.some(field => fieldName.toLowerCase().includes(field));
   };
-
+  
   // Determine visualization type based on query content
   const renderVisualization = () => {
     console.log('renderVisualization called - type:', type);
@@ -521,38 +521,38 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
           <ResponsiveContainer width="100%" height={250}>
-            <PieChart>
-              {CHART_GRADIENT_DEFINITIONS}
-              <Pie
-                data={chartData}
-                cx="50%"
-                cy="50%"
+          <PieChart>
+            {CHART_GRADIENT_DEFINITIONS}
+            <Pie
+              data={chartData}
+              cx="50%"
+              cy="50%"
                 innerRadius={50}
                 outerRadius={100}
-                paddingAngle={2}
-                dataKey="value"
-              >
-                {chartData.map((_entry: any, index: number) => (
-                  <Cell key={`cell-${index}`} fill={DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]} />
-                ))}
-                <LabelList 
-                  dataKey="name" 
-                  position="outside"
-                  fontSize={10}
-                  fill="#E5E7EB"
-                />
-              </Pie>
-              <Tooltip 
-                formatter={(value) => [formatCurrency(value as number), 'Media Margin']}
-                labelStyle={{ color: '#E5E7EB' }}
-                contentStyle={{ 
-                  backgroundColor: '#1F2937', 
-                  border: '1px solid #374151',
-                  borderRadius: '8px'
-                }}
+              paddingAngle={2}
+              dataKey="value"
+            >
+              {chartData.map((_entry: any, index: number) => (
+                <Cell key={`cell-${index}`} fill={DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]} />
+              ))}
+              <LabelList 
+                dataKey="name" 
+                position="outside"
+                fontSize={10}
+                fill="#E5E7EB"
               />
-            </PieChart>
-          </ResponsiveContainer>
+            </Pie>
+            <Tooltip 
+              formatter={(value) => [formatCurrency(value as number), 'Media Margin']}
+              labelStyle={{ color: '#E5E7EB' }}
+              contentStyle={{ 
+                backgroundColor: '#1F2937', 
+                border: '1px solid #374151',
+                borderRadius: '8px'
+              }}
+            />
+          </PieChart>
+        </ResponsiveContainer>
         </div>
       );
     }
@@ -568,17 +568,17 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
-              {CHART_GRADIENT_DEFINITIONS}
-              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
-              <XAxis 
-                dataKey="name" 
-                stroke="#9CA3AF"
+            {CHART_GRADIENT_DEFINITIONS}
+            <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+            <XAxis 
+              dataKey="name" 
+              stroke="#9CA3AF"
                 fontSize={11}
-                tickLine={false}
-                axisLine={false}
-                angle={-45}
-                textAnchor="end"
-                height={60}
+              tickLine={false}
+              axisLine={false}
+              angle={-45}
+              textAnchor="end"
+              height={60}
                 interval={0}
                 label={{ 
                   value: getXAxisLabel(), 
@@ -586,12 +586,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   offset: -5,
                   style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                 }}
-              />
-              <YAxis 
-                stroke="#9CA3AF"
+            />
+            <YAxis 
+              stroke="#9CA3AF"
                 fontSize={11}
-                tickLine={false}
-                axisLine={false}
+              tickLine={false}
+              axisLine={false}
                 tickFormatter={useCurrency ? createCurrencyAxisFormatter() : createNumberAxisFormatter()}
                 width={60}
                 label={{ 
@@ -600,20 +600,20 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   position: 'insideLeft',
                   style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                 }}
-              />
-              <Tooltip 
-                formatter={(value) => [
+            />
+            <Tooltip 
+              formatter={(value) => [
                   useCurrency ? formatCurrency(value as number) : formatNumber(value as number), 
                   'Value'
-                ]}
-                labelStyle={{ color: '#E5E7EB' }}
-                contentStyle={{ 
-                  backgroundColor: '#1F2937', 
-                  border: '1px solid #374151',
-                  borderRadius: '8px'
-                }}
-              />
-              <Bar 
+              ]}
+              labelStyle={{ color: '#E5E7EB' }}
+              contentStyle={{ 
+                backgroundColor: '#1F2937', 
+                border: '1px solid #374151',
+                borderRadius: '8px'
+              }}
+            />
+            <Bar 
                 dataKey={valueKey} 
                 fill={VERTICAL_BAR_GRADIENTS[0]}
                 radius={[4, 4, 0, 0]}
@@ -638,7 +638,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 innerRadius={type === 'donut' ? 50 : 0}
                 outerRadius={100}
                 paddingAngle={2}
-                dataKey="value"
+              dataKey="value" 
               >
                 {chartData.map((_entry: any, index: number) => (
                   <Cell key={`cell-${index}`} fill={DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]} />
@@ -716,11 +716,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
               />
               <Bar 
                 dataKey={valueKey} 
-                fill={VERTICAL_BAR_GRADIENTS[0]}
-                radius={[4, 4, 0, 0]}
-              />
-            </BarChart>
-          </ResponsiveContainer>
+              fill={VERTICAL_BAR_GRADIENTS[0]}
+              radius={[4, 4, 0, 0]}
+            />
+          </BarChart>
+        </ResponsiveContainer>
         </div>
       );
     }
@@ -747,7 +747,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       </div>
     );
   }
-  
+
   return (
     <div className="w-full">
       {renderedChart}

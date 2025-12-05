@@ -62,8 +62,8 @@ interface ResultsStackProps {
         };
         config?: any;
         alternative_views?: Array<{
-          type: string;
-          description: string;
+      type: string;
+      description: string;
         }>;
       };
       insights?: {
@@ -747,14 +747,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               <div>
                 <h4 className="text-sm font-semibold text-slate-300 mb-3">Key Findings</h4>
                 <div className="space-y-3">
-                  {generateInsights().map((insight, index) => (
-                    <div key={index} className="flex items-start gap-3 p-4 bg-slate-800/50 rounded-lg border border-slate-700">
-                      <div className="w-6 h-6 rounded-full bg-cyan-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
-                        <Info className="w-3 h-3 text-cyan-400" />
-                      </div>
-                      <p className="text-slate-200 leading-relaxed">{insight}</p>
-                    </div>
-                  ))}
+            {generateInsights().map((insight, index) => (
+              <div key={index} className="flex items-start gap-3 p-4 bg-slate-800/50 rounded-lg border border-slate-700">
+                <div className="w-6 h-6 rounded-full bg-cyan-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <Info className="w-3 h-3 text-cyan-400" />
+                </div>
+                <p className="text-slate-200 leading-relaxed">{insight}</p>
+              </div>
+            ))}
                 </div>
               </div>
             )}
