@@ -140,17 +140,24 @@ python scripts/seed_dynamodb.py
 
 ### Test the Supervisor Agent
 
-Use the provided test scripts that handle AWS SigV4 authentication:
+Use the provided test scripts that handle Azure AD OAuth or AWS SigV4 authentication:
 
-**Test FAQ path (with visualization):**
+**Test FAQ path (pre-configured SQL):**
 ```bash
-python scripts/test_faq_http.py [question_id]
-# Example: python scripts/test_faq_http.py faq_006
+python scripts/test_faq_flow.py faq_001
+python scripts/test_faq_flow.py faq_001 --verbose
 ```
 
-**Test conversational path:**
+**Test Non-FAQ path (dynamic SQL generation):**
 ```bash
-python scripts/test_conversational_http.py
+python scripts/test_non_faq_flow.py "Revenue this month"
+python scripts/test_non_faq_flow.py "Revenue this month" --verbose
+```
+
+**Compare FAQ vs Non-FAQ paths:**
+```bash
+python scripts/compare_faq_vs_non_faq.py faq_001 "Revenue this month"
+python scripts/batch_compare_faq_vs_non_faq.py  # Test all FAQs
 ```
 
 **Manual testing with AWS CLI:**
