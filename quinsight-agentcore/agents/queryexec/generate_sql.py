@@ -413,6 +413,56 @@ async def generate_sql(
     
     semantic_list = "\n".join(semantic_items) if semantic_items else "   - No semantic context"
     
+    # Extract grounding payload components
+    filters = metadata_ctx.get("filters", [])
+    aggregations = metadata_ctx.get("aggregations", [])
+    group_by = metadata_ctx.get("group_by", [])
+    order_by = metadata_ctx.get("order_by", [])
+    limit = metadata_ctx.get("limit")
+    
+    # Format filters
+    filters_text = ""
+    if filters:
+        filters_text = "\nFilters (WHERE conditions):\n"
+        for f in filters:
+            col = f.get("column", "")
+            op = f.get("operator", "=")
+            val = f.get("value", "")
+            if isinstance(val, dict):
+                val_str = json.dumps(val)
+            else:
+                val_str = str(val)
+            filters_text += f"   - {col} {op} {val_str}\n"
+    
+    # Format aggregations
+    agg_text = ""
+    if aggregations:
+        agg_text = "\nAggregations:\n"
+        for agg in aggregations:
+            func = agg.get("function", "")
+            col = agg.get("column", "")
+            agg_text += f"   - {func}({col})\n"
+    
+    # Format group by
+    group_text = ""
+    if group_by:
+        group_text = f"\nGroup By: {', '.join(group_by)}\n"
+    
+    # Format order by
+    order_text = ""
+    if order_by:
+        order_text = "\nOrder By:\n"
+        for order in order_by:
+            if isinstance(order, dict):
+                col = order.get("column", "")
+                direction = order.get("direction", "ASC")
+                order_text += f"   - {col} {direction}\n"
+            else:
+                order_text += f"   - {order}\n"
+    
+    # Format limit
+    limit_text = f"\nLimit: No limit - return all data" if not limit else f"\nLimit: {limit} rows"
+    
     # Build enhanced message with all context for Agent
     # Agent's system prompt contains base instructions, this message adds request-specific context
     if not allowed_tables:
@@ -432,12 +482,12 @@ Allowed Columns:
    - Infer appropriate columns from the question and table context
 
 Semantic Context:
-{semantic_list}
+{semantic_list}{filters_text}{agg_text}{group_text}{order_text}{limit_text}
 
 Constraints:
-   - No row limit - return all data
    - Only SELECT queries allowed
    - Generate SQL that answers the user's question accurately
+   - Use the grounding payload information above to structure the query
 
 Return ONLY the SQL query - no explanations, no markdown, just the SQL statement."""
     else:
@@ -454,12 +504,12 @@ Allowed Columns:
    - See table definitions above
 
 Semantic Context:
-{semantic_list}
+{semantic_list}{filters_text}{agg_text}{group_text}{order_text}{limit_text}
 
 Constraints:
-   - No row limit - return all data
    - Only SELECT queries allowed
    - Only use allowed tables and columns
+   - Use the grounding payload information above to structure the query
 
 Return ONLY the SQL query - no explanations, no markdown, just the SQL statement."""
 

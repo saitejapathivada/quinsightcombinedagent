@@ -146,10 +146,12 @@ try:
     # Parse streaming response
     response_data = None
     raw_lines = []
+    line_count = 0
     for line in response.iter_lines():
         if line:
             line_str = line.decode('utf-8')
             raw_lines.append(line_str)
+            line_count += 1
             if line_str.startswith('data: '):
                 try:
                     response_data = json.loads(line_str[6:])
@@ -163,11 +165,11 @@ try:
     if not response_data:
         if not verbose:
             print()
-        print_error("No data received")
+        print_error(f"No data received (received {line_count} lines)")
         if verbose and raw_lines:
             print(f"\n{Colors.BOLD}Raw response lines received: {len(raw_lines)}{Colors.ENDC}")
-            for i, line in enumerate(raw_lines[:5]):
-                print(f"  Line {i+1}: {line[:100]}")
+            for i, line in enumerate(raw_lines[:10]):
+                print(f"  Line {i+1}: {line[:150]}")
         sys.exit(1)
     
     if not verbose:
