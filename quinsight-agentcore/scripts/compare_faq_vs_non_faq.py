@@ -18,14 +18,22 @@ Usage:
 """
 
 import requests
-from requests_aws4auth import AWS4Auth
 import boto3
 import json
 import sys
 from urllib.parse import quote
 import time
+import uuid
 import difflib
 import re
+from pathlib import Path
+
+# Try to import msal for OAuth
+try:
+    import msal
+    MSAL_AVAILABLE = True
+except ImportError:
+    MSAL_AVAILABLE = False
 
 # Color codes for terminal output
 class Colors:
@@ -158,19 +166,34 @@ def compare_visualizations(faq_viz, non_faq_viz):
     
     return max(0.0, score), "Visualizations present" if not diffs else f"{len(diffs)} differences", diffs
 
-# Check arguments
-if len(sys.argv) < 3:
+# Parse arguments - support optional token as first argument
+args = [arg for arg in sys.argv[1:] if arg not in ['--verbose', '-v']]
+
+if len(args) < 2:
     print(f"{Colors.FAIL}Error: Missing arguments{Colors.ENDC}")
     print(f"\n{Colors.BOLD}Usage:{Colors.ENDC}")
-    print(f"  python {sys.argv[0]} <faq_id> <natural_language_question>")
+    print(f"  python {sys.argv[0]} [token] <faq_id> <natural_language_question>")
     print(f"\n{Colors.BOLD}Examples:{Colors.ENDC}")
     print(f'  python {sys.argv[0]} faq_001 "Revenue this month"')
-    print(f'  python {sys.argv[0]} faq_005 "Revenue past 3 months"')
+    print(f'  python {sys.argv[0]} <token> faq_005 "Revenue past 3 months"')
     print(f'  python {sys.argv[0]} faq_007 "Top 5 clients by revenue last 3 months"')
     sys.exit(1)
 
-faq_id = sys.argv[1]
-nl_question = ' '.join(sys.argv[2:])
+# Check if first arg looks like a JWT token (starts with "eyJ" and is long)
+manual_token = None
+if args[0].startswith("eyJ") and len(args[0]) > 100:
+    # First argument is a token
+    manual_token = args[0]
+    faq_id = args[1] if len(args) > 1 else None
+    nl_question = ' '.join(args[2:]) if len(args) > 2 else ""
+else:
+    # No token provided
+    faq_id = args[0]
+    nl_question = ' '.join(args[1:])
+
+if not faq_id or not nl_question:
+    print(f"{Colors.FAIL}Error: Missing faq_id or question{Colors.ENDC}")
+    sys.exit(1)
 
 print(f"{Colors.HEADER}{Colors.BOLD}")
 print("=" * 80)
@@ -180,18 +203,98 @@ print(Colors.ENDC)
 print(f"\n{Colors.BOLD}FAQ ID:{Colors.ENDC} {faq_id}")
 print(f"{Colors.BOLD}Natural Language Question:{Colors.ENDC} {nl_question}")
 
-# Initialize AWS
-session = boto3.Session()
-credentials = session.get_credentials()
+# Initialize authentication - match test_token.py pattern
 region = 'us-west-2'
 
-auth = AWS4Auth(
-    credentials.access_key,
-    credentials.secret_key,
-    region,
-    'bedrock-agentcore',
-    session_token=credentials.token
-)
+# Get Azure AD config
+config_path = Path(__file__).parent.parent / "env" / "dev.json"
+try:
+    with open(config_path, 'r') as f:
+        config = json.load(f)
+    azure_config = config.get("azure_ad", {"enabled": False, "tenant_id": "", "client_id": ""})
+except Exception:
+    azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
+
+# Get OAuth token if Azure AD enabled, otherwise use AWS SigV4
+auth_token = None
+auth_headers = {}
+auth = None
+
+# If manual token provided, use it directly
+if manual_token:
+    auth_token = manual_token
+    auth_headers = {"Authorization": f"Bearer {auth_token}"}
+    print(f"{Colors.OKCYAN}ℹ Using manually provided OAuth token{Colors.ENDC}")
+elif azure_config.get("enabled", False) and azure_config.get("tenant_id") and azure_config.get("client_id") and MSAL_AVAILABLE:
+    # Azure AD is enabled - get OAuth token
+    try:
+        authority = f"https://login.microsoftonline.com/{azure_config['tenant_id']}"
+        app = msal.PublicClientApplication(
+            client_id=azure_config["client_id"],
+            authority=authority,
+        )
+        scopes = [f"api://{azure_config['client_id']}/Quinstreet.Read"]
+        
+        # Try cached token first
+        accounts = app.get_accounts()
+        if accounts:
+            result = app.acquire_token_silent(scopes, account=accounts[0])
+            if result and "access_token" in result:
+                auth_token = result["access_token"]
+        
+        # If no cached token, use device code flow
+        if not auth_token:
+            print(f"{Colors.OKCYAN}Azure AD authentication required...{Colors.ENDC}")
+            print("=" * 80)
+            flow = app.initiate_device_flow(scopes=scopes)
+            if "user_code" in flow:
+                print(f"\n1. Visit: {flow['verification_uri']}")
+                print(f"2. Enter code: {flow['user_code']}")
+                print("\nWaiting for authentication... (this may take up to 5 minutes)")
+                print("=" * 80)
+                result = app.acquire_token_by_device_flow(flow)
+                if "access_token" in result:
+                    auth_token = result["access_token"]
+                    print(f"{Colors.OKGREEN}✓ Authentication successful! Token acquired.{Colors.ENDC}")
+                else:
+                    error = result.get("error_description", result.get("error", "Unknown error"))
+                    print(f"{Colors.FAIL}✗ Authentication failed: {error}{Colors.ENDC}")
+                    sys.exit(1)
+            else:
+                print(f"{Colors.FAIL}✗ Failed to initiate device flow: {flow.get('error_description', 'Unknown error')}{Colors.ENDC}")
+                sys.exit(1)
+        
+        if auth_token:
+            auth_headers = {"Authorization": f"Bearer {auth_token}"}
+        else:
+            print(f"{Colors.FAIL}✗ Failed to acquire OAuth token{Colors.ENDC}")
+            sys.exit(1)
+    except Exception as e:
+        print(f"{Colors.FAIL}OAuth token acquisition failed: {e}{Colors.ENDC}")
+        if azure_config.get("enabled", False):
+            print(f"{Colors.FAIL}Azure AD is enabled but token acquisition failed. Cannot proceed.{Colors.ENDC}")
+            sys.exit(1)
+        # Fall through to SigV4 only if Azure AD is disabled
+
+# Fallback to AWS SigV4 if OAuth not available (only when Azure AD is disabled)
+if not auth_token and not azure_config.get("enabled", False):
+    try:
+        from requests_aws4auth import AWS4Auth
+        session = boto3.Session()
+        credentials = session.get_credentials()
+        if not credentials:
+            print(f"{Colors.FAIL}No AWS credentials found{Colors.ENDC}")
+            sys.exit(1)
+        auth = AWS4Auth(
+            credentials.access_key,
+            credentials.secret_key,
+            region,
+            'bedrock-agentcore',
+            session_token=credentials.token
+        )
+    except Exception as e:
+        print(f"{Colors.FAIL}Authentication setup failed: {e}{Colors.ENDC}")
+        sys.exit(1)
 
 # Get runtime ARN
 cf_client = boto3.client('cloudformation', region_name=region)
@@ -211,25 +314,37 @@ print("=" * 80)
 print(Colors.ENDC)
 
 faq_payload = {'question_id': faq_id, 'question': None}
-faq_session_id = f"faq-test-{int(time.time())}"
+faq_session_id = f"faq-test-{int(time.time())}"  # Original format that worked
 
 print(f"{Colors.OKCYAN}► Sending FAQ request...{Colors.ENDC}")
 faq_start = time.time()
 
 try:
-    faq_response = requests.post(url, auth=auth, json=faq_payload, 
-                                 headers={'Content-Type': 'application/json', 'X-Session-Id': faq_session_id},
+    # Build headers - original format with OAuth support
+    request_headers = {
+        'Content-Type': 'application/json',
+        'X-Session-Id': faq_session_id  # Original header format that worked
+    }
+    # Add Authorization header if OAuth token available
+    if auth_headers and "Authorization" in auth_headers:
+        request_headers["Authorization"] = auth_headers["Authorization"]
+        auth_for_request = None
+    else:
+        auth_for_request = auth
+    
+    faq_response = requests.post(url, auth=auth_for_request, json=faq_payload, 
+                                 headers=request_headers,
                                  stream=True,
                                  timeout=120)  # 2 minute timeout
     
     print(f"  HTTP Status: {faq_response.status_code}")
-    print(f"  Response Headers: {dict(faq_response.headers)}")
     
     if faq_response.status_code != 200:
         print(f"{Colors.FAIL}✗ FAQ path returned HTTP {faq_response.status_code}{Colors.ENDC}")
         print(f"  Response: {faq_response.text}")
         sys.exit(1)
     
+    # Parse streaming response - original simple format that worked
     faq_data = None
     line_count = 0
     try:
@@ -239,6 +354,7 @@ try:
                 line_str = line.decode('utf-8')
                 if line_str.startswith('data: '):
                     faq_data = json.loads(line_str[6:])
+                    break
     except Exception as stream_error:
         print(f"{Colors.WARNING}⚠ Stream read error: {stream_error}{Colors.ENDC}")
     
@@ -276,15 +392,33 @@ print("=" * 80)
 print(Colors.ENDC)
 
 non_faq_payload = {'question_id': None, 'question': nl_question}
-non_faq_session_id = f"non-faq-test-{int(time.time())}"
+non_faq_session_id = f"non-faq-test-{int(time.time())}"  # Original format that worked
 
 print(f"{Colors.OKCYAN}► Sending natural language question...{Colors.ENDC}")
 non_faq_start = time.time()
 
 try:
-    non_faq_response = requests.post(url, auth=auth, json=non_faq_payload,
-                                     headers={'Content-Type': 'application/json', 'X-Session-Id': non_faq_session_id},
-                                     stream=True)
+    # Build headers - original format with OAuth support
+    request_headers = {
+        'Content-Type': 'application/json',
+        'X-Session-Id': non_faq_session_id  # Original header format that worked
+    }
+    # Add Authorization header if OAuth token available
+    if auth_headers and "Authorization" in auth_headers:
+        request_headers["Authorization"] = auth_headers["Authorization"]
+        auth_for_request = None
+    else:
+        auth_for_request = auth
+    
+    non_faq_response = requests.post(url, auth=auth_for_request, json=non_faq_payload,
+                                     headers=request_headers,
+                                     stream=True,
+                                     timeout=120)
+    
+    if non_faq_response.status_code != 200:
+        print(f"{Colors.FAIL}✗ Non-FAQ path returned HTTP {non_faq_response.status_code}{Colors.ENDC}")
+        print(f"  Response: {non_faq_response.text}")
+        sys.exit(1)
     
     non_faq_data = None
     line_count = 0
@@ -295,6 +429,7 @@ try:
                 line_str = line.decode('utf-8')
                 if line_str.startswith('data: '):
                     non_faq_data = json.loads(line_str[6:])
+                    break
     except Exception as stream_error:
         print(f"{Colors.WARNING}⚠ Stream read error: {stream_error}{Colors.ENDC}")
     
@@ -312,7 +447,7 @@ try:
         non_faq_sql = non_faq_data.get('query', '')
         non_faq_results = []
     else:
-        print(f"{Colors.FAIL}✗ Non-FAQ path failed - no data returned{Colors.ENDC}")
+        print(f"{Colors.FAIL}✗ Non-FAQ path failed - no data returned (received {line_count} lines){Colors.ENDC}")
         sys.exit(1)
         
 except Exception as e:

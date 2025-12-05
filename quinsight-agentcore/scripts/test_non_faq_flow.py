@@ -15,12 +15,19 @@ Usage:
 """
 
 import requests
-from requests_aws4auth import AWS4Auth
 import boto3
 import json
 import sys
 import time
 from urllib.parse import quote
+from pathlib import Path
+
+# Try to import msal for OAuth
+try:
+    import msal
+    MSAL_AVAILABLE = True
+except ImportError:
+    MSAL_AVAILABLE = False
 
 # Color codes
 class Colors:
@@ -47,20 +54,29 @@ def print_step(num, title):
     print(f"STEP {num}: {title}")
     print(f"{'='*80}{Colors.ENDC}")
 
-# Parse arguments
+# Parse arguments - support optional token as first argument
 verbose = '--verbose' in sys.argv or '-v' in sys.argv
 args = [arg for arg in sys.argv[1:] if arg not in ['--verbose', '-v']]
 
 if len(args) < 1:
     print_error("No question provided!")
     print(f"\n{Colors.BOLD}Usage:{Colors.ENDC}")
-    print(f"  python {sys.argv[0]} \"Your question\" [--verbose]")
+    print(f"  python {sys.argv[0]} [token] \"Your question\" [--verbose]")
     print(f"\n{Colors.BOLD}Examples:{Colors.ENDC}")
     print(f"  python {sys.argv[0]} \"Revenue this month\"")
+    print(f"  python {sys.argv[0]} <token> \"Revenue this month\"")
     print(f"  python {sys.argv[0]} \"Top 5 clients by revenue\" --verbose")
     sys.exit(1)
 
-question = ' '.join(args)
+# Check if first arg looks like a JWT token (starts with "eyJ" and is long)
+manual_token = None
+if args[0].startswith("eyJ") and len(args[0]) > 100:
+    # First argument is a token
+    manual_token = args[0]
+    question = ' '.join(args[1:]) if len(args) > 1 else "test"
+else:
+    # No token provided - question is all args
+    question = ' '.join(args)
 
 # Print header
 if not verbose:
@@ -74,22 +90,99 @@ else:
     print(Colors.ENDC)
     print_info(f"Question: {Colors.BOLD}{question}{Colors.ENDC}")
 
-# Initialize AWS
-session = boto3.Session()
-credentials = session.get_credentials()
+# Initialize authentication - match test_token.py pattern
 region = 'us-west-2'
 
-if not credentials:
-    print_error("No AWS credentials found")
-    sys.exit(1)
+# Get Azure AD config
+config_path = Path(__file__).parent.parent / "env" / "dev.json"
+try:
+    with open(config_path, 'r') as f:
+        config = json.load(f)
+    azure_config = config.get("azure_ad", {"enabled": False, "tenant_id": "", "client_id": ""})
+except Exception:
+    azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
 
-auth = AWS4Auth(
-    credentials.access_key,
-    credentials.secret_key,
-    region,
-    'bedrock-agentcore',
-    session_token=credentials.token
-)
+# Get OAuth token if Azure AD enabled, otherwise use AWS SigV4
+auth_token = None
+auth_headers = {}
+auth = None
+
+# If manual token provided, use it directly
+if manual_token:
+    auth_token = manual_token
+    auth_headers = {"Authorization": f"Bearer {auth_token}"}
+    if verbose:
+        print_info("Using manually provided OAuth token")
+elif azure_config.get("enabled", False) and azure_config.get("tenant_id") and azure_config.get("client_id") and MSAL_AVAILABLE:
+    # Azure AD is enabled - get OAuth token
+    try:
+        authority = f"https://login.microsoftonline.com/{azure_config['tenant_id']}"
+        app = msal.PublicClientApplication(
+            client_id=azure_config["client_id"],
+            authority=authority,
+        )
+        scopes = [f"api://{azure_config['client_id']}/Quinstreet.Read"]
+        
+        # Try cached token first
+        accounts = app.get_accounts()
+        if accounts:
+            result = app.acquire_token_silent(scopes, account=accounts[0])
+            if result and "access_token" in result:
+                auth_token = result["access_token"]
+        
+        # If no cached token, use device code flow
+        if not auth_token:
+            print_info("Azure AD authentication required...")
+            print("=" * 80)
+            flow = app.initiate_device_flow(scopes=scopes)
+            if "user_code" in flow:
+                print(f"\n1. Visit: {flow['verification_uri']}")
+                print(f"2. Enter code: {flow['user_code']}")
+                print("\nWaiting for authentication... (this may take up to 5 minutes)")
+                print("=" * 80)
+                result = app.acquire_token_by_device_flow(flow)
+                if "access_token" in result:
+                    auth_token = result["access_token"]
+                    print_success("✓ Authentication successful! Token acquired.")
+                else:
+                    error = result.get("error_description", result.get("error", "Unknown error"))
+                    print_error(f"✗ Authentication failed: {error}")
+                    sys.exit(1)
+            else:
+                print_error(f"✗ Failed to initiate device flow: {flow.get('error_description', 'Unknown error')}")
+                sys.exit(1)
+        
+        if auth_token:
+            auth_headers = {"Authorization": f"Bearer {auth_token}"}
+        else:
+            print_error("✗ Failed to acquire OAuth token")
+            sys.exit(1)
+    except Exception as e:
+        print_error(f"OAuth token acquisition failed: {e}")
+        if azure_config.get("enabled", False):
+            print_error("Azure AD is enabled but token acquisition failed. Cannot proceed.")
+            sys.exit(1)
+        # Fall through to SigV4 only if Azure AD is disabled
+
+# Fallback to AWS SigV4 if OAuth not available (only when Azure AD is disabled)
+if not auth_token and not azure_config.get("enabled", False):
+    try:
+        from requests_aws4auth import AWS4Auth
+        session = boto3.Session()
+        credentials = session.get_credentials()
+        if not credentials:
+            print_error("No AWS credentials found")
+            sys.exit(1)
+        auth = AWS4Auth(
+            credentials.access_key,
+            credentials.secret_key,
+            region,
+            'bedrock-agentcore',
+            session_token=credentials.token
+        )
+    except Exception as e:
+        print_error(f"Authentication setup failed: {e}")
+        sys.exit(1)
 
 # Get Supervisor endpoint
 try:
@@ -119,7 +212,7 @@ payload = {
     'question': question
 }
 
-session_id = f"test-session-{int(time.time())}"
+session_id = f"test-session-{int(time.time())}"  # Original format that worked
 total_start_time = time.time()
 
 try:
@@ -129,14 +222,25 @@ try:
     
     start_time = time.time()
     
+    # Build headers - original format with OAuth support
+    request_headers = {
+        'Content-Type': 'application/json',
+        'X-Session-Id': session_id  # Original header format that worked
+    }
+    # Add Authorization header if OAuth token available
+    if auth_headers and "Authorization" in auth_headers:
+        request_headers["Authorization"] = auth_headers["Authorization"]
+        # When using OAuth, don't use auth parameter
+        auth_for_request = None
+    else:
+        # When using SigV4, use auth parameter
+        auth_for_request = auth
+    
     response = requests.post(
         supervisor_url,
-        auth=auth,
+        auth=auth_for_request,  # None for OAuth, AWS4Auth for SigV4
         json=payload,
-        headers={
-            'Content-Type': 'application/json',
-            'X-Session-Id': session_id
-        },
+        headers=request_headers,
         stream=True,
         timeout=120
     )
@@ -146,13 +250,16 @@ try:
         print(response.text)
         sys.exit(1)
     
-    # Parse streaming response
+    # Parse streaming response - original simple format that worked
     response_data = None
     for line in response.iter_lines():
         if line:
             line_str = line.decode('utf-8')
             if line_str.startswith('data: '):
                 response_data = json.loads(line_str[6:])
+                break
+    
+    elapsed_time = time.time() - start_time
     
     elapsed_time = time.time() - start_time
     

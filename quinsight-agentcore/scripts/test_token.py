@@ -4,29 +4,106 @@ import time
 import uuid
 import urllib.parse
 import json
+from pathlib import Path
 
+# Try to import msal for OAuth
+try:
+    import msal
+    MSAL_AVAILABLE = True
+except ImportError:
+    MSAL_AVAILABLE = False
+
+# Parse arguments - token is optional now
 if len(sys.argv) < 2:
-    print("Usage: python test_token.py <access-token> [question_id or question]")
+    print("Usage: python test_token.py [access-token] [question_id or question]")
     print("\nExamples:")
-    print("  python test_token.py <token> faq_001")
-    print("  python test_token.py <token> \"Show me top 10 vendors\"")
+    print("  python test_token.py faq_001                    # Auto-get token")
+    print("  python test_token.py <token> faq_001            # Use provided token")
+    print("  python test_token.py \"Show me top 10 vendors\"  # Auto-get token")
+    print("  python test_token.py <token> \"Show me top 10 vendors\"  # Use provided token")
     sys.exit(1)
 
-token = sys.argv[1].strip()
+# Check if first arg looks like a token (JWT format) or is a question/faq_id
+first_arg = sys.argv[1].strip()
+if first_arg.startswith("eyJ") and len(first_arg) > 100:
+    # Looks like a JWT token
+    token = first_arg
+    question_arg_idx = 2
+else:
+    # No token provided - auto-get it
+    token = None
+    question_arg_idx = 1
+
 runtime_arn = "arn:aws:bedrock-agentcore:us-west-2:635442761850:runtime/quinstreet_supervisor-CsMGXK5qRI"
 region = "us-west-2"
 
-# Build payload - if second arg starts with "faq_", treat as question_id
-if len(sys.argv) > 2:
-    second_arg = sys.argv[2]
-    if second_arg.startswith("faq_"):
-        payload = {"question_id": second_arg, "question": None}
+# Auto-get token if not provided
+if not token:
+    print("=" * 80)
+    print("AUTO-ACQUIRING OAUTH TOKEN")
+    print("=" * 80)
+    
+    # Get Azure AD config
+    config_path = Path(__file__).parent.parent / "env" / "dev.json"
+    try:
+        with open(config_path, 'r') as f:
+            config = json.load(f)
+        azure_config = config.get("azure_ad", {"enabled": False, "tenant_id": "", "client_id": ""})
+    except Exception:
+        azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
+    
+    if azure_config.get("enabled", False) and azure_config.get("tenant_id") and azure_config.get("client_id") and MSAL_AVAILABLE:
+        try:
+            authority = f"https://login.microsoftonline.com/{azure_config['tenant_id']}"
+            app = msal.PublicClientApplication(
+                client_id=azure_config["client_id"],
+                authority=authority,
+            )
+            scopes = [f"api://{azure_config['client_id']}/Quinstreet.Read"]
+            
+            # Try cached token first
+            accounts = app.get_accounts()
+            if accounts:
+                result = app.acquire_token_silent(scopes, account=accounts[0])
+                if result and "access_token" in result:
+                    token = result["access_token"]
+                    print("✓ Using cached OAuth token")
+            
+            # If no cached token, use device code flow
+            if not token:
+                print("\nAzure AD authentication required...")
+                flow = app.initiate_device_flow(scopes=scopes)
+                if "user_code" in flow:
+                    print(f"Visit: {flow['verification_uri']}")
+                    print(f"Enter code: {flow['user_code']}")
+                    result = app.acquire_token_by_device_flow(flow)
+                    if "access_token" in result:
+                        token = result["access_token"]
+                        print("✓ OAuth token acquired")
+        except Exception as e:
+            print(f"✗ OAuth token acquisition failed: {e}")
+            print("Please provide token manually or check Azure AD configuration")
+            sys.exit(1)
+    else:
+        print("✗ Azure AD not enabled or msal not available")
+        print("Please provide token manually as first argument")
+        sys.exit(1)
+    
+    if not token:
+        print("✗ Failed to acquire OAuth token")
+        sys.exit(1)
+
+# Build payload - check question_arg_idx
+if len(sys.argv) > question_arg_idx:
+    question_arg = sys.argv[question_arg_idx]
+    if question_arg.startswith("faq_"):
+        payload = {"question_id": question_arg, "question": None}
         test_type = "FAQ"
     else:
-        payload = {"question": second_arg}
+        payload = {"question_id": None, "question": question_arg}
         test_type = "Natural Language"
 else:
-    payload = {"question": "test"}
+    payload = {"question_id": None, "question": "test"}
     test_type = "Default"
 
 # Generate a session ID that's at least 33 characters (AWS requirement)
@@ -34,10 +111,11 @@ session_id = f"test-session-{int(time.time())}-{uuid.uuid4().hex[:16]}"
 
 url = f"https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{urllib.parse.quote(runtime_arn, safe='')}/invocations?qualifier=DEFAULT"
 
-print("=" * 80)
+print("\n" + "=" * 80)
 print("AZURE AD AUTHORIZATION TEST")
 print("=" * 80)
 print(f"\nTest Type: {test_type}")
+print(f"Token Source: {'Manual' if question_arg_idx == 2 else 'Auto-acquired'}")
 print(f"Payload: {json.dumps(payload, indent=2)}")
 print(f"\nEndpoint: {url}")
 

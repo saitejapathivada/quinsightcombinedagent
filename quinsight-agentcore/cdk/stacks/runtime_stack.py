@@ -78,6 +78,7 @@ class AgentCoreRuntimeStack(Stack):
         azure_ad_config = config.get("azure_ad", {})
         
         # Azure AD configuration for JWT authentication
+        # OAuth is enabled when "enabled": true in env/dev.json (currently enabled)
         azure_ad_enabled = azure_ad_config.get("enabled", False)
         azure_tenant_id = azure_ad_config.get("tenant_id", "")
         azure_client_id = azure_ad_config.get("client_id", "")

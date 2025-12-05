@@ -81,22 +81,11 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         # Get max_rows (optional, default None means no limit)
         max_rows = event.get("max_rows", None)
         
-        # Validate SQL query (basic check - should be SELECT only)
-        sql_upper = sql_query.strip().upper()
-        if not sql_upper.startswith("SELECT"):
-            return {
-                "status": "FAILED",
-                "rows_returned": 0,
-                "columns": [],
-                "data": [],
-                "error": "Only SELECT queries are allowed"
-            }
+        # No validation needed - authorization already done by authorize_sql.py
+        # This Lambda only executes pre-authorized queries
         
-        # No result truncation - return all data from Redshift
-        # SQL query handles LIMIT clause if needed (for Top N queries only)
-        
-        logger.info(f"Executing SQL query (no row limit - returning all data)")
-        logger.debug(f"SQL query: {sql_query}")  # Log complete SQL query
+        logger.info(f"Executing authorized SQL query")
+        logger.debug(f"SQL query: {sql_query}")
         
         # Execute query using shared Redshift module
         results = execute_query(sql_query)

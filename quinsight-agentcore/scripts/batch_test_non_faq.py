@@ -11,12 +11,20 @@ Usage:
 """
 
 import requests
-from requests_aws4auth import AWS4Auth
 import boto3
 import json
 import sys
 import time
+import uuid
 from urllib.parse import quote
+from pathlib import Path
+
+# Try to import msal for OAuth
+try:
+    import msal
+    MSAL_AVAILABLE = True
+except ImportError:
+    MSAL_AVAILABLE = False
 
 # Color codes for terminal output
 class Colors:
@@ -73,18 +81,76 @@ print_header("=" * 80)
 print_info(f"Testing {len(TEST_QUESTIONS)} questions")
 print_info("Region: us-west-2")
 
-# Initialize AWS
-session = boto3.Session()
-credentials = session.get_credentials()
+# Initialize authentication - match test_token.py pattern
 region = 'us-west-2'
 
-auth = AWS4Auth(
-    credentials.access_key,
-    credentials.secret_key,
-    region,
-    'bedrock-agentcore',
-    session_token=credentials.token
-)
+# Get Azure AD config
+config_path = Path(__file__).parent.parent / "env" / "dev.json"
+try:
+    with open(config_path, 'r') as f:
+        config = json.load(f)
+    azure_config = config.get("azure_ad", {"enabled": False, "tenant_id": "", "client_id": ""})
+except Exception:
+    azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
+
+# Get OAuth token if Azure AD enabled, otherwise use AWS SigV4
+auth_token = None
+auth_headers = {}
+auth = None
+
+if azure_config.get("enabled", False) and azure_config.get("tenant_id") and azure_config.get("client_id") and MSAL_AVAILABLE:
+    # Azure AD is enabled - get OAuth token
+    try:
+        authority = f"https://login.microsoftonline.com/{azure_config['tenant_id']}"
+        app = msal.PublicClientApplication(
+            client_id=azure_config["client_id"],
+            authority=authority,
+        )
+        scopes = [f"api://{azure_config['client_id']}/Quinstreet.Read"]
+        
+        # Try cached token first
+        accounts = app.get_accounts()
+        if accounts:
+            result = app.acquire_token_silent(scopes, account=accounts[0])
+            if result and "access_token" in result:
+                auth_token = result["access_token"]
+        
+        # If no cached token, use device code flow
+        if not auth_token:
+            print_info("Azure AD authentication required...")
+            flow = app.initiate_device_flow(scopes=scopes)
+            if "user_code" in flow:
+                print(f"Visit: {flow['verification_uri']}")
+                print(f"Enter code: {flow['user_code']}")
+                result = app.acquire_token_by_device_flow(flow)
+                if "access_token" in result:
+                    auth_token = result["access_token"]
+        
+        if auth_token:
+            auth_headers = {"Authorization": f"Bearer {auth_token}"}
+    except Exception as e:
+        print_error(f"OAuth token acquisition failed: {e}, falling back to AWS SigV4")
+        # Fall through to SigV4
+
+# Fallback to AWS SigV4 if OAuth not available
+if not auth_token:
+    try:
+        from requests_aws4auth import AWS4Auth
+        session = boto3.Session()
+        credentials = session.get_credentials()
+        if not credentials:
+            print_error("No AWS credentials found")
+            sys.exit(1)
+        auth = AWS4Auth(
+            credentials.access_key,
+            credentials.secret_key,
+            region,
+            'bedrock-agentcore',
+            session_token=credentials.token
+        )
+    except Exception as e:
+        print_error(f"Authentication setup failed: {e}")
+        sys.exit(1)
 
 # Get runtime ARN
 print_info("Locating Supervisor Agent endpoint...")
@@ -115,19 +181,28 @@ for idx, question in enumerate(TEST_QUESTIONS, 1):
     print(f"\n{Colors.BOLD}[{idx}/{len(TEST_QUESTIONS)}] Testing: {question}{Colors.ENDC}")
     
     payload = {'question_id': None, 'question': question}
-    session_id = f"batch-test-{int(time.time())}-{idx}"
+    session_id = f"batch-test-{int(time.time())}-{idx}"  # Original format that worked
     
     start_time = time.time()
     
     try:
+        # Build headers - original format with OAuth support
+        request_headers = {
+            'Content-Type': 'application/json',
+            'X-Session-Id': session_id  # Original header format that worked
+        }
+        # Add Authorization header if OAuth token available
+        if auth_headers and "Authorization" in auth_headers:
+            request_headers["Authorization"] = auth_headers["Authorization"]
+            auth_for_request = None
+        else:
+            auth_for_request = auth
+        
         response = requests.post(
             url, 
-            auth=auth, 
+            auth=auth_for_request,  # None for OAuth, AWS4Auth for SigV4
             json=payload,
-            headers={
-                'Content-Type': 'application/json',
-                'X-Session-Id': session_id
-            },
+            headers=request_headers,
             stream=True,
             timeout=120
         )
@@ -143,13 +218,14 @@ for idx, question in enumerate(TEST_QUESTIONS, 1):
             failed += 1
             continue
         
-        # Parse SSE stream
+        # Parse streaming response - original simple format that worked
         response_data = None
         for line in response.iter_lines():
             if line:
                 line_str = line.decode('utf-8')
                 if line_str.startswith('data: '):
                     response_data = json.loads(line_str[6:])
+                    break
         
         duration = time.time() - start_time
         

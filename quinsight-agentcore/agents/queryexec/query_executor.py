@@ -198,6 +198,7 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
         # Step 3: Execute SQL (if authorized)
         logger.info(f"Step 3: Execute SQL (authorized={authorized})")
         exec_start = time.time()
+        execution_error = None  # Store execution error message for response
         
         if authorized:
             # Execute query via Lambda (shared service for Redshift queries)
@@ -231,8 +232,8 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
                 if status == "SUCCESS":
                     logger.info("Query executed successfully via Lambda, returned %d rows", row_count)
                 else:
-                    error_msg = lambda_result.get("error", "Unknown error from Lambda")
-                    logger.error("Lambda execution failed: %s", error_msg)
+                    execution_error = lambda_result.get("error", "Unknown error from Lambda")
+                    logger.error("Lambda execution failed: %s", execution_error)
                     status = "FAILED"
                     rows = []
                     columns = []
@@ -242,8 +243,8 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
             except RuntimeError as e:
                 # Lambda invocation or execution error
                 exec_time = time.time() - exec_start
-                error_msg = str(e)
-                logger.error("Query execution error via Lambda: %s", error_msg, exc_info=True)
+                execution_error = str(e)
+                logger.error("Query execution error via Lambda: %s", execution_error, exc_info=True)
                 status = "FAILED"
                 rows = []
                 columns = []
@@ -253,8 +254,8 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
             except Exception as e:
                 # Unexpected error during query execution
                 exec_time = time.time() - exec_start
-                error_msg = f"Unexpected error executing query via Lambda: {str(e)}"
-                logger.error(error_msg, exc_info=True)
+                execution_error = f"Unexpected error executing query via Lambda: {str(e)}"
+                logger.error(execution_error, exc_info=True)
                 status = "FAILED"
                 rows = []
                 columns = []
@@ -274,15 +275,24 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
         
         # Build structured output response matching expected format
         # This format is consumed by tool.py and formatted for Supervisor Agent
+        result_dict = {
+            "status": status,
+            "user_question": payload.get("user_question", ""),
+            "rows_returned": row_count,
+            "total_time_seconds": round(total_time, 2),
+            "authorized": authorized,
+            "authorization_message": auth_message if not authorized else "Query authorized"
+        }
+        
+        # Add error field if execution failed (not authorization failure)
+        if status == "FAILED" and execution_error:
+            result_dict["error"] = execution_error
+        elif status == "UNAUTHORIZED":
+            # For unauthorized queries, use authorization_message as error
+            result_dict["error"] = auth_message
+        
         output = {
-            "result": {
-                "status": status,
-                "user_question": payload.get("user_question", ""),
-                "rows_returned": row_count,
-                "total_time_seconds": round(total_time, 2),
-                "authorized": authorized,
-                "authorization_message": auth_message if not authorized else "Query authorized"
-            },
+            "result": result_dict,
             "generated_sql": {
                 "query": sql_query,
                 "tables_used": tables_used

@@ -670,8 +670,14 @@ async def handler(payload: Dict[str, Any]):
                                     status = query_exec_result.get("status", "UNKNOWN")
                                     if status != "SUCCESS":
                                         # Query execution failed or was unauthorized
-                                        # Extract error message from response (may be in error or authorization_message field)
-                                        error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query execution failed")
+                                        # Extract error message: prefer error field, fallback to authorization_message only for UNAUTHORIZED
+                                        if status == "UNAUTHORIZED":
+                                            # For unauthorized queries, use authorization_message
+                                            error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query not authorized")
+                                        else:
+                                            # For execution failures, use error field (should be present)
+                                            error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query execution failed")
+                                        
                                         logger.error(f"QueryExec agent returned error: id={request_id}, status={status}, error={error_msg}")
                                         result = {
                                             "query": query_exec_result.get("query"),
