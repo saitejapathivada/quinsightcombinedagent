@@ -13,7 +13,7 @@ Architecture:
 Expected input (from QueryExec Agent):
     {
         "sql_query": "SELECT ...",
-        "max_rows": 5000  # Optional, default 5000
+        "max_rows": null  # Optional, null means no limit (returns all data)
     }
 
 Returns:
@@ -54,7 +54,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     Args:
         event: Dictionary containing:
             - sql_query (required): SQL query string to execute
-            - max_rows (optional): Maximum number of rows to return (default: 5000)
+            - max_rows (optional): Maximum number of rows to return (default: None - no limit)
         
         context: Lambda context object (unused)
     
@@ -78,8 +78,8 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "error": "Missing required parameter: sql_query"
             }
         
-        # Get max_rows (optional, default 5000)
-        max_rows = event.get("max_rows", 5000)
+        # Get max_rows (optional, default None means no limit)
+        max_rows = event.get("max_rows", None)
         
         # Validate SQL query (basic check - should be SELECT only)
         sql_upper = sql_query.strip().upper()
@@ -92,12 +92,11 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "error": "Only SELECT queries are allowed"
             }
         
-        # Note: We don't modify the SQL query here - the query should already have LIMIT
-        # if needed. The max_rows parameter is used for result truncation only.
-        # This prevents issues with complex queries that might already have LIMIT clauses.
+        # No result truncation - return all data from Redshift
+        # SQL query handles LIMIT clause if needed (for Top N queries only)
         
-        logger.info(f"Executing SQL query (max_rows={max_rows})")
-        logger.debug(f"SQL query: {sql_query[:200]}...")  # Log first 200 chars
+        logger.info(f"Executing SQL query (no row limit - returning all data)")
+        logger.debug(f"SQL query: {sql_query}")  # Log complete SQL query
         
         # Execute query using shared Redshift module
         results = execute_query(sql_query)
@@ -105,11 +104,8 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         # Extract columns from first row if results exist
         columns = list(results[0].keys()) if results else []
         
-        # Limit results if needed (execute_query might return more than max_rows)
+        # Return all results - no truncation
         original_count = len(results)
-        if max_rows and len(results) > max_rows:
-            results = results[:max_rows]
-            logger.warning(f"Results truncated to {max_rows} rows (query returned {original_count} rows)")
         
         logger.info(f"Query executed successfully, returned {len(results)} rows")
         

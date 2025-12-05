@@ -57,8 +57,8 @@ PERFORMANCE OPTIMIZATIONS:
 - Lazy initialization of AWS clients (Lambda, DynamoDB)
 - Singleton pattern for agent instances (Metadata, QueryExec, Viz)
 - Cached prompts and configurations
-- Truncated visualization_data (15 rows) for Viz Agent to avoid token limits
-- Full data returned to client in final response
+- Direct agent invocation (no LLM tool selection overhead)
+- Complete data flow with no artificial limits
 
 Version: 1.3.0 - Complete Non-FAQ Path Implementation
 """
@@ -86,9 +86,8 @@ except ImportError as e:
     logging.warning(f"Failed to import visualization_agent_tool: {e}")
     visualization_agent_tool = None
 
-# Query Execution Agent Tool: Generates SQL from natural language, performs authorization,
-# and executes queries on Redshift via shared Lambda function. Implements hybrid authorization
-# (Python rules + LLM semantic validation).
+# Query Execution Agent Tool: Generates SQL from grounding payloads, performs LLM-based
+# semantic authorization, and executes queries on Redshift via Lambda function.
 try:
     from agents.queryexec import query_exec_agent_tool
 except ImportError as e:
@@ -332,21 +331,14 @@ else:
     logger.warning("Metadata agent tool not available - supervisor will not be able to process natural language questions")
 
 # Initialize BedrockModel and Supervisor Agent
-# Model ID is loaded from configuration file (env/dev.json) to support environment-specific model selection
-# This allows different models for dev/staging/prod without code changes
-_config_path = Path(__file__).parent.parent.parent / 'env' / 'dev.json'
-model_id = "anthropic.claude-3-sonnet-20240229-v1:0"  # Default fallback model
-
+# Model ID is loaded from centralized config (shared/model_config.json)
 try:
-    if _config_path.exists():
-        with open(_config_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
-            model_id = config.get("bedrock_model_id", model_id)
-            logger.info(f"Loaded model ID from config: {model_id}")
-    else:
-        logger.warning(f"Config file not found at {_config_path}, using default model ID: {model_id}")
+    from shared.model_config import get_supervisor_model
+    model_id = get_supervisor_model()
+    logger.info(f"Loaded Supervisor model from config: {model_id}")
 except Exception as e:
-    logger.warning(f"Failed to load config, using default model ID: {model_id}, error: {str(e)}")
+    logger.warning(f"Failed to load model config: {e}, using fallback")
+    model_id = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-3-5-sonnet-20241022-v2:0")
 
 # Log model ID prominently for deployment verification and debugging
 # This helps verify the correct model is being used in production
@@ -533,15 +525,11 @@ async def handler(payload: Dict[str, Any]):
                             }
                             
                             # Log agent thinking content to CloudWatch for analysis and debugging
-                            # Thinking content is truncated to 20,000 characters to avoid log overflow
+                            # No truncation - log complete thinking for full transparency
                             if agent_thinking:
                                 try:
-                                    # Truncate very long thinking content to avoid CloudWatch log overflow
-                                    # Full thinking is valuable for analysis but can be extremely long
+                                    # Log complete thinking content for analysis
                                     thinking_for_log = agent_thinking
-                                    if len(agent_thinking) > 20000:
-                                        thinking_for_log = agent_thinking[:20000] + "... [truncated]"
-                                        logger.debug(f"Thinking content truncated for logging (original length: {len(agent_thinking)})")
                                     
                                     # Create structured log entry for CloudWatch
                                     # This enables easy filtering and analysis of agent reasoning patterns
@@ -564,7 +552,7 @@ async def handler(payload: Dict[str, Any]):
                                     logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
                             # Note: agent_thinking is logged to CloudWatch but NOT included in JSON response to client
                         except (json.JSONDecodeError, ValueError, TypeError) as e:
-                            logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_preview={str(viz_response_str)[:200] if viz_response_str else 'None'}")
+                            logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
                             # Fallback to basic response
                             result = {
                                 "query": sql_query,
@@ -599,7 +587,7 @@ async def handler(payload: Dict[str, Any]):
             # Non-FAQ Path - Natural language query with complete execution flow
             # This path implements the full agent orchestration: Metadata → QueryExec → Lambda → Viz
             # Flow: Supervisor → Metadata Agent → Grounding Payload → QueryExec Agent → Lambda → Redshift → Viz Agent → Response
-            logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question[:50]}...'")
+            logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
             
             try:
                 # Step 1: Validate metadata agent tool availability
@@ -696,12 +684,9 @@ async def handler(payload: Dict[str, Any]):
                                         # QueryExec succeeded - extract SQL query and results
                                         sql_query = query_exec_result.get("query", "")
                                         
-                                        # Extract data arrays
-                                        # full_data: Complete dataset for final client response
-                                        # visualization_data: Truncated dataset (max 10 rows) for Viz Agent to avoid token limits
-                                        # The Viz Agent receives truncated data but client gets full dataset
+                                        # Extract complete data arrays for visualization and response
                                         full_data = query_exec_result.get("data", [])
-                                        visualization_data = query_exec_result.get("visualization_data", full_data[:10] if len(full_data) > 10 else full_data)
+                                        visualization_data = query_exec_result.get("visualization_data", full_data)
                                         columns = query_exec_result.get("columns", [])
                                         row_count = len(full_data)
                                         
@@ -715,13 +700,11 @@ async def handler(payload: Dict[str, Any]):
                                                 viz_start = time.time()
                                                 logger.info(f"Generating visualization: id={request_id}, viz_rows={len(visualization_data)}, total_rows={row_count}")
                                                 
-                                                # Call visualization agent tool with SQL query and truncated results
-                                                # Truncation to 15 rows prevents token limit issues when passing large datasets to Viz Agent
-                                                # The Viz Agent receives visualization_data (truncated) but client gets full_data in final response
+                                                # Call visualization agent with complete query results
                                                 metadata = {"source": "non_faq_path", "request_id": request_id}
                                                 viz_response_str = visualization_agent_tool(
                                                     sql_query=sql_query,
-                                                    results=visualization_data,  # Truncated data (max 15 rows) to avoid token limits
+                                                    results=visualization_data,  # Complete dataset
                                                     metadata=metadata
                                                 )
                                                 
@@ -747,24 +730,19 @@ async def handler(payload: Dict[str, Any]):
                                                     # agent_thinking contains reasoning but is not included in JSON response
                                                     agent_thinking = viz_response.get("agent_thinking")
                                                     
-                                                    # Build final response without agent_thinking field
-                                                    # Client receives: {query, data (full), visualization}
+                                                    # Build final response with complete data
                                                     result = {
                                                         "query": viz_response.get("query", sql_query),
-                                                        "data": full_data,  # Use full dataset in final response, not truncated visualization_data
+                                                        "data": full_data,
                                                         "visualization": viz_obj
                                                     }
                                                     
                                                     # Log agent thinking content to CloudWatch for analysis
-                                                    # Thinking content is truncated to 20,000 characters to avoid log overflow
+                                                    # No truncation - log complete thinking for full transparency
                                                     if agent_thinking:
                                                         try:
-                                                            # Truncate very long thinking content to avoid CloudWatch log overflow
-                                                            # Full thinking is valuable for analysis but can be extremely long
+                                                            # Log complete thinking content for analysis
                                                             thinking_for_log = agent_thinking
-                                                            if len(agent_thinking) > 20000:
-                                                                thinking_for_log = agent_thinking[:20000] + "... [truncated]"
-                                                                logger.debug(f"Thinking content truncated for logging (original length: {len(agent_thinking)})")
                                                             
                                                             # Create structured log entry for CloudWatch analysis
                                                             # This enables easy filtering and analysis of agent reasoning patterns
@@ -772,7 +750,7 @@ async def handler(payload: Dict[str, Any]):
                                                                 "event_type": "supervisor_received_thinking",
                                                                 "timestamp": time.time(),
                                                                 "request_id": request_id,
-                                                                "question": question[:100] if question else None,
+                                                                "question": question,
                                                                 "thinking": thinking_for_log,
                                                                 "thinking_length": len(agent_thinking)
                                                             }
@@ -787,7 +765,7 @@ async def handler(payload: Dict[str, Any]):
                                                     # Note: agent_thinking is logged to CloudWatch but NOT included in JSON response to client
                                                         
                                                 except (json.JSONDecodeError, ValueError, TypeError) as e:
-                                                    logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_preview={str(viz_response_str)[:200] if viz_response_str else 'None'}")
+                                                    logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
                                                     # Fallback to basic response without visualization
                                                     result = {
                                                         "query": sql_query,
@@ -821,7 +799,7 @@ async def handler(payload: Dict[str, Any]):
                                         "data": [],
                                         "grounding_payload": grounding_payload,
                                         "error": f"Failed to parse QueryExec response: {str(e)}",
-                                        "raw_response": query_exec_result_json[:500] if len(query_exec_result_json) > 500 else query_exec_result_json
+                                        "raw_response": query_exec_result_json
                                     }
                             
                             except Exception as e:
@@ -855,7 +833,7 @@ async def handler(payload: Dict[str, Any]):
                         "data": [],
                         "grounding_payload": None,
                         "error": f"Failed to parse grounding payload: {str(e)}",
-                        "raw_payload": grounding_payload_json[:500] if len(grounding_payload_json) > 500 else grounding_payload_json
+                        "raw_payload": grounding_payload_json
                     }
                 
             except Exception as e:

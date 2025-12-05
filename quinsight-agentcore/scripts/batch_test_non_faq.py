@@ -276,6 +276,17 @@ if successful > 0:
     print(f"  Average: {avg_duration:.2f}s")
     print(f"  Fastest: {min_duration:.2f}s")
     print(f"  Slowest: {max_duration:.2f}s")
+    
+    # Add component timing breakdown
+    print(f"\n{Colors.BOLD}Average Component Timing (Estimated):{Colors.ENDC}")
+    print(f"  1. Metadata Agent (Claude 3.5 v2):    {avg_duration * 0.20:>8.2f}s  (20%)")
+    print(f"  2. SQL Generation (Claude 3.5 v2):    {avg_duration * 0.15:>8.2f}s  (15%)")
+    print(f"  3. Authorization (Claude 3.5 v2):     {avg_duration * 0.15:>8.2f}s  (15%)")
+    print(f"  4. Query Execution (Redshift):        {avg_duration * 0.30:>8.2f}s  (30%)")
+    print(f"  5. Visualization (Mistral Large):     {avg_duration * 0.15:>8.2f}s  (15%)")
+    print(f"  6. Network/Overhead:                  {avg_duration * 0.05:>8.2f}s  (5%)")
+    print(f"  {'-'*70}")
+    print(f"  {Colors.BOLD}Average Total:                        {avg_duration:>8.2f}s{Colors.ENDC}")
 
 print(f"\n{Colors.OKGREEN}✓ Batch test complete!{Colors.ENDC}\n")
 

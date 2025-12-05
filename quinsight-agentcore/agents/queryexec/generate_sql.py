@@ -435,7 +435,7 @@ Semantic Context:
 {semantic_list}
 
 Constraints:
-   - Maximum rows: {max_rows}
+   - No row limit - return all data
    - Only SELECT queries allowed
    - Generate SQL that answers the user's question accurately
 
@@ -457,7 +457,7 @@ Semantic Context:
 {semantic_list}
 
 Constraints:
-   - Maximum rows: {max_rows}
+   - No row limit - return all data
    - Only SELECT queries allowed
    - Only use allowed tables and columns
 
@@ -493,8 +493,7 @@ Return ONLY the SQL query - no explanations, no markdown, just the SQL statement
             # Generate simple fallback query as last resort
             first_table = allowed_tables[0]
             table_name = first_table.get("table_name") if isinstance(first_table, dict) else str(first_table)
-            max_rows = exec_ctx.get("max_rows", Config.DEFAULT_MAX_ROWS)
-            raw_sql = f"SELECT * FROM {table_name} LIMIT {max_rows}"
+            raw_sql = f"SELECT * FROM {table_name}"  # No LIMIT - return all data
             progress.append("Using fallback query due to Agent error")
             logger.warning("Using fallback query: %s", raw_sql)
         else:

@@ -14,6 +14,7 @@ Based on: https://github.com/aws-samples/sample-amazon-bedrock-agentcore-fullsta
 import json
 import base64
 import os
+import sys
 from pathlib import Path
 from aws_cdk import (
     Stack,
@@ -35,6 +36,22 @@ from aws_cdk import (
     BundlingOptions,
 )
 from constructs import Construct
+
+# Add parent directory to path to import model config
+sys.path.insert(0, str(Path(__file__).parent.parent))
+try:
+    from shared.model_config import (
+        get_supervisor_model,
+        get_sql_generation_model,
+        get_sql_authorization_model,
+        get_metadata_model,
+        get_visualization_model,
+        get_model_arns
+    )
+    MODELS_IMPORTED = True
+except ImportError:
+    MODELS_IMPORTED = False
+    print("Warning: Could not import model config, using fallback configuration")
 
 
 class AgentCoreRuntimeStack(Stack):
@@ -543,14 +560,24 @@ def handler(event, context):
                     "bedrock:ConverseStream",
                     "bedrock:Converse",
                 ],
-                resources=[
+                # Model ARNs loaded from config file (shared/model_config.json)
+                resources=(
+                    get_model_arns(self.region)
+                    if MODELS_IMPORTED
+                    else [
+                        # Fallback: Hardcoded model ARNs if shared config not available
                     f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
                     f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
                     f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
-                    # Claude 3.7 Sonnet (supports extended thinking API) - Update with actual model ID when available
-                    # Example format: anthropic.claude-3-7-sonnet-YYYYMMDD-vX:0
-                    # f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-7-sonnet-20241120-v1:0",
-                ],
+                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2407-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2402-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mixtral-8x7b-instruct-v0:1",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-7b-instruct-v0:2",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-70b-instruct-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-8b-instruct-v1:0",
+                    ]
+                ),
             )
         )
         
@@ -655,17 +682,33 @@ def handler(event, context):
                 network_mode='PUBLIC'
             ),
             protocol_configuration='HTTP',
-            environment_variables={
+            environment_variables=(
+                {
                 "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
                 "METADATA_INSTRUCTIONS_TABLE_NAME": self.metadata_instructions_table.table_name,
-                "QUERY_EXEC_LAMBDA_ARN": query_exec_lambda.function_arn,
-                "LOG_LEVEL": "INFO",  # Enable detailed logging
-                "IMAGE_VERSION": f"v{source_hash}",  # Also track in env var
-                # Visualization Agent configuration
-                "USE_EXTENDED_THINKING_API": "false",  # Set to "true" to use Claude 3.7 Sonnet extended thinking API
-                "CLAUDE_MODEL_ID": "anthropic.claude-3-sonnet-20240229-v1:0",  # Default model (change to claude-3-7-sonnet for extended thinking)
-                "PROMPT_VERSION": "v1",  # Prompt version: v1, v2, or v3
-            },
+                    "QUERY_EXEC_LAMBDA_ARN": query_exec_lambda.function_arn,
+                    "LOG_LEVEL": "INFO",
+                    "IMAGE_VERSION": f"v{source_hash}",
+                    # Model configuration loaded from model_config.json
+                    "USE_EXTENDED_THINKING_API": "false",
+                    "PROMPT_VERSION": "v1",
+                } | (
+                    # Load model IDs from config file
+                    {
+                        "SUPERVISOR_MODEL_ID": get_supervisor_model(),
+                        "SQL_GENERATION_MODEL_ID": get_sql_generation_model(),
+                        "SQL_AUTHORIZATION_MODEL_ID": get_sql_authorization_model(),
+                        "METADATA_MODEL_ID": get_metadata_model(),
+                        "VISUALIZATION_MODEL_ID": get_visualization_model(),
+                        # Legacy compatibility
+                        "CLAUDE_MODEL_ID": get_visualization_model(),
+                        "BEDROCK_MODEL_ID": get_sql_generation_model(),
+                    } if MODELS_IMPORTED else {
+                        "CLAUDE_MODEL_ID": "mistral.mistral-large-2407-v1:0",
+                        "BEDROCK_MODEL_ID": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                    }
+                )
+            ),
             description="Supervisor Agent Runtime for Quinstreet data analytics"
         )
         

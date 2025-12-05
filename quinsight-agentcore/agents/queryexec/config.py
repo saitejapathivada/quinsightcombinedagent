@@ -12,7 +12,7 @@ for debugging and logging purposes.
 
 Environment Variables:
     AWS Bedrock:
-        BEDROCK_MODEL_ID: Claude model ID (default: anthropic.claude-3-sonnet-20240229-v1:0)
+        BEDROCK_MODEL_ID: Claude model ID (default: anthropic.claude-3-5-sonnet-20241022-v2:0)
         BEDROCK_REGION: AWS region for Bedrock (default: us-west-2)
     
     Redshift:
@@ -26,7 +26,7 @@ Environment Variables:
         MAX_RETRIES: Maximum retry attempts (default: 3)
         RETRY_DELAY_SECONDS: Delay between retries (default: 1)
         QUERY_TIMEOUT_SECONDS: Query timeout (default: 300)
-        DEFAULT_MAX_ROWS: Default row limit (default: 5000)
+        DEFAULT_MAX_ROWS: Default row limit (default: None - no limit, returns all data)
     
     Features:
         ENABLE_QUERY_LOGGING: Enable query logging (default: true)
@@ -54,8 +54,17 @@ class Config:
     APP_NAME = os.getenv("APP_NAME", "queryexec")
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
-    # AWS Bedrock
-    BEDROCK_MODEL_ID = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-3-sonnet-20240229-v1:0")
+    # AWS Bedrock - Model ID loaded from centralized config (shared/model_config.json)
+    @classmethod
+    def _get_bedrock_model_id(cls):
+        """Get Bedrock model ID from config file with fallback."""
+        try:
+            from shared.model_config import get_sql_generation_model
+            return get_sql_generation_model()
+        except Exception:
+            return os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-3-5-sonnet-20241022-v2:0")
+    
+    BEDROCK_MODEL_ID = _get_bedrock_model_id.__func__(None)
     BEDROCK_REGION = os.getenv("BEDROCK_REGION", "us-west-2")
     AGENTCORE_RUNTIME_ARN = os.getenv("AGENTCORE_RUNTIME_ARN", "")
 
@@ -70,7 +79,8 @@ class Config:
     MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
     RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", "1"))
     QUERY_TIMEOUT_SECONDS = int(os.getenv("QUERY_TIMEOUT_SECONDS", "300"))
-    DEFAULT_MAX_ROWS = int(os.getenv("DEFAULT_MAX_ROWS", "5000"))
+    # No row limit - return ALL data from Redshift
+    DEFAULT_MAX_ROWS = None  # None means no LIMIT clause in SQL
 
     # Features
     ENABLE_QUERY_LOGGING = os.getenv("ENABLE_QUERY_LOGGING", "true").lower() == "true"

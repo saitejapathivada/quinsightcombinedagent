@@ -1,0 +1,94 @@
+"""
+Model Configuration - Single Source of Truth
+
+Simple config file with model IDs for each agent.
+Edit the MODELS dict below to change model assignments.
+"""
+
+import os
+
+# =============================================================================
+# MODEL CONFIGURATION - Edit this to change models
+# =============================================================================
+
+MODELS = {
+    "supervisor": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "sql_generation": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "sql_authorization": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "metadata": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "visualization": "mistral.mistral-large-2407-v1:0",
+}
+
+# Alternative models (for easy switching)
+ALTERNATIVES = {
+    "visualization": {
+        "claude": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "mistral_fast": "mistral.mixtral-8x7b-instruct-v0:1",
+        "claude_fast": "anthropic.claude-3-haiku-20240307-v1:0",
+    },
+    "sql_generation": {
+        "mistral": "mistral.mistral-large-2407-v1:0",
+        "claude_opus": "anthropic.claude-3-opus-20240229-v1:0",
+    },
+}
+
+# =============================================================================
+# Helper Functions (don't need to edit below)
+# =============================================================================
+
+def get_model(agent_name):
+    """Get model ID for an agent with environment variable override."""
+    # Check agent-specific env var first
+    env_var = f"{agent_name.upper()}_MODEL_ID"
+    if os.getenv(env_var):
+        return os.getenv(env_var)
+    
+    # Check legacy env vars for backward compatibility
+    if agent_name == "visualization" and os.getenv("CLAUDE_MODEL_ID"):
+        return os.getenv("CLAUDE_MODEL_ID")
+    if agent_name != "visualization" and os.getenv("BEDROCK_MODEL_ID"):
+        return os.getenv("BEDROCK_MODEL_ID")
+    
+    # Return from config
+    return MODELS[agent_name]
+
+
+def get_supervisor_model():
+    return get_model("supervisor")
+
+
+def get_sql_generation_model():
+    return get_model("sql_generation")
+
+
+def get_sql_authorization_model():
+    return get_model("sql_authorization")
+
+
+def get_metadata_model():
+    return get_model("metadata")
+
+
+def get_visualization_model():
+    return get_model("visualization")
+
+
+def get_all_models():
+    """Get all current model assignments."""
+    return {agent: get_model(agent) for agent in MODELS.keys()}
+
+
+def get_all_model_ids():
+    """Get list of all unique model IDs (for IAM permissions)."""
+    model_ids = set(MODELS.values())
+    for alternatives in ALTERNATIVES.values():
+        model_ids.update(alternatives.values())
+    return sorted(list(model_ids))
+
+
+def get_model_arns(region="us-west-2"):
+    """Get IAM ARNs for all models."""
+    return [
+        f"arn:aws:bedrock:{region}::foundation-model/{model_id}"
+        for model_id in get_all_model_ids()
+    ]

@@ -122,7 +122,7 @@ def _load_config() -> dict:
     CONFIGURATION STRUCTURE:
     The config file contains:
     {
-        "bedrock_model_id": "anthropic.claude-3-sonnet-20240229-v1:0",
+        "bedrock_model_id": "anthropic.claude-3-5-sonnet-20241022-v2:0",
         ...
     }
     
@@ -169,19 +169,26 @@ def _load_config() -> dict:
                 logger.debug("Failed to load config from %s: %s", config_path, str(e))
                 continue
         
-        # If not loaded, use defaults
-        logger.warning("Config file not found, using default model ID")
-        _config_cache = {
-            "bedrock_model_id": "anthropic.claude-3-sonnet-20240229-v1:0"
-        }
+        # If not loaded, use model from config file
+        logger.warning("Config file not found, using model from config")
+        try:
+            from shared.model_config import get_metadata_model
+            model_id = get_metadata_model()
+        except Exception:
+            model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+        
+        _config_cache = {"bedrock_model_id": model_id}
         return _config_cache
         
     except Exception as e:
         logger.error(f"Failed to load config: {str(e)}", exc_info=True)
-        # Return default config on error
-        _config_cache = {
-            "bedrock_model_id": "anthropic.claude-3-sonnet-20240229-v1:0"
-        }
+        try:
+            from shared.model_config import get_metadata_model
+            model_id = get_metadata_model()
+        except Exception:
+            model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+        
+        _config_cache = {"bedrock_model_id": model_id}
         return _config_cache
 
 
@@ -370,10 +377,15 @@ Return ONLY valid JSON matching the grounding payload structure - no explanation
             if not system_prompt:
                 raise ValueError("system_prompt is not set - this should never happen")
             
-            # Load model ID from config
+            # Load model ID from config file
             config = _load_config()
-            model_id = config.get("bedrock_model_id", "anthropic.claude-3-sonnet-20240229-v1:0")
-            logger.info(f"Using Bedrock model ID from config: {model_id}")
+            try:
+                from shared.model_config import get_metadata_model
+                model_id = config.get("bedrock_model_id", get_metadata_model())
+                logger.info(f"Using Metadata model from config: {model_id}")
+            except Exception:
+                model_id = config.get("bedrock_model_id", "anthropic.claude-3-5-sonnet-20241022-v2:0")
+                logger.info(f"Using Metadata model from fallback: {model_id}")
             
             _metadata_agent_singleton = Agent(
                 model=model_id,

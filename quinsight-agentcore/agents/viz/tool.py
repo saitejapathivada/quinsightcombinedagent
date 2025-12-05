@@ -50,16 +50,24 @@ logger = logging.getLogger(__name__)
 
 # Configuration: Feature flags and model settings
 USE_EXTENDED_THINKING_API = os.getenv('USE_EXTENDED_THINKING_API', 'false').lower() == 'true'
-CLAUDE_MODEL_ID = os.getenv('CLAUDE_MODEL_ID', 'anthropic.claude-3-sonnet-20240229-v1:0')
+# Load visualization model from config file (shared/model_config.json)
+try:
+    from shared.model_config import get_visualization_model
+    CLAUDE_MODEL_ID = get_visualization_model()
+    logger.info(f"Loaded visualization model from config: {CLAUDE_MODEL_ID}")
+except Exception as e:
+    logger.warning(f"Failed to load model config: {e}, using fallback")
+    CLAUDE_MODEL_ID = os.getenv('CLAUDE_MODEL_ID', 'mistral.mistral-large-2407-v1:0')
 BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
 PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v1')  # Default to v1 for backward compatibility
 
 # Constants (only for values used multiple times or in function defaults)
-MAX_THINKING_LENGTH_RESPONSE = 1000  # Max length for thinking in API response (to avoid token limits)
-MAX_LOG_RESPONSE_LENGTH = 50000  # Max length for raw response in logs
-MAX_ERROR_PREVIEW_LENGTH = 2000  # Max length for error response previews
-MAX_RESULT_ROWS_FOR_AGENT = 10  # Max number of rows to send to agent (truncate if larger to avoid token limits)
-MAX_JSON_SIZE_FOR_AGENT = 6000  # Max JSON size in characters to send to agent (truncate if larger to avoid token limits)
+# Set to large values instead of None to avoid comparison errors
+MAX_THINKING_LENGTH_RESPONSE = float('inf')  # No limit - log complete thinking
+MAX_LOG_RESPONSE_LENGTH = float('inf')  # No limit - log complete responses
+MAX_ERROR_PREVIEW_LENGTH = float('inf')  # No limit - log complete errors
+MAX_RESULT_ROWS_FOR_AGENT = float('inf')  # No limit - pass all data rows
+MAX_JSON_SIZE_FOR_AGENT = float('inf')  # No limit - pass complete JSON
 
 # Singleton agent instance for performance optimization
 _viz_agent_singleton = None
@@ -182,8 +190,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 logger.warning("Fewshots file not found in any location - continuing without examples")
             
             # Create agent - use BedrockModel if extended thinking is enabled and model supports it
-            # Note: Strands Agent doesn't accept max_tokens parameter - it uses model defaults
-            # We handle large datasets via data truncation (MAX_RESULT_ROWS_FOR_AGENT)
+            # Agent handles all data without truncation
             # Extended thinking is only available from Claude 3.7 Sonnet and later
             if USE_EXTENDED_THINKING_API and 'claude-3-7-sonnet' in CLAUDE_MODEL_ID:
                 logger.info("Using BedrockModel for extended thinking API support")
@@ -528,10 +535,10 @@ def _invoke_with_extended_thinking_api(
         # Prepare request with thinking enabled
         request_body = {
             "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 8192,  # Max tokens for Bedrock API calls
+            "max_tokens": 8192,  # Bedrock API maximum for Claude 3 Sonnet (API-enforced, not our restriction)
             "thinking": {
                 "type": "enabled",
-                "budget_tokens": 2000  # Budget tokens for extended thinking API
+                "budget_tokens": 10000  # Maximum available for extended thinking (API-enforced, not our restriction)
             },
             "system": system_prompt,
             "messages": [
@@ -657,9 +664,9 @@ def _parse_agent_response_with_thinking(
         
     Returns:
         JSON string with format: {query, result, visualization, agent_thinking}
-        where agent_thinking is a truncated version (max 1000 chars)
+        where agent_thinking contains complete thinking content (no truncation)
     """
-    # Truncate thinking for response to avoid token limits
+    # Return complete thinking without truncation
     truncated_thinking = _truncate_thinking_for_response(thinking_content, max_length=MAX_THINKING_LENGTH_RESPONSE)
     try:
         # Validate text_content
@@ -998,7 +1005,7 @@ def _parse_agent_response_with_thinking(
             
     except Exception as e:
         logger.exception("Error parsing agent response: %s", str(e))
-        # Use truncated thinking for error response too
+        # Use complete thinking for error response
         error_thinking = truncated_thinking if 'truncated_thinking' in locals() else None
         error_response = {
             "query": sql_query,
@@ -1088,40 +1095,20 @@ def visualization_agent_tool(
         original_result_count = len(parsed_results)
         truncated_results = parsed_results
         
-        # Step 1: Truncate by row count
-        if original_result_count > MAX_RESULT_ROWS_FOR_AGENT:
-            logger.warning(f"Large dataset detected ({original_result_count} rows). Truncating to {MAX_RESULT_ROWS_FOR_AGENT} rows to avoid token limits.")
-            truncated_results = parsed_results[:MAX_RESULT_ROWS_FOR_AGENT]
-            logger.info(f"Truncated dataset from {original_result_count} to {len(truncated_results)} rows")
+        # Step 1: Pass all data to agent - no row truncation
+        if MAX_RESULT_ROWS_FOR_AGENT and original_result_count > MAX_RESULT_ROWS_FOR_AGENT:
+            logger.info(f"Large dataset: {original_result_count} rows (limit disabled - passing all data)")
+            truncated_results = parsed_results  # No truncation
+        else:
+            truncated_results = parsed_results
         
-        # Step 2: Check JSON size and truncate further if needed
+        # Step 2: No JSON size truncation - pass all data to agent
         result_json = json.dumps(truncated_results, default=str)
-        if len(result_json) > MAX_JSON_SIZE_FOR_AGENT:
-            logger.warning(f"JSON size too large ({len(result_json)} chars). Truncating rows until JSON size is acceptable.")
-            # Binary search for optimal row count
-            low, high = 1, len(truncated_results)
-            optimal_count = 1
-            while low <= high:
-                mid = (low + high) // 2
-                test_json = json.dumps(truncated_results[:mid], default=str)
-                if len(test_json) <= MAX_JSON_SIZE_FOR_AGENT:
-                    optimal_count = mid
-                    low = mid + 1
-                else:
-                    high = mid - 1
-            truncated_results = truncated_results[:optimal_count]
-            result_json = json.dumps(truncated_results, default=str)
-            logger.info(f"Further truncated to {len(truncated_results)} rows (JSON size: {len(result_json)} chars)")
-        
-        # Safety check: Ensure we have at least 1 row (or handle empty case)
-        if len(truncated_results) == 0:
-            logger.warning("Truncation resulted in 0 rows. Using first row only.")
-            truncated_results = parsed_results[:1] if parsed_results else []
-            result_json = json.dumps(truncated_results, default=str)
+        logger.info(f"Passing full dataset to visualization agent: {len(truncated_results)} rows, JSON size: {len(result_json)} chars")
         
         # result_json is now set and will be reused below
         
-        # Apply heuristics layer for pre-computed analysis (use truncated data for heuristics too)
+        # Apply heuristics layer for pre-computed analysis
         heuristics_context = ""
         try:
             if truncated_results and isinstance(truncated_results, list):
@@ -1145,8 +1132,7 @@ def visualization_agent_tool(
             logger.debug(f"Could not extract system prompt from agent: {str(e)}, using empty string")
             system_prompt = ""
         
-        # Build enhanced message for Claude (use truncated results)
-        # result_json is already computed during truncation above, reuse it
+        # Build enhanced message for Claude with complete results
         row_count_note = f" ({original_result_count} total, showing first {len(truncated_results)})" if original_result_count > len(truncated_results) else ""
         enhanced_message = f"""Analyze the following SQL query results and generate a complete visualization.
 
@@ -1247,7 +1233,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         # Log the full prompt being sent to Claude (Level 2 logging)
         # Truncate very long messages to avoid log overflow
         truncated_message = enhanced_message
-        if len(enhanced_message) > 10000:  # Max length for log messages before truncation
+        if len(enhanced_message) > 100000:  # Log message length threshold
             truncated_message = enhanced_message[:10000] + "... [truncated]"
             logger.debug(f"Enhanced message truncated for logging (original length: {len(enhanced_message)})")
         
@@ -1302,15 +1288,15 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         try:
             raw_response_for_log = raw_response
             if isinstance(raw_response, dict):
-                # Truncate very large raw responses
+                # Log complete response - no truncation
                 raw_response_str = json.dumps(raw_response, default=str)
-                if len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
+                if MAX_LOG_RESPONSE_LENGTH and len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
                     raw_response_for_log = {"error": "Response too large for logging", "size": len(raw_response_str)}
                 else:
                     raw_response_for_log = raw_response
             else:
                 raw_response_str = str(raw_response)
-                if len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
+                if MAX_LOG_RESPONSE_LENGTH and len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
                     raw_response_for_log = f"[Response too large for logging: {len(raw_response_str)} chars]"
                 else:
                     raw_response_for_log = raw_response_str
@@ -1332,12 +1318,12 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
         
         # Log thinking content separately for easy analysis (Level 2 logging)
-        # Full detailed thinking is logged here, while truncated version goes in JSON response
+        # Complete thinking is logged for analysis
         if thinking_content:
             try:
                 # Truncate very long thinking content to avoid log overflow (but keep much more than response)
                 thinking_for_log = thinking_content
-                if len(thinking_content) > 20000:  # Max length for thinking in logs (truncated if longer)
+                if len(thinking_content) > 200000:  # Log length threshold
                     thinking_for_log = thinking_content[:20000] + "... [truncated]"
                     logger.debug(f"Thinking content truncated for logging (original length: {len(thinking_content)})")
                 

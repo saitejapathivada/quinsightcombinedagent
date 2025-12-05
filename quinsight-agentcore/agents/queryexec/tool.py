@@ -9,17 +9,17 @@ with comprehensive authorization and validation.
 ARCHITECTURE OVERVIEW:
 ---------------------
 The QueryExec Agent operates in a multi-phase workflow:
-1. Grounding Payload Normalization: Converts Harsha's grounding payload format to
-   QueryExec internal format (tables, columns, filters, etc.)
-2. SQL Generation: Uses Claude 3 Sonnet with system prompt and few-shot examples
-   to generate SQL queries from natural language questions
-3. Hybrid Authorization: Performs two-stage validation:
-   a. Python Rules: Syntax validation, table/column whitelist checks, SQL injection
-      prevention, read-only enforcement
-   b. LLM Semantic Validation: Semantic analysis of query intent and business logic
-4. Query Execution: Invokes shared Lambda function (query_exec_redshift_handler)
-   which executes the SQL on Amazon Redshift provisioned cluster
-5. Result Processing: Formats results with metadata, performance metrics, and audit trail
+1. Grounding Payload Normalization: Converts Metadata Agent's grounding payload format to
+   QueryExec internal format (tables, columns, filters, aggregations, formulas)
+2. SQL Generation: Uses QueryExec Agent instance (Claude 3 Sonnet) with system prompt
+   and few-shot examples to generate Redshift SQL from grounding payload
+3. Authorization: LLM-based semantic validation with Python safety checks:
+   a. Python Safety: Fast SELECT-only enforcement and dangerous keyword blocking
+   b. LLM Semantic: Comprehensive table/column authorization, intent validation, business logic
+4. Query Execution: Invokes query_exec_redshift_handler Lambda function to execute
+   authorized SQL on Amazon Redshift provisioned cluster
+5. Result Processing: Formats results with columns, data, visualization_data, metadata,
+   performance metrics, and audit trail
 
 GROUNDING PAYLOAD NORMALIZATION:
 --------------------------------
@@ -33,20 +33,24 @@ normalizes them to QueryExec internal format:
 - Ordering: ORDER BY clauses
 - Limits: Result set constraints
 
-HYBRID AUTHORIZATION STRATEGY:
------------------------------
-The agent implements a two-stage authorization approach:
-1. Python Rules (Fast, Deterministic):
-   - SQL syntax validation
-   - Table/column whitelist enforcement
-   - SQL injection prevention (keyword blocking)
-   - Read-only query enforcement (SELECT only)
-   - Row limit enforcement
-2. LLM Semantic Validation (Comprehensive, Context-Aware):
-   - Semantic analysis of query intent
-   - Business logic validation
-   - Data access pattern verification
-   - Anomaly detection
+AUTHORIZATION STRATEGY:
+----------------------
+The agent uses LLM-based semantic validation with Python safety checks:
+
+1. Python Safety Checks (Fast, less than 1ms):
+   - SELECT-only enforcement (including WITH...SELECT for CTEs)
+   - Dangerous keyword blocking (DROP, DELETE, UPDATE, INSERT, etc.)
+   - Fails fast on obvious security violations
+
+2. LLM Semantic Validation (Comprehensive, 1-2 seconds):
+   - Table authorization (understands CTEs vs actual database tables)
+   - Column authorization (understands aliases, functions, and derived columns)
+   - Intent validation (SQL correctly answers user question)
+   - Business logic validation (formulas, aggregations are correct)
+   - Security analysis (no data exposure risks)
+
+Key Advantage: LLM semantic understanding eliminates brittle regex parsing and handles
+complex SQL structures (CTEs, subqueries, nested functions) accurately
 
 QUERY EXECUTION ARCHITECTURE:
 -----------------------------
@@ -63,7 +67,7 @@ PERFORMANCE OPTIMIZATIONS:
 - Cached prompts (generation and validation) loaded once per process
 - Multiple path resolution for prompts/config (Docker + local development)
 - Async execution handling for non-blocking operations
-- Truncated visualization_data (15 rows) to avoid token limits in downstream agents
+- Full data returned for both response and visualization
 
 RESPONSE STRUCTURE:
 ------------------
@@ -76,7 +80,7 @@ The agent returns a comprehensive JSON response:
     "rows_returned": 100,
     "columns": ["col1", "col2", ...],
     "data": [{...}, {...}, ...],
-    "visualization_data": [{...}, ...],  # Truncated to 15 rows
+    "visualization_data": [{...}, ...],  # Full dataset
     "generated_sql": {...},
     "query_results": {...},
     "performance": {...},
@@ -420,10 +424,20 @@ def _create_queryexec_agent() -> Agent:
             if not base_system_prompt:
                 raise ValueError("system_prompt is not set - this should never happen")
             
+            # Get model ID from config file
+            try:
+                from shared.model_config import get_sql_generation_model
+                model_id = get_sql_generation_model()
+                logger.info(f"Using SQL generation model from config: {model_id}")
+            except Exception as e:
+                logger.warning(f"Failed to load model config: {e}, using fallback")
+                model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+            
             _queryexec_agent_singleton = Agent(
-                # Using Claude 3 Sonnet (February 2024) - original stable model, standard Bedrock (no Marketplace needed)
-                # Note: This is the original Claude 3 Sonnet, guaranteed to work without Marketplace subscription
-                model="anthropic.claude-3-sonnet-20240229-v1:0",
+                # Model loaded from shared/models.py - Single source of truth
+                # Using Claude 3.5 Sonnet v2 (October 2024) - Best model for SQL generation and semantic understanding
+                # This model provides superior reasoning for complex SQL queries, CTEs, and business logic
+                model=model_id,
                 name="quinsight_queryexec_agent",
                 description="Query Execution Agent - Generates SQL queries from natural language",
                 system_prompt=base_system_prompt
@@ -664,9 +678,9 @@ def _parse_agent_response(
         audit_trail = response.get("audit_trail", {})
         
         # Build standardized output format
-        # Include visualization_data (truncated to 10 rows) to avoid token limits when passing to visualization_agent_tool
+        # Return all data - no truncation
         full_data = query_results.get("data", [])
-        visualization_data = query_results.get("visualization_data", full_data[:10] if len(full_data) > 10 else full_data)
+        visualization_data = full_data  # Pass all data to visualization agent
         
         output = {
             "user_question": user_question,
@@ -678,7 +692,7 @@ def _parse_agent_response(
             "rows_returned": result.get("rows_returned", 0),
             "columns": query_results.get("columns", []),
             "data": full_data,  # Full dataset for final response
-            "visualization_data": visualization_data,  # Truncated dataset (max 15 rows) for visualization_agent_tool
+            "visualization_data": visualization_data,  # Full dataset for visualization agent
             "performance": performance,
             "audit_trail": audit_trail
         }

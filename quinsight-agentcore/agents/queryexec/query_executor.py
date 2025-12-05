@@ -5,27 +5,33 @@ This module orchestrates the complete query execution workflow from natural lang
 input to SQL execution on Amazon Redshift. It coordinates three main processing stages:
 SQL generation, authorization, and execution.
 
-Workflow:
-    1. SQL Generation: Uses QueryExec Agent instance ("Agent as Tool" pattern)
-       to convert natural language questions into SQL queries
-    2. Authorization: Validates generated SQL using hybrid approach (Python rules +
-       LLM semantic validation) to ensure security and correctness
-    3. Execution: Executes authorized queries on Redshift provisioned cluster and
-       formats results with comprehensive metadata
+Architecture Flow:
+    1. SQL Generation: Uses QueryExec Agent instance to generate SQL from grounding payload
+       - Agent instance created in tool.py with system prompts
+       - Generates Redshift-compatible SQL with proper NULL handling and date logic
+       
+    2. Authorization: LLM-based semantic validation with Python safety checks
+       - Python: Fast SELECT-only and dangerous keyword blocking
+       - LLM: Comprehensive semantic validation via Claude
+       - Validates tables (excluding CTEs), columns, intent, and business logic
+       
+    3. Execution: Executes authorized queries on Redshift via Lambda
+       - Invokes query_exec_redshift_handler Lambda function
+       - Returns structured results with columns, data, and metadata
 
-Architecture:
-    - SQL generation uses QueryExec Agent instance created in tool.py
-    - Agent is invoked synchronously with enhanced message containing metadata context
-    - Authorization uses hybrid validation (Python security rules + LLM semantic check)
-    - LLM validation uses BedrockModel directly (not Agent instance)
-    - Execution uses shared.redshift module for database access
-    - Results include columns, schema, performance metrics, and audit trail
+Processing Workflow:
+    1. Supervisor Agent calls query_exec_agent_tool with grounding payload
+    2. Grounding payload normalized to metadata_context and execution_context
+    3. SQL generated using Agent instance with enhanced message
+    4. SQL validated using LLM semantic authorization
+    5. If authorized, SQL executed on Redshift via Lambda
+    6. Results formatted and returned to Supervisor
 
 The module exports process_query() which is the main entry point called by tool.py
 to handle the complete query execution workflow.
 
 Author: PTG Team
-Last Updated: 2025-11-20
+Last Updated: 2025-12-04
 """
 
 import time
@@ -170,8 +176,8 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
         tables_used = sql_result["tables_used"]
         sql_gen_time = time.time() - start_time
         
-        # Step 2: Authorize SQL (Hybrid: Python + Claude)
-        logger.info("Step 2: Authorizing SQL (Hybrid: Python + Claude)")
+        # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
+        logger.info("Step 2: Authorizing SQL (Python safety + LLM semantic)")
         auth_start = time.time()
         metadata_ctx = payload.get("metadata_context", {})
         execution_ctx = payload.get("execution_context", {})
