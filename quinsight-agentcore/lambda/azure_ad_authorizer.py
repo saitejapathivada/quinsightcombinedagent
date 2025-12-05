@@ -1,0 +1,155 @@
+"""
+Azure AD JWT Authorizer for API Gateway
+
+Validates Azure AD JWT tokens and returns IAM policy for API Gateway.
+This authorizer is used by API Gateway REST API to protect endpoints.
+"""
+
+import json
+import os
+import urllib.request
+import time
+from typing import Dict, Any, Optional
+
+# Try to import PyJWT, fallback to basic validation if not available
+try:
+    import jwt
+    from jwt.algorithms import RSAAlgorithm
+    JWT_AVAILABLE = True
+except ImportError:
+    JWT_AVAILABLE = False
+    print("WARNING: PyJWT not available. Token validation will be limited.")
+
+# Azure AD configuration from environment variables
+DISCOVERY_URL = os.environ.get('AZURE_DISCOVERY_URL', '')
+ALLOWED_AUDIENCES = json.loads(os.environ.get('AZURE_ALLOWED_AUDIENCES', '[]'))
+
+# Cache for JWKS (public keys)
+_jwks_cache: Optional[Dict[str, Any]] = None
+_jwks_cache_time = 0
+JWKS_CACHE_TTL = 3600  # 1 hour
+
+
+def get_jwks() -> Dict[str, Any]:
+    """Fetch Azure AD public keys from discovery URL"""
+    global _jwks_cache, _jwks_cache_time
+    
+    # Return cached JWKS if still valid
+    if _jwks_cache and (time.time() - _jwks_cache_time) < JWKS_CACHE_TTL:
+        return _jwks_cache
+    
+    try:
+        # Fetch OpenID Connect configuration
+        with urllib.request.urlopen(DISCOVERY_URL) as response:
+            config = json.loads(response.read())
+            jwks_uri = config.get('jwks_uri')
+        
+        if not jwks_uri:
+            raise ValueError("jwks_uri not found in discovery document")
+        
+        # Fetch JWKS (public keys)
+        with urllib.request.urlopen(jwks_uri) as response:
+            jwks = json.loads(response.read())
+            _jwks_cache = jwks
+            _jwks_cache_time = time.time()
+            return jwks
+    except Exception as e:
+        print(f"Error fetching JWKS: {e}")
+        raise
+
+
+def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
+    """
+    API Gateway Lambda Authorizer for Azure AD JWT tokens.
+    
+    Event structure (TOKEN type):
+    {
+        "type": "TOKEN",
+        "authorizationToken": "Bearer <jwt-token>",
+        "methodArn": "arn:aws:execute-api:region:account:api-id/stage/method/resource"
+    }
+    """
+    if not JWT_AVAILABLE:
+        raise Exception('Unauthorized: PyJWT library not available')
+    
+    if not DISCOVERY_URL or not ALLOWED_AUDIENCES:
+        raise Exception('Unauthorized: Azure AD configuration missing')
+    
+    try:
+        # Extract token from Authorization header
+        token = event.get('authorizationToken', '')
+        if not token.startswith('Bearer '):
+            raise Exception('Unauthorized: Invalid token format')
+        
+        token = token[7:]  # Remove 'Bearer ' prefix
+        
+        # Get JWKS and decode token
+        jwks = get_jwks()
+        
+        # Decode token without verification first to get the key ID
+        unverified_header = jwt.get_unverified_header(token)
+        kid = unverified_header.get('kid')
+        
+        if not kid:
+            raise Exception('Unauthorized: Token missing key ID')
+        
+        # Find the matching key
+        key = None
+        for jwk in jwks.get('keys', []):
+            if jwk.get('kid') == kid:
+                key = RSAAlgorithm.from_jwk(json.dumps(jwk))
+                break
+        
+        if not key:
+            raise Exception('Unauthorized: Key not found')
+        
+        # Verify and decode token
+        decoded = jwt.decode(
+            token,
+            key,
+            algorithms=['RS256'],
+            audience=ALLOWED_AUDIENCES,
+            options={"verify_exp": True, "verify_aud": True}
+        )
+        
+        # Extract method ARN
+        method_arn = event.get('methodArn', '')
+        arn_parts = method_arn.split(':')
+        api_gateway_arn = ':'.join(arn_parts[:5])
+        stage = arn_parts[5].split('/')[0]
+        method = arn_parts[5].split('/')[1]
+        resource = '/'.join(arn_parts[5].split('/')[2:])
+        
+        # Generate policy
+        policy = {
+            "principalId": decoded.get('sub', 'user'),
+            "policyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Action": "execute-api:Invoke",
+                        "Effect": "Allow",
+                        "Resource": f"{api_gateway_arn}/{stage}/{method}/{resource}"
+                    }
+                ]
+            },
+            "context": {
+                "user_id": decoded.get('sub', ''),
+                "email": decoded.get('upn') or decoded.get('email', ''),
+                "groups": json.dumps(decoded.get('groups', [])),
+                "audience": decoded.get('aud', '')
+            }
+        }
+        
+        return policy
+        
+    except jwt.ExpiredSignatureError:
+        raise Exception('Unauthorized: Token expired')
+    except jwt.InvalidAudienceError:
+        raise Exception('Unauthorized: Invalid audience')
+    except jwt.InvalidTokenError as e:
+        raise Exception(f'Unauthorized: Invalid token - {str(e)}')
+    except Exception as e:
+        print(f"Authorizer error: {e}")
+        raise Exception(f'Unauthorized: {str(e)}')
+

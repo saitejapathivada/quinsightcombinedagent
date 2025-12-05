@@ -4,7 +4,10 @@ Lambda function that:
 2. Returns formatted list of questions with id and question text
 
 Expected event (API Gateway proxy style):
-GET /questions
+GET /questions?activeRole=Credit
+
+Note: JWT token validation is handled by API Gateway authorizer BEFORE
+this Lambda is invoked. If this Lambda runs, the token is already validated.
 """
 
 import os
@@ -34,6 +37,9 @@ def lambda_handler(event, context):
     """
     Lambda handler to retrieve all questions from DynamoDB.
     
+    Note: JWT token validation is handled by API Gateway authorizer.
+    If this Lambda is invoked, the token has already been validated.
+    
     Args:
         event: API Gateway event
         context: Lambda context
@@ -45,11 +51,22 @@ def lambda_handler(event, context):
     logger.debug("Event: %s", json.dumps(event))
 
     try:
+        # Extract activeRole from query parameters
+        query_params = event.get("queryStringParameters") or {}
+        active_role = query_params.get("activeRole")
+        
+        if active_role:
+            logger.info("Request received with activeRole: %s", active_role)
+            # The role is passed from frontend, you can use it for filtering or authorization
+            # For now, we'll just log it and return all questions
+            # Future: Filter questions based on role if needed
+        
         questions = _get_all_questions()
         logger.info("Retrieved %d questions from DynamoDB", len(questions))
         
         response_body = {
-            "queries": questions
+            "queries": questions,
+            "activeRole": active_role  # Echo back the role for debugging
         }
         
         return _response(200, response_body)
