@@ -3,61 +3,34 @@ frontend:
   phases:
     preBuild:
       commands:
-        - echo "============================================"
-        - echo "PREBUILD PHASE STARTING"
-        - echo "============================================"
-        - echo "Current directory:"
-        - pwd
-        - echo "Listing all files:"
-        - ls -la
-        - echo "Searching for package.json:"
-        - find . -maxdepth 2 -name "package.json" -type f 2>/dev/null || echo "Not found"
-        - |
-          # Navigate to directory with package.json
-          if [ -f "package.json" ]; then
-            echo "✓ package.json found in current directory"
-          elif [ -f "quinsight-frontend/package.json" ]; then
-            echo "✓ package.json found in quinsight-frontend subdirectory"
-            cd quinsight-frontend
-            echo "Changed to: $(pwd)"
-          else
-            echo "✗ ERROR: package.json not found!"
-            echo "Current directory structure:"
-            find . -maxdepth 2 -type d
-            exit 1
-          fi
-        - echo "Working directory: $(pwd)"
-        - echo "Contents:"
-        - ls -la | head -10
-        - echo "Installing Node 18..."
+        - nvm install 18
         - nvm use 18
-        - echo "Running npm ci..."
-        - npm ci
-    build:
-      commands:
-        - echo "============================================"
-        - echo "BUILD PHASE STARTING"
-        - echo "============================================"
-        - echo "Current directory:"
-        - pwd
         - |
-          # Ensure we're in the right directory
-          if [ ! -f "package.json" ] && [ -f "quinsight-frontend/package.json" ]; then
+          if [ -f "package.json" ]; then
+            echo "package.json found in current directory"
+          elif [ -d "quinsight-frontend" ] && [ -f "quinsight-frontend/package.json" ]; then
             echo "Navigating to quinsight-frontend subdirectory"
             cd quinsight-frontend
+          else
+            echo "ERROR: Cannot find package.json"
+            ls -la
+            exit 1
           fi
-          echo "Building from: $(pwd)"
-          echo "Verifying package.json:"
-          ls -la package.json || exit 1
-          echo "Running npm build..."
-          npm run build
+        - npm install
+    build:
+      commands:
+        - |
+          if [ ! -f "package.json" ] && [ -d "quinsight-frontend" ] && [ -f "quinsight-frontend/package.json" ]; then
+            cd quinsight-frontend
+          fi
+        - npm run build
   artifacts:
-    baseDirectory: build
+    baseDirectory: quinsight-frontend/build
     files:
       - '**/*'
   cache:
     paths:
-      - node_modules/**/*
+      - quinsight-frontend/node_modules/**/*
   customHeaders:
     - pattern: '**/*'
       headers:
