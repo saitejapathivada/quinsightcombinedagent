@@ -112,15 +112,35 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             options={"verify_exp": True, "verify_aud": True}
         )
         
-        # Extract method ARN
+        # Extract method ARN and create policy Resource
         method_arn = event.get('methodArn', '')
-        arn_parts = method_arn.split(':')
-        api_gateway_arn = ':'.join(arn_parts[:5])
-        stage = arn_parts[5].split('/')[0]
-        method = arn_parts[5].split('/')[1]
-        resource = '/'.join(arn_parts[5].split('/')[2:])
+        if not method_arn:
+            raise Exception('Error: methodArn missing from event')
         
-        # Generate policy
+        # Parse methodArn: arn:aws:execute-api:region:account:api-id/stage/method/resource-path
+        arn_parts = method_arn.split(':')
+        if len(arn_parts) < 6:
+            raise Exception('Error: Invalid methodArn format')
+        
+        # Build base ARN: arn:aws:execute-api:region:account
+        api_gateway_arn = ':'.join(arn_parts[:5])
+        
+        # Parse the path part: api-id/stage/method/resource-path
+        path_parts = arn_parts[5].split('/')
+        if len(path_parts) < 3:
+            raise Exception('Error: Invalid methodArn path format')
+        
+        api_id = path_parts[0]  # API Gateway API ID
+        stage = path_parts[1]   # Stage name (e.g., 'prod')
+        method = path_parts[2]  # HTTP method (e.g., 'GET')
+        resource_path = '/' + '/'.join(path_parts[3:]) if len(path_parts) > 3 else '/'  # Resource path (e.g., '/questions')
+        
+        # Generate policy Resource ARN
+        # Format: arn:aws:execute-api:region:account:api-id/stage/*/resource-path
+        # Use wildcard for method to allow all HTTP methods for this resource
+        policy_resource = f"{api_gateway_arn}:{api_id}/{stage}/*{resource_path}"
+        
+        # Generate policy with proper format per AWS documentation
         policy = {
             "principalId": decoded.get('sub', 'user'),
             "policyDocument": {
@@ -129,7 +149,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                     {
                         "Action": "execute-api:Invoke",
                         "Effect": "Allow",
-                        "Resource": f"{api_gateway_arn}/{stage}/{method}/{resource}"
+                        "Resource": policy_resource
                     }
                 ]
             },

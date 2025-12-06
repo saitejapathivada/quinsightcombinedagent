@@ -53,7 +53,7 @@ def lambda_handler(event, context):
     try:
         # Extract activeRole from query parameters
         query_params = event.get("queryStringParameters") or {}
-        active_role = query_params.get("activeRole")
+        active_role = query_params.get("activeRole") if query_params else None
         
         if active_role:
             logger.info("Request received with activeRole: %s", active_role)
@@ -73,11 +73,11 @@ def lambda_handler(event, context):
         
     except ClientError as exc:
         logger.error("DynamoDB error: %s", str(exc), exc_info=True)
-        return _response(500, {"error": "Failed to retrieve questions from database"})
+        return _response(500, {"error": "Failed to retrieve questions from database", "details": str(exc)})
         
     except Exception as exc:  # pylint: disable=broad-except
-        logger.exception("Unexpected error retrieving questions")
-        return _response(500, {"error": "Internal server error"})
+        logger.exception("Unexpected error retrieving questions: %s", str(exc))
+        return _response(500, {"error": "Internal server error", "details": str(exc)})
 
 
 def _get_all_questions():
