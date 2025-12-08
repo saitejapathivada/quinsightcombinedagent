@@ -67,9 +67,17 @@ class AgentCoreRuntimeStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
         
         # ========================================
-        # Load Configuration from env/dev.json
+        # Load Configuration from env/{environment}.json
         # ========================================
-        config_path = Path(__file__).parent.parent.parent / "env" / "dev.json"
+        # Get environment from CDK context or default to 'dev'
+        environment = self.node.try_get_context("env") or "dev"
+        config_path = Path(__file__).parent.parent.parent / "env" / f"{environment}.json"
+        
+        if not config_path.exists():
+            # Fallback to dev.json if environment-specific config doesn't exist
+            print(f"Warning: Config file {config_path} not found, falling back to dev.json")
+            config_path = Path(__file__).parent.parent.parent / "env" / "dev.json"
+        
         with open(config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
         
@@ -395,6 +403,31 @@ def handler(event, context):
         lambda_dir = project_root / "lambda"
         shared_dir = project_root / "shared"
         
+        # Extract cluster identifier from hostname if not explicitly provided
+        # Redshift hostname formats:
+        # - Provisioned: <cluster-identifier>.<account-number>.<region>.redshift.amazonaws.com
+        # - RA3/Serverless: <cluster-identifier>.<namespace-id>.<region>.redshift.amazonaws.com
+        # Note: If extraction fails, REDSHIFT_CLUSTER_ID will be empty and runtime will
+        # automatically fall back to redshift_connector (no failure)
+        redshift_cluster_id = redshift_config.get("cluster_id", "")
+        if not redshift_cluster_id and redshift_config.get("host", ""):
+            host = redshift_config.get("host", "")
+            # Remove port if present (e.g., hostname:5439)
+            host_without_port = host.split(':')[0]
+            # Extract cluster identifier from hostname (first part before first dot)
+            import re
+            pattern = r'^([^.]+)\.[^.]+\.redshift\.amazonaws\.com'
+            match = re.match(pattern, host_without_port)
+            if match:
+                redshift_cluster_id = match.group(1)
+            else:
+                # Fallback: use first part before first dot (for non-standard hostnames)
+                parts = host_without_port.split('.')
+                if len(parts) > 0:
+                    redshift_cluster_id = parts[0]
+                # If extraction still fails, redshift_cluster_id remains empty
+                # Runtime code will automatically fall back to redshift_connector
+        
         # Create Lambda bundle locally (no Docker required)
         # NOTE: All paths are relative using Path(__file__).parent, making this portable
         # across different machines and environments. The bundle directory is created
@@ -429,6 +462,8 @@ def handler(event, context):
                 "REDSHIFT_USER": redshift_config.get("user", ""),
                 "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
                 "REDSHIFT_DATABASE": redshift_config.get("database", ""),
+                "REDSHIFT_CLUSTER_ID": redshift_cluster_id,  # For Redshift Data API
+                "USE_REDSHIFT_DATA_API": "true",  # Enable Data API by default (faster)
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
             vpc=vpc if vpc_id else None,
@@ -499,7 +534,21 @@ def handler(event, context):
         # Grant permissions to FAQ Lambda
         self.faq_table.grant_read_data(faq_lambda)
         
-        # Note: Removed Redshift Data API permissions as we're using direct connection with psycopg2
+        # Grant Redshift Data API permissions to FAQ Lambda execution role
+        # This allows the Lambda to use Redshift Data API (faster, no VPC overhead)
+        faq_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="RedshiftDataAPIPermissions",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "redshift-data:ExecuteStatement",
+                    "redshift-data:DescribeStatement",
+                    "redshift-data:GetStatementResult",
+                    "redshift-data:CancelStatement",
+                ],
+                resources=["*"],  # Data API doesn't support resource-level permissions
+            )
+        )
 
         # ========================================
         # Query Execution Lambda Function (Shared Service)
@@ -539,6 +588,8 @@ def handler(event, context):
                 "REDSHIFT_USER": redshift_config.get("user", ""),
                 "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
                 "REDSHIFT_DATABASE": redshift_config.get("database", ""),
+                "REDSHIFT_CLUSTER_ID": redshift_cluster_id,  # For Redshift Data API
+                "USE_REDSHIFT_DATA_API": "true",  # Enable Data API by default (faster)
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
             vpc=vpc if vpc_id else None,
@@ -547,8 +598,24 @@ def handler(event, context):
             allow_public_subnet=False,  # Ensure Lambda is in private subnets
         )
         
-        # Add the redshift-connector layer to QueryExec Lambda
+        # Add the redshift-connector layer to QueryExec Lambda (for fallback)
         query_exec_lambda.add_layers(redshift_layer)
+        
+        # Grant Redshift Data API permissions to Lambda execution role
+        # This allows the Lambda to use Redshift Data API (faster, no VPC overhead)
+        query_exec_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="RedshiftDataAPIPermissions",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "redshift-data:ExecuteStatement",
+                    "redshift-data:DescribeStatement",
+                    "redshift-data:GetStatementResult",
+                    "redshift-data:CancelStatement",
+                ],
+                resources=["*"],  # Data API doesn't support resource-level permissions
+            )
+        )
 
         # ========================================
         # Bedrock AgentCore Runtime for Supervisor

@@ -22,14 +22,24 @@ Authors: PTG Team
 
 import os
 import logging
-from typing import List, Dict, Any
+import re
+import time
+from typing import List, Dict, Any, Optional
 
+# Try to import boto3 for Redshift Data API (preferred method)
+try:
+    import boto3
+    from botocore.exceptions import ClientError
+    BOTO3_AVAILABLE = True
+except ImportError:
+    BOTO3_AVAILABLE = False
+
+# Try to import redshift_connector (fallback method)
 try:
     import redshift_connector
+    REDSHIFT_CONNECTOR_AVAILABLE = True
 except ImportError:
-    raise ImportError(
-        "redshift-connector is required. Install with: pip install redshift-connector"
-    )
+    REDSHIFT_CONNECTOR_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -40,48 +50,254 @@ REDSHIFT_USER = os.getenv("REDSHIFT_USER", "")
 REDSHIFT_PASSWORD = os.getenv("REDSHIFT_PASSWORD", "")
 REDSHIFT_DATABASE = os.getenv("REDSHIFT_DATABASE", "")
 
+# Redshift Data API configuration (preferred method)
+REDSHIFT_CLUSTER_ID = os.getenv("REDSHIFT_CLUSTER_ID", "")
+REDSHIFT_IAM_ROLE = os.getenv("REDSHIFT_IAM_ROLE", None)
 
-def execute_query(sql_query: str) -> List[Dict[str, Any]]:
+# Feature flag to control which method to use
+# Set USE_REDSHIFT_DATA_API=false to use redshift_connector (legacy method)
+USE_REDSHIFT_DATA_API = os.getenv("USE_REDSHIFT_DATA_API", "true").lower() == "true"
+
+
+def _extract_cluster_identifier_from_host(host: str) -> Optional[str]:
     """
-    Execute SQL query on Redshift provisioned cluster using direct connection.
+    Extract Redshift cluster identifier from hostname.
     
-    This is the core database access function following industry standard patterns:
-    - Simple input/output contract
-    - Returns raw query results as List[Dict]
-    - No business logic or agent-specific formatting
-    - Proper error handling and resource cleanup
-    
-    The function:
-    - Connects to Redshift using redshift_connector
-    - Sets search_path to quinsight, public
-    - Executes the SQL query
-    - Converts results to list of dictionaries
-    - Handles datetime serialization for JSON compatibility
+    Redshift hostname formats:
+    - Provisioned: <cluster-identifier>.<account-number>.<region>.redshift.amazonaws.com
+    - RA3/Serverless: <cluster-identifier>.<namespace-id>.<region>.redshift.amazonaws.com
     
     Args:
-        sql_query: SQL query string to execute (SELECT queries only)
+        host: Redshift hostname
         
     Returns:
-        List of dictionaries representing result rows. Each dictionary maps
-        column names to values. Empty list if no results.
+        Cluster identifier or None if extraction fails
+    """
+    if not host:
+        return None
+    
+    # Remove port if present (e.g., hostname:5439)
+    host_without_port = host.split(':')[0]
+    
+    # Pattern: cluster-name.<anything>.<region>.redshift.amazonaws.com
+    # This handles both account numbers (numeric) and namespace IDs (alphanumeric)
+    pattern = r'^([^.]+)\.[^.]+\.redshift\.amazonaws\.com'
+    match = re.match(pattern, host_without_port)
+    if match:
+        return match.group(1)
+    
+    # Fallback: extract first part before first dot
+    # This handles custom domains or non-standard hostnames
+    parts = host_without_port.split('.')
+    if len(parts) > 0:
+        return parts[0]
+    
+    return None
+
+
+def _convert_data_api_value(value_dict: Dict[str, Any]) -> Any:
+    """
+    Convert Redshift Data API value dictionary to Python native type.
+    
+    Data API returns values as dicts like:
+    - {"stringValue": "..."}
+    - {"longValue": 123}
+    - {"doubleValue": 123.45}
+    - {"booleanValue": true}
+    - {"isNull": true}
+    
+    Args:
+        value_dict: Value dictionary from Data API
         
-        Example:
-            [
-                {"column1": "value1", "column2": 123},
-                {"column1": "value2", "column2": 456}
-            ]
+    Returns:
+        Python native value (str, int, float, bool, None)
+    """
+    if not isinstance(value_dict, dict):
+        return value_dict
+    
+    # Handle null values
+    if value_dict.get("isNull", False):
+        return None
+    
+    # Handle different value types
+    if "stringValue" in value_dict:
+        value = value_dict["stringValue"]
+        # Try to parse as datetime if it looks like one
+        # Data API returns timestamps as strings, so we preserve them as-is
+        # The caller can handle datetime parsing if needed
+        return value
+    elif "longValue" in value_dict:
+        return int(value_dict["longValue"])
+    elif "doubleValue" in value_dict:
+        return float(value_dict["doubleValue"])
+    elif "booleanValue" in value_dict:
+        return bool(value_dict["booleanValue"])
+    elif "blobValue" in value_dict:
+        # Binary data - return as base64 string
+        return value_dict["blobValue"]
+    else:
+        # Unknown type - return first value found
+        return next(iter(value_dict.values()), None)
+
+
+def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
+    """
+    Execute SQL query using Redshift Data API (faster, Lambda-optimized).
+    
+    This method:
+    - Uses HTTPS instead of direct SQL connections
+    - No VPC networking overhead
+    - No TCP connection handshake per query
+    - Automatic retries and session management
+    
+    Args:
+        sql_query: SQL query string to execute
+        
+    Returns:
+        List of dictionaries representing result rows
         
     Raises:
-        ValueError: If Redshift connection details are missing from environment
-        redshift_connector.Error: If database connection or query execution fails
-        RuntimeError: If query execution fails with a general error
-        
-    Example:
-        >>> from shared.redshift import execute_query
-        >>> results = execute_query("SELECT vendor_name, revenue FROM vendors LIMIT 5")
-        >>> print(results)
-        [{"vendor_name": "Vendor A", "revenue": 10000}, ...]
+        ValueError: If required configuration is missing
+        RuntimeError: If query execution fails
     """
+    if not BOTO3_AVAILABLE:
+        raise RuntimeError(
+            "boto3 is required for Redshift Data API. Install with: pip install boto3"
+        )
+    
+    # Determine cluster identifier
+    cluster_id = REDSHIFT_CLUSTER_ID
+    if not cluster_id and REDSHIFT_HOST:
+        cluster_id = _extract_cluster_identifier_from_host(REDSHIFT_HOST)
+    
+    if not cluster_id:
+        raise ValueError(
+            "REDSHIFT_CLUSTER_ID is required for Redshift Data API. "
+            "Either set REDSHIFT_CLUSTER_ID environment variable or ensure "
+            "REDSHIFT_HOST follows the standard Redshift hostname format."
+        )
+    
+    if not REDSHIFT_DATABASE:
+        raise ValueError("REDSHIFT_DATABASE is required for Redshift Data API")
+    
+    if not REDSHIFT_USER and not REDSHIFT_IAM_ROLE:
+        raise ValueError(
+            "Either REDSHIFT_USER or REDSHIFT_IAM_ROLE is required for Redshift Data API"
+        )
+    
+    try:
+        # Initialize Data API client
+        data_api = boto3.client("redshift-data", region_name=os.getenv("AWS_REGION", "us-west-2"))
+        
+        # Prepare SQL with search_path (set it as a separate statement before the query)
+        # This matches the behavior of the original implementation
+        full_sql = f"SET search_path TO quinsight, public; {sql_query}"
+        
+        logger.info(
+            "Executing query via Redshift Data API on cluster: %s, database: %s",
+            cluster_id,
+            REDSHIFT_DATABASE
+        )
+        
+        # Submit statement
+        execute_params = {
+            "ClusterIdentifier": cluster_id,
+            "Database": REDSHIFT_DATABASE,
+            "Sql": full_sql,
+        }
+        
+        # Use IAM role if available, otherwise use DbUser with password
+        if REDSHIFT_IAM_ROLE:
+            # IAM-based authentication (no password needed)
+            execute_params["DbUser"] = REDSHIFT_USER
+            # Note: When using IAM role, the Lambda execution role must have
+            # permission to assume the Redshift IAM role
+        else:
+            # Database user/password authentication
+            if not REDSHIFT_USER:
+                raise ValueError("REDSHIFT_USER is required when not using IAM role")
+            execute_params["DbUser"] = REDSHIFT_USER
+        
+        response = data_api.execute_statement(**execute_params)
+        statement_id = response["Id"]
+        
+        logger.debug("Redshift Data API statement ID: %s", statement_id)
+        
+        # Poll for completion (with timeout)
+        max_wait_time = 300  # 5 minutes max
+        poll_interval = 0.25  # 250ms polling
+        start_time = time.time()
+        
+        while True:
+            elapsed = time.time() - start_time
+            if elapsed > max_wait_time:
+                raise RuntimeError(f"Query execution timed out after {max_wait_time} seconds")
+            
+            desc = data_api.describe_statement(Id=statement_id)
+            status = desc["Status"]
+            
+            if status in ("FAILED", "ABORTED"):
+                error_msg = desc.get("Error", "Unknown error")
+                raise RuntimeError(f"Redshift query failed: {error_msg}")
+            
+            if status == "FINISHED":
+                break
+            
+            time.sleep(poll_interval)
+        
+        # Fetch results
+        result_rows = data_api.get_statement_result(Id=statement_id)
+        
+        # Extract column names
+        column_names = [col["name"] for col in result_rows.get("ColumnMetadata", [])]
+        
+        # Convert records to list of dictionaries
+        output = []
+        records = result_rows.get("Records", [])
+        
+        for record in records:
+            row = {}
+            for col_name, value_dict in zip(column_names, record):
+                # Convert Data API value format to Python native type
+                value = _convert_data_api_value(value_dict)
+                row[col_name] = value
+            output.append(row)
+        
+        logger.info("Query executed successfully via Data API, returned %d rows", len(output))
+        return output
+        
+    except ClientError as e:
+        error_code = e.response.get("Error", {}).get("Code", "Unknown")
+        error_msg = e.response.get("Error", {}).get("Message", str(e))
+        logger.error("Redshift Data API error [%s]: %s", error_code, error_msg, exc_info=True)
+        raise RuntimeError(f"Redshift Data API error: {error_msg}") from e
+    except Exception as e:
+        error_msg = f"Unexpected error executing Redshift query via Data API: {str(e)}"
+        logger.error(error_msg, exc_info=True)
+        raise RuntimeError(error_msg) from e
+
+
+def _execute_query_connector(sql_query: str) -> List[Dict[str, Any]]:
+    """
+    Execute SQL query using redshift_connector (legacy method).
+    
+    This is the original implementation maintained for backward compatibility.
+    
+    Args:
+        sql_query: SQL query string to execute
+        
+    Returns:
+        List of dictionaries representing result rows
+        
+    Raises:
+        ValueError: If required configuration is missing
+        RuntimeError: If query execution fails
+    """
+    if not REDSHIFT_CONNECTOR_AVAILABLE:
+        raise RuntimeError(
+            "redshift-connector is required. Install with: pip install redshift-connector"
+        )
+    
     # Validate connection parameters
     if not all([REDSHIFT_HOST, REDSHIFT_USER, REDSHIFT_PASSWORD, REDSHIFT_DATABASE]):
         error_msg = (
@@ -159,4 +375,103 @@ def execute_query(sql_query: str) -> List[Dict[str, Any]]:
         if conn:
             conn.close()
             logger.debug("Redshift connection closed")
+
+
+def execute_query(sql_query: str) -> List[Dict[str, Any]]:
+    """
+    Execute SQL query on Redshift provisioned cluster.
+    
+    This is the core database access function following industry standard patterns:
+    - Simple input/output contract
+    - Returns raw query results as List[Dict]
+    - No business logic or agent-specific formatting
+    - Proper error handling and resource cleanup
+    
+    The function automatically selects the best method based on configuration:
+    - Redshift Data API (default, faster for Lambda): Uses HTTPS, no VPC overhead
+    - redshift_connector (fallback): Direct SQL connection via VPC
+    
+    Both methods:
+    - Set search_path to quinsight, public
+    - Execute the SQL query
+    - Convert results to list of dictionaries
+    - Handle datetime serialization for JSON compatibility
+    
+    The function will automatically fall back to redshift_connector if:
+    - Cluster identifier cannot be extracted from hostname
+    - Data API is not properly configured
+    - Data API execution fails
+    
+    Args:
+        sql_query: SQL query string to execute (SELECT queries only)
+        
+    Returns:
+        List of dictionaries representing result rows. Each dictionary maps
+        column names to values. Empty list if no results.
+        
+        Example:
+            [
+                {"column1": "value1", "column2": 123},
+                {"column1": "value2", "column2": 456}
+            ]
+        
+    Raises:
+        ValueError: If Redshift connection details are missing from environment
+        RuntimeError: If query execution fails
+        
+    Example:
+        >>> from shared.redshift import execute_query
+        >>> results = execute_query("SELECT vendor_name, revenue FROM vendors LIMIT 5")
+        >>> print(results)
+        [{"vendor_name": "Vendor A", "revenue": 10000}, ...]
+    """
+    # Check if we should attempt Data API
+    should_use_data_api = USE_REDSHIFT_DATA_API and BOTO3_AVAILABLE
+    
+    if should_use_data_api:
+        # Pre-check: Verify we can determine cluster identifier before attempting Data API
+        cluster_id = REDSHIFT_CLUSTER_ID
+        if not cluster_id and REDSHIFT_HOST:
+            cluster_id = _extract_cluster_identifier_from_host(REDSHIFT_HOST)
+        
+        # If we can't determine cluster ID, skip Data API and use connector
+        if not cluster_id:
+            if REDSHIFT_CONNECTOR_AVAILABLE and all([REDSHIFT_HOST, REDSHIFT_USER, REDSHIFT_PASSWORD, REDSHIFT_DATABASE]):
+                logger.info(
+                    "Cluster identifier could not be extracted from hostname '%s'. "
+                    "Falling back to redshift_connector. To use Data API, set REDSHIFT_CLUSTER_ID explicitly.",
+                    REDSHIFT_HOST
+                )
+                return _execute_query_connector(sql_query)
+            else:
+                # Can't use either method
+                raise ValueError(
+                    "Cannot use Redshift Data API (cluster identifier not found) and "
+                    "redshift_connector is not available or misconfigured. "
+                    "Either set REDSHIFT_CLUSTER_ID explicitly or ensure redshift_connector is properly configured."
+                )
+        
+        # We have a cluster ID, attempt Data API
+        try:
+            return _execute_query_data_api(sql_query)
+        except (ValueError, RuntimeError) as e:
+            # If Data API fails, fall back to connector if available
+            if REDSHIFT_CONNECTOR_AVAILABLE and all([REDSHIFT_HOST, REDSHIFT_USER, REDSHIFT_PASSWORD, REDSHIFT_DATABASE]):
+                logger.warning(
+                    "Redshift Data API failed, falling back to redshift_connector: %s",
+                    str(e)
+                )
+                return _execute_query_connector(sql_query)
+            else:
+                # Can't fall back, raise the error
+                raise
+    
+    # Use redshift_connector (either explicitly requested or as fallback)
+    elif REDSHIFT_CONNECTOR_AVAILABLE:
+        return _execute_query_connector(sql_query)
+    else:
+        raise RuntimeError(
+            "Neither Redshift Data API (boto3) nor redshift_connector is available. "
+            "Install boto3 (preferred) or redshift-connector."
+        )
 
