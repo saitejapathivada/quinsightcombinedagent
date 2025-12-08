@@ -223,16 +223,10 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         
         logger.debug("Redshift Data API statement ID: %s", statement_id)
         
-        # Poll for completion (with timeout)
-        max_wait_time = 300  # 5 minutes max
+        # Poll for completion (no timeout - let query run as long as needed)
         poll_interval = 0.25  # 250ms polling
-        start_time = time.time()
         
         while True:
-            elapsed = time.time() - start_time
-            if elapsed > max_wait_time:
-                raise RuntimeError(f"Query execution timed out after {max_wait_time} seconds")
-            
             desc = data_api.describe_statement(Id=statement_id)
             status = desc["Status"]
             
@@ -241,12 +235,55 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                 raise RuntimeError(f"Redshift query failed: {error_msg}")
             
             if status == "FINISHED":
-                break
+                # For multi-statement queries (SET + SELECT), wait a bit more to ensure
+                # the result set is fully available
+                has_result_set = desc.get("HasResultSet", False)
+                if has_result_set:
+                    # Small delay to ensure result set is ready
+                    time.sleep(0.1)
+                    break
+                else:
+                    # Query completed but has no result set (e.g., DDL statements or SET commands)
+                    logger.info("Query completed but has no result set")
+                    return []
             
             time.sleep(poll_interval)
         
-        # Fetch results
-        result_rows = data_api.get_statement_result(Id=statement_id)
+        # Fetch results (with retry for timing issues)
+        max_retries = 3
+        retry_delay = 0.5
+        result_rows = None
+        
+        for attempt in range(max_retries):
+            try:
+                result_rows = data_api.get_statement_result(Id=statement_id)
+                break
+            except ClientError as e:
+                error_code = e.response.get("Error", {}).get("Code", "")
+                error_msg = e.response.get("Error", {}).get("Message", "")
+                
+                if error_code == "ResourceNotFoundException" and "does not have result" in error_msg:
+                    if attempt < max_retries - 1:
+                        # Wait a bit and retry - result might not be ready yet
+                        logger.debug(f"Result not ready yet, retrying in {retry_delay}s (attempt {attempt + 1}/{max_retries})")
+                        time.sleep(retry_delay)
+                        retry_delay *= 2  # Exponential backoff
+                        continue
+                    else:
+                        # After all retries, check if query actually has results
+                        desc = data_api.describe_statement(Id=statement_id)
+                        has_result_set = desc.get("HasResultSet", False)
+                        if not has_result_set:
+                            logger.info("Query completed but has no result set")
+                            return []
+                        # If it should have results but doesn't, this is unexpected
+                        raise RuntimeError(f"Query completed but result is not available: {error_msg}")
+                else:
+                    # Other errors should be raised immediately
+                    raise
+        
+        if result_rows is None:
+            raise RuntimeError("Failed to retrieve query results after retries")
         
         # Extract column names
         column_names = [col["name"] for col in result_rows.get("ColumnMetadata", [])]
