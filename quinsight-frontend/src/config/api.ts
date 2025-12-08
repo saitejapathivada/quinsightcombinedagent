@@ -7,7 +7,7 @@
 
 export const API_CONFIG = {
   // Base URL for API - set via environment variable
-  BASE_URL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api',
+  BASE_URL: import.meta.env.VITE_API_BASE_URL || 'https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod',
   
   // API endpoints
   ENDPOINTS: {

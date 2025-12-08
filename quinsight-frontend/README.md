@@ -1,45 +1,93 @@
-# 🚀 Quinsight Frontend - Production Setup
+# Quinsight Frontend
 
-A production-ready React-based analytics workspace application built with TypeScript, Vite, and Tailwind CSS, configured for AWS Amplify deployment.
+A React-based analytics platform built with TypeScript, Vite, and Tailwind CSS for data visualization and query execution.
 
----
+## 🚀 Quick Start
 
-## 🎯 Quick Start
+### Prerequisites
 
-### **NEW TO THIS PROJECT?** 
-**👉 Start here: [WHAT_TO_DO_NEXT.md](./WHAT_TO_DO_NEXT.md)** - Simple step-by-step guide for beginners!
+- **Node.js**: 18.x or higher
+- **npm**: 9.x or higher
 
-### For First-Time Setup:
-1. **👉 START HERE**: Read [WHAT_TO_DO_NEXT.md](./WHAT_TO_DO_NEXT.md) - Simple step-by-step guide
-2. **⚡ Super Simple**: [SIMPLE_GUIDE.md](./SIMPLE_GUIDE.md) - Just 3 steps to get started!
-3. **📖 Full Guide**: [docs/START_HERE.md](./docs/START_HERE.md) - Complete documentation
-4. **☁️ Deploy**: See deployment guides when ready
+### Local Setup
 
----
+1. **Clone the repository**
+   ```bash
+   git clone <repository-url>
+   cd quinsight-frontend
+   ```
 
-## 📁 Project Structure
+2. **Install dependencies**
+   ```bash
+   npm install
+   ```
 
+3. **Create environment file**
+   Copy `.env.example` to `.env` and update with your values:
+   ```bash
+   cp .env.example .env
+   ```
+   
+   Or create a `.env` file manually in the root directory:
+   ```env
+   VITE_API_BASE_URL=https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod
+   VITE_BEDROCK_AGENTCORE_ENDPOINT=https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT
+   
+   # Azure AD Configuration
+   VITE_AZURE_TENANT_ID=your-tenant-id
+   VITE_AZURE_CLIENT_ID=your-client-id
+   VITE_AZURE_REDIRECT_URI=http://localhost:3000
+   VITE_AZURE_API_SCOPE=your-api-scope
+   ```
+
+4. **Start development server**
+   ```bash
+   npm run dev
+   ```
+   
+   The app will open at `http://localhost:3000`
+
+## 📦 Available Scripts
+
+```bash
+# Development
+npm run dev          # Start dev server (port 3000)
+
+# Build
+npm run build        # Build for production
+npm run preview      # Preview production build
+
+# Code Quality
+npm run lint         # Run ESLint
+npm run type-check   # TypeScript type checking
+npm run format       # Format code with Prettier
 ```
-Quinsight_frontend/
-├── docs/                   # Documentation
-│   ├── START_HERE.md
-│   ├── QUICK_START.md
-│   ├── SETUP_GUIDE.md
-│   ├── PREREQUISITES.md
-│   └── STEP_BY_STEP_SUMMARY.md
-├── src/                    # Source code (to be migrated from Figma code)
-├── public/                 # Static assets
-├── amplify.yml             # AWS Amplify configuration
-├── vite.config.ts          # Vite configuration
-├── package.json            # Dependencies
-├── tsconfig.json           # TypeScript configuration
-├── tailwind.config.js      # Tailwind CSS configuration
-└── .gitignore             # Git ignore rules
+
+## 🔧 Configuration
+
+### Environment Variables
+
+Create a `.env` file in the root directory:
+
+```env
+# API Base URL (for FAQ questions endpoint)
+VITE_API_BASE_URL=https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod
+
+# Bedrock AgentCore Runtime Endpoint (for executing queries)
+VITE_BEDROCK_AGENTCORE_ENDPOINT=https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT
+
+# Azure AD Configuration (for authentication)
+VITE_AZURE_TENANT_ID=your-tenant-id
+VITE_AZURE_CLIENT_ID=your-client-id
+VITE_AZURE_REDIRECT_URI=http://localhost:3000
+VITE_AZURE_API_SCOPE=your-api-scope
 ```
 
-**Note**: The `Quinsight PL/` folder contains the original Figma code and will be migrated to the production structure.
+**Defaults (if not set in .env):**
+- API Base URL: `https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod`
+- Bedrock AgentCore: `https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT`
 
----
+**Note:** All API endpoints use Azure AD bearer token authentication. See Authentication section below.
 
 ## 🛠️ Tech Stack
 
@@ -47,138 +95,118 @@ Quinsight_frontend/
 - **Build Tool**: Vite 6.3.5
 - **Styling**: Tailwind CSS v4
 - **UI Components**: Radix UI + shadcn/ui
-- **Charts**: Recharts
+- **Charts**: Recharts 2.15.2
 - **Icons**: Lucide React
-- **Hosting**: AWS Amplify (configured)
 
----
+## 📁 Project Structure
 
-## 🚀 Quick Commands
-
-```bash
-# Install dependencies
-npm install
-
-# Run development server
-npm run dev
-
-# Build for production
-npm run build
-
-# Preview production build
-npm run preview
-
-# Run linting
-npm run lint
-
-# Run type checking
-npm run type-check
+```
+quinsight-frontend/
+├── src/
+│   ├── components/          # React components
+│   │   ├── ui/              # shadcn/ui components
+│   │   ├── Sidebar.tsx      # Left sidebar with FAQ/queries
+│   │   ├── ResultsStack.tsx # Dashboard results display
+│   │   └── ConversationVisualization.tsx  # Chat mode charts
+│   ├── services/
+│   │   └── api.ts           # API service layer
+│   ├── types/
+│   │   └── api.ts           # TypeScript types
+│   └── App.tsx              # Main application component
+├── public/                  # Static assets
+├── .env                     # Environment variables (create this)
+├── vite.config.ts           # Vite configuration
+├── package.json             # Dependencies
+└── README.md                # This file
 ```
 
----
+## ✨ Features
 
-## 📚 Documentation
-
-All documentation is in the `docs/` folder:
-
-- **[START_HERE.md](./docs/START_HERE.md)** - Complete getting started guide
-- **[QUICK_START.md](./docs/QUICK_START.md)** - Get running in 5 minutes
-- **[SETUP_GUIDE.md](./docs/SETUP_GUIDE.md)** - AWS Amplify deployment guide
-- **[PREREQUISITES.md](./docs/PREREQUISITES.md)** - System requirements
-- **[STEP_BY_STEP_SUMMARY.md](./docs/STEP_BY_STEP_SUMMARY.md)** - Development roadmap
-
----
-
-## 🎯 Features
-
-- **Dashboard View**: Interactive analytics dashboard
-- **Conversation Mode**: Chat-like interface for queries
-- **Query Execution**: Step-by-step query processing visualization
-- **Data Visualization**: Charts and graphs for data insights
+- **Dashboard Mode**: Tabbed interface with data tables, charts, and insights
+- **Conversation Mode**: Chat-like interface for query results
+- **FAQ Integration**: Pre-defined queries from backend API
+- **Real-time Charts**: Interactive charts using Recharts
 - **Responsive Design**: Works on desktop, tablet, and mobile
-- **Dark Theme**: Beautiful dark theme UI
+- **Dark Theme**: Modern dark UI
 
----
+## 🔌 API Integration
 
-## ☁️ Deployment
+The frontend uses a single API base URL for all endpoints:
 
-### AWS Amplify (Recommended)
-1. Follow the [SETUP_GUIDE.md](./docs/SETUP_GUIDE.md)
-2. Connect your Git repository
-3. Deploy automatically on push
+**Base URL:** `https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod`
 
-### Manual Deployment
-1. Build the project: `npm run build`
-2. Deploy the `build/` folder to any static hosting service
+**Endpoints:**
+- `GET /questions` - Get FAQ questions list
+- `GET /faq/:questionId` - Execute FAQ query by ID
 
----
-
-## 🔧 Development
-
-### Prerequisites
-- Node.js 18.x or higher
-- npm 9.x or higher
-- AWS Account (for deployment)
-
-See [PREREQUISITES.md](./docs/PREREQUISITES.md) for detailed requirements.
-
-### Environment Variables
-Create a `.env` file for local development:
-```env
-VITE_API_URL=your-api-url
-VITE_APP_NAME=Quinsight
-```
-
-**Note**: Vite requires the `VITE_` prefix for environment variables.
-
----
+See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for complete API specification.
 
 ## 🐛 Troubleshooting
 
-### Common Issues:
-1. **Port already in use**: Change port in `vite.config.ts` or use `--port` flag
-2. **Build errors**: Check Node.js version (should be 18+)
-3. **Missing dependencies**: Delete `node_modules` and run `npm install` again
+### Port Already in Use
+```bash
+# Kill process on port 3000 (Windows)
+netstat -ano | findstr :3000
+taskkill /PID <PID> /F
 
-For more help, see the [SETUP_GUIDE.md](./docs/SETUP_GUIDE.md) troubleshooting section.
+# Or use different port
+npm run dev -- --port 3001
+```
 
----
+### Dependencies Issues
+```bash
+# Delete node_modules and reinstall
+rm -rf node_modules package-lock.json
+npm install
+```
 
-## 📝 Migration from Figma Code
+### Environment Variables Not Loading
+- Make sure `.env` file is in the root directory (same level as `package.json`)
+- Restart the dev server after changing `.env`
+- Variables must start with `VITE_` prefix
 
-The code in `Quinsight PL/` folder needs to be migrated to the production structure:
+### API Connection Errors
+- Check that `VITE_API_BASE_URL` and `VITE_BEDROCK_AGENTCORE_ENDPOINT` are correct in `.env`
+- Verify backend API is running
+- Check browser console for specific error messages
+- **Authentication**: Ensure Azure AD is properly configured (see Authentication section)
 
-1. Copy `src/` folder from `Quinsight PL/` to root `src/`
-2. Copy `public/` folder (if exists) to root `public/`
-3. Update imports if needed
-4. Test the application
-5. Remove `Quinsight PL/` folder after migration
+### Authentication
+All API endpoints use Azure AD bearer token authentication. Configure authentication via:
+- Set up Azure AD app registration
+- Configure redirect URIs in Azure Portal
+- Set environment variables in `.env` file (see Configuration section)
+- Login will be handled automatically via Microsoft Authentication Library (MSAL)
 
----
+## 📚 Additional Documentation
 
-## 🎓 Learning Resources
+- **[API_DOCUMENTATION.md](./API_DOCUMENTATION.md)** - Complete API specification for backend team
+- See `src/` folder for component documentation in code comments
 
-- [React Documentation](https://react.dev/)
-- [Vite Documentation](https://vitejs.dev/)
-- [Tailwind CSS Documentation](https://tailwindcss.com/)
-- [AWS Amplify Documentation](https://docs.amplify.aws/)
+## 🚀 Deployment
 
----
+### Build for Production
+```bash
+npm run build
+```
 
-## 📄 License
+This creates a `build/` folder with production-ready files.
 
-This project is a production setup for Quinsight analytics workspace. Please refer to the original design for licensing information.
+### AWS Amplify Deployment
+The project is configured for AWS Amplify. See the deployment guide in your AWS Console.
 
----
+## 📝 Development Notes
 
-## 🆘 Support
+- The app runs on port **3000** by default
+- Build output goes to `build/` directory
+- TypeScript strict mode is enabled
+- ESLint and Prettier are configured
 
-- Check documentation in the `docs/` folder
-- Review [SETUP_GUIDE.md](./docs/SETUP_GUIDE.md) for detailed instructions
-- Check [PREREQUISITES.md](./docs/PREREQUISITES.md) for system requirements
+## 🤝 Contributing
 
----
-
-**Last Updated**: January 2025
-**Status**: Production Ready 🚀
+1. Create a feature branch from `main`
+2. Make your changes
+3. Test locally
+4. Commit and push to your branch
+5. Create a pull request
 

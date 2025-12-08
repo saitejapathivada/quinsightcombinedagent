@@ -163,7 +163,10 @@ const DONUT_GRADIENTS = [
 export function ConversationVisualization({ data }: ConversationVisualizationProps) {
   // Use API data from props - no mock data fallback
   // Data should come from API response with structure: { type, chartData, description }
+  console.log('ConversationVisualization - Received data:', data);
+  
   if (!data || !data.chartData || (Array.isArray(data.chartData) && data.chartData.length === 0)) {
+    console.log('ConversationVisualization - No chart data available');
     return (
       <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
         <div className="text-center text-slate-400">
@@ -175,9 +178,149 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
   const type = data.type || 'default_bar';
   const chartData = data.chartData || [];
+  const config = data.config || {};
+  
+  // Extract axis labels from config (new format: config.xAxis.label.value)
+  const getXAxisLabel = () => {
+    // Try new format first: config.xAxis.label.value
+    if (config?.xAxis?.label?.value) {
+      return config.xAxis.label.value;
+    }
+    // Fallback to old format: config.scales.x.title.text
+    if (config?.scales?.x?.title?.text) {
+      return config.scales.x.title.text;
+    }
+    return '';
+  };
+  
+  const getYAxisLabel = () => {
+    // Try new format first: config.yAxis.label.value
+    if (config?.yAxis?.label?.value) {
+      return config.yAxis.label.value;
+    }
+    // Fallback to old format: config.scales.y.title.text
+    if (config?.scales?.y?.title?.text) {
+      return config.scales.y.title.text;
+    }
+    return '';
+  };
+  
+  // For combo charts with multiple Y-axes
+  const getYAxisLabels = () => {
+    // Check if we have left/right Y-axis labels
+    if (config?.yAxis?.left?.label?.value || config?.yAxis?.right?.label?.value) {
+      return {
+        left: config.yAxis.left?.label?.value || '',
+        right: config.yAxis.right?.label?.value || ''
+      };
+    }
+    // Single Y-axis
+    const yLabel = getYAxisLabel();
+    return yLabel || '';
+  };
+  
+  console.log('ConversationVisualization - Type:', type);
+  console.log('ConversationVisualization - Chart data length:', chartData.length);
+  console.log('ConversationVisualization - First data point:', chartData[0]);
+  console.log('ConversationVisualization - Config:', config);
+  console.log('ConversationVisualization - X-axis label:', getXAxisLabel());
+  console.log('ConversationVisualization - Y-axis label:', getYAxisLabel());
+  
+  // Helper function to determine if a field should be formatted as currency
+  const isCurrencyField = (fieldName: string): boolean => {
+    const currencyFields = ['revenue', 'rpi', 'mediaMargin', 'cost', 'price', 'amount', 'total', 'value'];
+    return currencyFields.some(field => fieldName.toLowerCase().includes(field));
+  };
   
   // Determine visualization type based on query content
   const renderVisualization = () => {
+    console.log('renderVisualization called - type:', type);
+    // Handle line_chart and timeseries - render as area chart
+    if (type === 'line_chart' || type === 'timeseries' || type === 'revenue_timeseries' || type === 'area_chart') {
+      // Get the first data key (excluding 'name' and 'label')
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const firstDataKey = dataKeys[0] || 'value';
+      
+      console.log('Line chart rendering - Type:', type);
+      console.log('Line chart rendering - Chart data:', chartData);
+      console.log('Line chart rendering - Data keys:', dataKeys);
+      console.log('Line chart rendering - First data key:', firstDataKey);
+      
+      // Determine if we should use currency or number formatter
+      const useCurrency = isCurrencyField(firstDataKey) || type === 'revenue_timeseries' || firstDataKey.toLowerCase().includes('revenue');
+      const tickFormatter = useCurrency ? createCurrencyAxisFormatter() : createNumberAxisFormatter();
+      const tooltipFormatter = useCurrency 
+        ? (value: any) => [formatCurrency(value as number), firstDataKey]
+        : (value: any) => [formatNumber(value as number), firstDataKey];
+      
+      console.log('Rendering AreaChart with dataKey:', firstDataKey);
+      console.log('Sample data point:', chartData[0]);
+      
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '150px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <AreaChart 
+              data={chartData} 
+              margin={{ top: 10, right: 15, left: 5, bottom: 10 }}
+            >
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis 
+                dataKey="name" 
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                angle={-45}
+                textAnchor="end"
+                height={60}
+                interval={0}
+                label={{ 
+                  value: getXAxisLabel(), 
+                  position: 'insideBottom', 
+                  offset: -5,
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
+              />
+              <YAxis 
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={tickFormatter}
+                width={60}
+                label={{ 
+                  value: getYAxisLabel(), 
+                  angle: -90, 
+                  position: 'insideLeft',
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
+              />
+              <Tooltip 
+                formatter={tooltipFormatter}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ 
+                  backgroundColor: '#1F2937', 
+                  border: '1px solid #374151',
+                  borderRadius: '8px'
+                }}
+              />
+              <Area 
+                type="monotone" 
+                dataKey={firstDataKey}
+                stroke={AREA_COLORS.primary}
+                fill="url(#areaBlue)"
+                strokeWidth={2}
+                dot={{ r: 4, fill: AREA_COLORS.primary, strokeWidth: 2, stroke: '#fff' }}
+                activeDot={{ r: 6, stroke: AREA_COLORS.primary, strokeWidth: 2 }}
+                connectNulls={false}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+    
     // NEW: Combo charts for inquiries, revenue and RPI
     if (type === 'inquiries_revenue_rpi_combo') {
       return (
@@ -185,7 +328,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
           {/* Chart 1: Inquiries (Area) + RPI (Line) */}
           <div>
             <h4 className="text-sm font-medium mb-2 text-primary">Inquiries & RPI Trend</h4>
-            <ResponsiveContainer width="100%" height={220}>
+            <ResponsiveContainer width="100%" height={250}>
               <ComposedChart data={chartData}>
                 {CHART_GRADIENT_DEFINITIONS}
                 <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
@@ -195,6 +338,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
+                  label={{ 
+                    value: getXAxisLabel(), 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="left"
@@ -204,6 +353,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createNumberAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().left || '' 
+                      : getYAxisLabel(), 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="right"
@@ -213,6 +370,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createCurrencyAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().right || '' 
+                      : getYAxisLabel(), 
+                    angle: 90, 
+                    position: 'insideRight',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <Tooltip 
                   formatter={(value, name) => {
@@ -257,7 +422,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
           {/* Chart 2: Revenue (Area) + RPI (Line) */}
           <div>
             <h4 className="text-sm font-medium mb-2 text-primary">Revenue & RPI Trend</h4>
-            <ResponsiveContainer width="100%" height={220}>
+            <ResponsiveContainer width="100%" height={250}>
               <ComposedChart data={chartData}>
                 {CHART_GRADIENT_DEFINITIONS}
                 <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
@@ -267,6 +432,12 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
+                  label={{ 
+                    value: getXAxisLabel(), 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="left"
@@ -276,6 +447,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createCurrencyAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().left || '' 
+                      : getYAxisLabel(), 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <YAxis 
                   yAxisId="right"
@@ -285,6 +464,14 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={createCurrencyAxisFormatter()}
+                  label={{ 
+                    value: typeof getYAxisLabels() === 'object' 
+                      ? getYAxisLabels().right || '' 
+                      : getYAxisLabel(), 
+                    angle: 90, 
+                    position: 'insideRight',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
                 />
                 <Tooltip 
                   formatter={(value, name) => {
@@ -329,58 +516,19 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       );
     }
 
-    if (type === 'revenue_timeseries') {
-      return (
-        <ResponsiveContainer width="100%" height={200}>
-          <AreaChart data={chartData}>
-            {CHART_GRADIENT_DEFINITIONS}
-            <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
-            <XAxis 
-              dataKey="name" 
-              stroke="#9CA3AF"
-              fontSize={12}
-              tickLine={false}
-              axisLine={false}
-            />
-            <YAxis 
-              stroke="#9CA3AF"
-              fontSize={12}
-              tickLine={false}
-              axisLine={false}
-              tickFormatter={createCurrencyAxisFormatter()}
-            />
-            <Tooltip 
-              formatter={(value) => [formatCurrency(value as number), 'Revenue']}
-              labelStyle={{ color: '#E5E7EB' }}
-              contentStyle={{ 
-                backgroundColor: '#1F2937', 
-                border: '1px solid #374151',
-                borderRadius: '8px'
-              }}
-            />
-            <Area 
-              type="monotone" 
-              dataKey="value" 
-              stroke={AREA_COLORS.primary}
-              fill="url(#areaBlue)"
-              strokeWidth={2}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      );
-    }
     
     if (type === 'publisher_donut') {
       return (
-        <ResponsiveContainer width="100%" height={200}>
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
           <PieChart>
             {CHART_GRADIENT_DEFINITIONS}
             <Pie
               data={chartData}
               cx="50%"
               cy="50%"
-              innerRadius={40}
-              outerRadius={80}
+                innerRadius={50}
+                outerRadius={100}
               paddingAngle={2}
               dataKey="value"
             >
@@ -405,36 +553,58 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
             />
           </PieChart>
         </ResponsiveContainer>
+        </div>
       );
     }
     
-    if (type === 'client_bar' || type === 'default_bar') {
+    if (type === 'client_bar' || type === 'default_bar' || type === 'bar') {
+      // Determine if we should use currency or number formatter based on data
+      const firstDataPoint = chartData.length > 0 ? chartData[0] : null;
+      const valueKey = firstDataPoint && 'value' in firstDataPoint ? 'value' : Object.keys(firstDataPoint || {}).find(key => key !== 'name' && key !== 'label') || 'value';
+      const sampleValue = firstDataPoint?.[valueKey];
+      const useCurrency = type === 'client_bar' || (typeof sampleValue === 'number' && sampleValue > 100);
+      
       return (
-        <ResponsiveContainer width="100%" height={200}>
-          <BarChart data={chartData}>
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
             {CHART_GRADIENT_DEFINITIONS}
             <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
             <XAxis 
               dataKey="name" 
               stroke="#9CA3AF"
-              fontSize={10}
+                fontSize={11}
               tickLine={false}
               axisLine={false}
               angle={-45}
               textAnchor="end"
               height={60}
+                interval={0}
+                label={{ 
+                  value: getXAxisLabel(), 
+                  position: 'insideBottom', 
+                  offset: -5,
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
             />
             <YAxis 
               stroke="#9CA3AF"
-              fontSize={12}
+                fontSize={11}
               tickLine={false}
               axisLine={false}
-              tickFormatter={type === 'client_bar' ? createCurrencyAxisFormatter() : createNumberAxisFormatter()}
+                tickFormatter={useCurrency ? createCurrencyAxisFormatter() : createNumberAxisFormatter()}
+                width={60}
+                label={{ 
+                  value: getYAxisLabel(), 
+                  angle: -90, 
+                  position: 'insideLeft',
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
             />
             <Tooltip 
               formatter={(value) => [
-                type === 'client_bar' ? formatCurrency(value as number) : formatNumber(value as number), 
-                type === 'client_bar' ? 'Revenue' : 'Value'
+                  useCurrency ? formatCurrency(value as number) : formatNumber(value as number), 
+                  'Value'
               ]}
               labelStyle={{ color: '#E5E7EB' }}
               contentStyle={{ 
@@ -444,21 +614,143 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
               }}
             />
             <Bar 
+                dataKey={valueKey} 
+                fill={VERTICAL_BAR_GRADIENTS[0]}
+                radius={[4, 4, 0, 0]}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+    
+    // Handle pie charts
+    if (type === 'pie' || type === 'donut') {
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <PieChart>
+              {CHART_GRADIENT_DEFINITIONS}
+              <Pie
+                data={chartData}
+                cx="50%"
+                cy="50%"
+                innerRadius={type === 'donut' ? 50 : 0}
+                outerRadius={100}
+                paddingAngle={2}
               dataKey="value" 
+              >
+                {chartData.map((_entry: any, index: number) => (
+                  <Cell key={`cell-${index}`} fill={DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]} />
+                ))}
+                <LabelList 
+                  dataKey="name" 
+                  position="outside"
+                  fontSize={10}
+                  fill="#E5E7EB"
+                />
+              </Pie>
+              <Tooltip 
+                formatter={(value) => [formatNumber(value as number), 'Value']}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ 
+                  backgroundColor: '#1F2937', 
+                  border: '1px solid #374151',
+                  borderRadius: '8px'
+                }}
+              />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+    
+    // Fallback: Try to render as bar chart if we have data
+    if (chartData.length > 0 && chartData[0]) {
+      const firstDataPoint = chartData[0];
+      const dataKeys = Object.keys(firstDataPoint).filter(key => key !== 'name' && key !== 'label');
+      const valueKey = dataKeys[0] || 'value';
+      
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 35 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis 
+                dataKey="name" 
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                height={40}
+                label={{ 
+                  value: getXAxisLabel(), 
+                  position: 'insideBottom', 
+                  offset: -5,
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
+              />
+              <YAxis 
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ 
+                  value: getYAxisLabel(), 
+                  angle: -90, 
+                  position: 'insideLeft',
+                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                }}
+              />
+              <Tooltip 
+                formatter={(value) => [formatNumber(value as number), valueKey]}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ 
+                  backgroundColor: '#1F2937', 
+                  border: '1px solid #374151',
+                  borderRadius: '8px'
+                }}
+              />
+              <Bar 
+                dataKey={valueKey} 
               fill={VERTICAL_BAR_GRADIENTS[0]}
               radius={[4, 4, 0, 0]}
             />
           </BarChart>
         </ResponsiveContainer>
+        </div>
       );
     }
     
-    return null;
+    return (
+      <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
+        <div className="text-center text-slate-400">
+          Chart type "{type}" not supported or no data available.
+        </div>
+      </div>
+    );
   };
+
+  const renderedChart = renderVisualization();
+  console.log('ConversationVisualization - Rendered chart:', renderedChart);
+  
+  if (!renderedChart) {
+    console.warn('ConversationVisualization - renderVisualization returned null/undefined');
+    return (
+      <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
+        <div className="text-center text-slate-400">
+          Chart type "{type}" not supported or renderVisualization returned null.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full">
-      {renderVisualization()}
+      {renderedChart}
     </div>
   );
 }

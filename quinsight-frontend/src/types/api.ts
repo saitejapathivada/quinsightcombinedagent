@@ -17,9 +17,70 @@ export interface QueryResponse {
     tableData: any[];
     summary: any;
     visualization?: {
+      status: string;
+      kpis?: Array<{
+        label: string;
+        value: string;
+        icon: string;
+        trend: string | null;
+      }>;
+      data?: {
+        columns: string[];
+        rows: any[];
+      };
+      visualization?: {
+        type: string;
+        title: string;
+        chart_data?: {
+          // New Bedrock AgentCore format
+          data?: Array<Record<string, any>>;
+          dataKeys?: Array<{
+            key: string;
+            name: string;
+            stroke?: string;
+            fill?: string;
+          }>;
+          xAxisKey?: string;
+          xAxisLabel?: string;
+          yAxisLabel?: string;
+          // Legacy Chart.js format (for backward compatibility)
+          labels?: string[];
+          datasets?: Array<{
+            label: string;
+            data: number[];
+            borderColor?: string;
+            backgroundColor?: string;
+            fill?: boolean;
+            tension?: number;
+            pointRadius?: number;
+            pointHoverRadius?: number;
+            pointBackgroundColor?: string;
+            pointBorderColor?: string;
+            pointBorderWidth?: number;
+          }>;
+        };
+        config?: any;
+        alternative_views?: Array<{
       type: string;
       description: string;
-      chartData?: any[];
+        }>;
+      };
+      insights?: {
+        key_findings?: string[];
+        recommendations?: Array<{
+          category: string;
+          text: string;
+          color: string;
+        }>;
+      };
+      metadata?: {
+        row_count?: number;
+        column_count?: number;
+        columns?: string[];
+        chart_reasoning?: string;
+        question_id?: string;
+        source?: string;
+      };
     };
     insights?: string[];
   };

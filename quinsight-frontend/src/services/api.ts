@@ -6,30 +6,322 @@
  */
 
 // API Configuration
-// For AWS API Gateway, set VITE_API_BASE_URL to your API Gateway base URL
-// FAQ List API: https://phyrckuwi1.execute-api.us-west-2.amazonaws.com/dev
-// FAQ Execution API: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev
-// For local development, set to: http://localhost:8000/api
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
-// Separate base URL for FAQ execution if different API Gateway
-// Default to the FAQ execution API Gateway URL
-// FAQ Execution API Gateway - update this if your API Gateway ID is different
-// Current: 486shrrn02 (from your logs)
-// Previous: dzjuknl5v9
-const FAQ_EXECUTION_BASE_URL = import.meta.env.VITE_FAQ_EXECUTION_BASE_URL || 
-  import.meta.env.VITE_API_BASE_URL || 
-  'https://486shrrn02.execute-api.us-west-2.amazonaws.com/dev';
+// API Base URL for FAQ Questions endpoint
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 
+  'https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod';
+  
+// Bedrock AgentCore Runtime endpoint (direct)
+const BEDROCK_AGENTCORE_ENDPOINT = import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT || 
+  'https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT';
 
 // Log configuration on load
 console.log('API Configuration:', {
   API_BASE_URL,
-  FAQ_EXECUTION_BASE_URL,
+  BEDROCK_AGENTCORE_ENDPOINT,
+  authMethod: 'Azure AD Bearer Token (All Endpoints)',
   env: {
     VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL,
-    VITE_FAQ_EXECUTION_BASE_URL: import.meta.env.VITE_FAQ_EXECUTION_BASE_URL,
+    VITE_BEDROCK_AGENTCORE_ENDPOINT: import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT,
   }
 });
-const API_TIMEOUT = 30000; // 30 seconds
+const API_TIMEOUT = 120000; // 120 seconds - Bedrock queries can take longer
+
+// Helper function to get headers with Azure AD bearer token
+async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  
+  // Add Accept header for SSE streams if requested
+  if (includeAcceptHeader) {
+    headers['Accept'] = 'text/event-stream';
+  }
+  
+  try {
+    // Import getAccessToken from auth service
+    const { getAccessToken } = await import('./auth');
+    const token = await getAccessToken();
+    
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    } else {
+      console.warn('No access token available for API request');
+    }
+  } catch (error) {
+    console.error('Error getting access token:', error);
+    // Continue without token - backend will return 401 if auth is required
+  }
+  
+  return headers;
+}
+
+// Helper function to read Server-Sent Events (SSE) stream
+async function readSSEStream(response: Response): Promise<QueryResponse> {
+  // Check if body exists and is readable
+  if (!response.body) {
+    throw new Error('Response body is null or undefined');
+  }
+  
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  
+  let buffer = '';
+  let accumulatedData = '';
+  let allLines: string[] = [];
+  let hasReceivedData = false;
+  
+  try {
+    let readAttempts = 0;
+    const maxReadAttempts = 10000; // Prevent infinite loop
+    
+    while (readAttempts < maxReadAttempts) {
+      readAttempts++;
+      const { done, value } = await reader.read();
+      
+      if (done) {
+        console.log('SSE stream completed', {
+          hasReceivedData,
+          bufferLength: buffer.length,
+          accumulatedLength: accumulatedData.length,
+          linesCount: allLines.length,
+          readAttempts,
+          wasEmpty: !hasReceivedData && buffer.length === 0,
+        });
+        
+        // If we haven't received any data and buffer is empty, the stream truly had no data
+        if (!hasReceivedData && buffer.length === 0 && accumulatedData.length === 0) {
+          // Log detailed diagnostics before throwing
+          console.error('SSE Stream Diagnostics:', {
+            responseStatus: '200 OK',
+            contentType: 'text/event-stream',
+            bodyExists: true,
+            readAttempts,
+            streamCompletedImmediately: readAttempts === 1,
+          });
+        }
+        break;
+      }
+      
+      hasReceivedData = true;
+      
+      // Decode the chunk and add to buffer
+      const chunk = decoder.decode(value, { stream: true });
+      buffer += chunk;
+      
+      console.log('SSE chunk received:', {
+        chunkLength: chunk.length,
+        chunkPreview: chunk.substring(0, 200),
+        totalBufferLength: buffer.length,
+      });
+      
+      // Process complete lines (SSE format uses newlines)
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+      
+      for (const line of lines) {
+        allLines.push(line);
+        const trimmed = line.trim();
+        
+        if (!trimmed) {
+          continue;
+        }
+        
+        console.log('Processing SSE line:', trimmed.substring(0, 100));
+        
+        // Skip SSE event type lines
+        if (trimmed.startsWith('event:') || trimmed.startsWith('id:')) {
+          continue;
+        }
+        
+        // Handle "data: {...}" format
+        if (trimmed.startsWith('data: ')) {
+          const jsonStr = trimmed.substring(6).trim(); // Remove "data: " prefix
+          
+          if (jsonStr) {
+            accumulatedData += jsonStr;
+            console.log('Extracted JSON from data line:', jsonStr.substring(0, 200));
+            
+            // Try to parse if it looks like complete JSON
+            try {
+              const parsed = JSON.parse(jsonStr);
+              console.log('Successfully parsed SSE JSON:', {
+                hasQuery: !!parsed.query,
+                hasData: !!parsed.data,
+                hasVisualization: !!parsed.visualization,
+                keys: Object.keys(parsed),
+              });
+              console.log('Full SSE Response:', parsed);
+              // Check if this is a valid Bedrock response
+              if (parsed.query !== undefined || parsed.data !== undefined) {
+                const transformed = transformBedrockResponse(parsed);
+                console.log('Transformed Response:', transformed);
+                return transformed;
+              }
+            } catch (e) {
+              console.log('JSON parse failed for single line, will try accumulated:', e);
+              // Not complete JSON in this line, might be chunked
+            }
+          }
+        } else if (trimmed.startsWith('{')) {
+          // JSON without "data: " prefix
+          accumulatedData += trimmed;
+          console.log('Found JSON line without data prefix:', trimmed.substring(0, 200));
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed.query !== undefined || parsed.data !== undefined) {
+              return transformBedrockResponse(parsed);
+            }
+          } catch (e) {
+            console.log('JSON parse failed, will try accumulated:', e);
+          }
+        }
+      }
+    }
+    
+    // After stream ends, try to parse any remaining data
+    if (buffer.trim()) {
+      allLines.push(buffer);
+      const trimmed = buffer.trim();
+      console.log('Processing remaining buffer:', trimmed.substring(0, 200));
+      if (trimmed.startsWith('data: ')) {
+        accumulatedData += trimmed.substring(6).trim();
+      } else if (trimmed.startsWith('{')) {
+        accumulatedData += trimmed;
+      }
+    }
+    
+    // If no data was received at all, throw a more informative error
+    if (!hasReceivedData && allLines.length === 0) {
+      const errorMessage = 'SSE stream was empty - no data received from backend. ' +
+        'This may indicate: (1) Backend processing error, (2) Authentication/authorization issue, ' +
+        '(3) Query processing failure, or (4) Rate limiting. Please check backend logs for details.';
+      console.error('Empty SSE stream error:', {
+        errorMessage,
+        responseStatus: '200 OK',
+        contentType: 'text/event-stream',
+        hasBody: true,
+        bodyLocked: false,
+      });
+      throw new Error(errorMessage);
+    }
+    
+    // Log all lines for debugging
+    console.log('All SSE lines received:', allLines);
+    console.log('Accumulated data length:', accumulatedData.length);
+    console.log('Accumulated data preview:', accumulatedData.substring(0, 1000));
+    
+    // Final attempt to parse accumulated data
+    if (accumulatedData.trim()) {
+      try {
+        const parsed = JSON.parse(accumulatedData.trim());
+        console.log('Successfully parsed final accumulated SSE data:', {
+          hasQuery: !!parsed.query,
+          hasData: !!parsed.data,
+          keys: Object.keys(parsed),
+        });
+        if (parsed.query !== undefined || parsed.data !== undefined) {
+          return transformBedrockResponse(parsed);
+        }
+      } catch (e) {
+        console.error('Failed to parse accumulated SSE data:', {
+          error: e,
+          dataLength: accumulatedData.length,
+          dataPreview: accumulatedData.substring(0, 1000),
+        });
+      }
+    }
+    
+    // Try to find JSON in all lines combined
+    const allText = allLines.join('\n');
+    console.log('Trying to extract JSON from all text:', allText.substring(0, 1000));
+    
+    // Try to find JSON object in the text
+    const jsonMatch = allText.match(/\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/s);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]);
+        console.log('Extracted and parsed JSON from text:', {
+          hasQuery: !!parsed.query,
+          hasData: !!parsed.data,
+        });
+        if (parsed.query !== undefined || parsed.data !== undefined) {
+          return transformBedrockResponse(parsed);
+        }
+      } catch (e) {
+        console.error('Failed to parse extracted JSON:', e);
+      }
+    }
+    
+    throw new Error(`SSE stream completed but no valid JSON response found. Received ${allLines.length} lines, accumulated ${accumulatedData.length} chars. Preview: ${allText.substring(0, 500)}`);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// Helper function to parse response text that might be in different formats
+function parseResponseText(responseText: string): BedrockAgentCoreResponse {
+  // Clean the response text
+  const cleaned = responseText.trim();
+  
+  // Try direct JSON parse first
+  try {
+    return JSON.parse(cleaned);
+  } catch (e) {
+    // Continue to other parsing methods
+  }
+  
+  // Try handling SSE format ("data: {...}")
+  if (cleaned.startsWith('data: ')) {
+    try {
+      return JSON.parse(cleaned.substring(6).trim());
+    } catch (e) {
+      // Continue
+    }
+  }
+  
+  // Try extracting JSON from lines (SSE format with multiple lines)
+  const lines = cleaned.split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('data: ')) {
+      try {
+        return JSON.parse(trimmed.substring(6).trim());
+      } catch (e) {
+        continue;
+      }
+    } else if (trimmed.startsWith('{')) {
+      try {
+        return JSON.parse(trimmed);
+      } catch (e) {
+        continue;
+      }
+    }
+  }
+  
+  // Try to extract JSON object from text using regex
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      return JSON.parse(jsonMatch[0]);
+    } catch (e) {
+      // Continue
+    }
+  }
+  
+  // If all parsing attempts fail, throw a helpful error
+  throw new Error(
+    `Failed to parse response as JSON. Response preview: ${cleaned.substring(0, 500)}`
+  );
+}
+
+// Generate unique session ID (33+ characters as required by Bedrock AgentCore)
+export function generateSessionId(): string {
+  // Generate a UUID-like string with timestamp to ensure uniqueness and 33+ characters
+  const timestamp = Date.now().toString(36);
+  const random = Math.random().toString(36).substring(2, 15);
+  const extra = Math.random().toString(36).substring(2, 15);
+  return `session-${timestamp}-${random}-${extra}`.substring(0, 40); // Ensure at least 33 chars
+}
 
 // Types for API requests and responses
 export interface QueryRequest {
@@ -44,9 +336,58 @@ export interface QueryResponse {
     tableData: any[];
     summary: any;
     visualization?: {
-      type: string;
-      description: string;
-      chartData?: any[];
+      status: string;
+      kpis?: Array<{
+        label: string;
+        value: string;
+        icon: string;
+        trend: string | null;
+      }>;
+      data?: {
+        columns: string[];
+        rows: any[];
+      };
+      visualization?: {
+        type: string;
+        title: string;
+        chart_data: {
+          labels: string[];
+          datasets: Array<{
+            label: string;
+            data: number[];
+            borderColor?: string;
+            backgroundColor?: string;
+            fill?: boolean;
+            tension?: number;
+            pointRadius?: number;
+            pointHoverRadius?: number;
+            pointBackgroundColor?: string;
+            pointBorderColor?: string;
+            pointBorderWidth?: number;
+          }>;
+        };
+        config?: any;
+        alternative_views?: Array<{
+          type: string;
+          description: string;
+        }>;
+      };
+      insights?: {
+        key_findings?: string[];
+        recommendations?: Array<{
+          category: string;
+          text: string;
+          color: string;
+        }>;
+      };
+      metadata?: {
+        row_count?: number;
+        column_count?: number;
+        columns?: string[];
+        chart_reasoning?: string;
+        question_id?: string;
+        source?: string;
+      };
     };
     insights?: string[];
   };
@@ -95,31 +436,224 @@ export interface SystemHealthResponse {
 }
 
 /**
- * Execute a natural language query
- * POST /api/query/execute
+ * Execute a natural language query using Bedrock AgentCore
+ * POST to Bedrock AgentCore Runtime endpoint with Azure AD bearer token
+ * Includes retry logic for backend cold start issues (empty SSE streams)
  */
-export async function executeQuery(request: QueryRequest): Promise<QueryResponse> {
-  try {
-    const response = await fetch(`${API_BASE_URL}/query/execute`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-      signal: AbortSignal.timeout(API_TIMEOUT),
-    });
+export async function executeQuery(request: QueryRequest, retryCount: number = 0): Promise<QueryResponse> {
+  const sessionId = request.sessionId || generateSessionId();
+  const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
+  const RETRY_DELAY = 2000; // Wait 2 seconds before retry
+  
+  // Payload for user query: question_id is null, question is user input
+  const requestBody = JSON.stringify({
+    question_id: null,
+    question: request.query,
+  }, null, 0);
+  
+    try {
+      // Get headers with Azure AD bearer token and Accept header for SSE
+      const headers = await getAuthHeaders(true);
+      
+      console.log('Executing user query to Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
+      console.log('Session ID:', sessionId);
+      console.log('Request payload:', requestBody);
+      console.log('Request headers:', { 
+        ...headers, 
+        Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
+        'Content-Type': headers['Content-Type'],
+        'Accept': headers['Accept'],
+      });
+      
+      // Verify token is actually present
+      if (!headers.Authorization || !headers.Authorization.startsWith('Bearer ')) {
+        console.error('WARNING: Authorization header is missing or invalid!');
+        throw new Error('Missing or invalid authorization token. Please log in again.');
+      }
+      
+      const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
+        method: 'POST',
+        headers,
+        body: requestBody,
+        signal: AbortSignal.timeout(API_TIMEOUT),
+      });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
+      const responseHeaders = Object.fromEntries(response.headers.entries());
+      const awsRequestId = responseHeaders['x-amzn-requestid'] || responseHeaders['x-amzn-RequestId'] || 'N/A';
+      
+      console.log('Response received:', {
+        status: response.status,
+        statusText: response.statusText,
+        ok: response.ok,
+        awsRequestId: awsRequestId,
+        headers: responseHeaders,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        console.error('Error response details:', {
+          status: response.status,
+          statusText: response.statusText,
+          errorText: errorText.substring(0, 500),
+        });
+        let errorData: any = {};
+        try {
+          errorData = JSON.parse(errorText);
+        } catch {
+          // If not JSON, use the text as error message
+        }
+        throw new Error(errorData.message || errorText || `HTTP error! status: ${response.status} - ${response.statusText}`);
+      }
+
+      // Check if response is Server-Sent Events (SSE) stream
+      const contentType = response.headers.get('content-type') || '';
+      const isSSE = contentType.includes('text/event-stream');
+      
+      console.log('Response content-type:', contentType, 'isSSE:', isSSE);
+      console.log('Response body check:', {
+        bodyExists: !!response.body,
+        bodyUsed: response.bodyUsed,
+        bodyLocked: response.body?.locked,
+        contentLength: response.headers.get('content-length'),
+        transferEncoding: response.headers.get('transfer-encoding'),
+        awsRequestId: awsRequestId,
+        allHeaders: Object.fromEntries(response.headers.entries()),
+      });
+      
+      if (isSSE) {
+        console.log('Detected SSE stream response, reading stream...');
+        
+        // Check if body exists and is not already used
+        if (!response.body) {
+          console.error('Response body is null for SSE stream - cannot read');
+          throw new Error('Response body is null - cannot read SSE stream. This may indicate a backend error.');
+        }
+        
+        if (response.bodyUsed) {
+          console.error('Response body has already been read - cannot read SSE stream again');
+          throw new Error('Response body already consumed. This should not happen.');
+        }
+        
+        // Clone the response so we can read it as text if SSE fails
+        const responseClone = response.clone();
+        
+        try {
+          // Add a small delay to allow stream to initialize (some backends need this)
+          await new Promise(resolve => setTimeout(resolve, 100));
+          return await readSSEStream(response);
+        } catch (sseError) {
+          // If SSE stream fails (empty or invalid), try to read as text to get error message
+          const responseHeaders = Object.fromEntries(response.headers.entries());
+          const awsRequestId = responseHeaders['x-amzn-requestid'] || responseHeaders['x-amzn-RequestId'] || 'N/A';
+          
+          console.error('SSE stream reading failed, attempting to read response as text:', {
+            error: sseError,
+            errorMessage: sseError instanceof Error ? sseError.message : String(sseError),
+            contentType,
+            status: response.status,
+            statusText: response.statusText,
+            awsRequestId: awsRequestId,
+            requestPayload: requestBody,
+            endpoint: BEDROCK_AGENTCORE_ENDPOINT,
+            bodyUsed: response.bodyUsed,
+            cloneBodyExists: !!responseClone.body,
+            cloneBodyUsed: responseClone.bodyUsed,
+          });
+          
+          try {
+            const errorText = await responseClone.text();
+            console.error('Response body as text (may contain error message):', {
+              textLength: errorText.length,
+              textPreview: errorText.substring(0, 1000),
+            });
+            
+            if (errorText && errorText.trim()) {
+              // Try to parse as JSON error
+              try {
+                const errorData = JSON.parse(errorText);
+                throw new Error(errorData.message || errorData.error || 'Backend returned an error: ' + errorText.substring(0, 200));
+              } catch {
+                throw new Error(`Backend returned empty SSE stream. Response text: ${errorText.substring(0, 200)}`);
+              }
+            }
+          } catch (textError) {
+            console.error('Failed to read response as text:', textError);
+            // If text reading also fails, check if it's a different error
+            if (textError instanceof Error && sseError instanceof Error && textError.message !== sseError.message) {
+              console.error('Different error when reading as text:', textError.message);
+            }
+          }
+          
+          // Check if this is an empty SSE stream error and we haven't exceeded retries
+          const isEmptyStreamError = sseError instanceof Error && 
+            sseError.message.includes('SSE stream was empty');
+          
+          if (isEmptyStreamError && retryCount < MAX_RETRIES) {
+            console.warn(
+              `Empty SSE stream detected (possible backend cold start). ` +
+              `Retrying in ${RETRY_DELAY}ms... (attempt ${retryCount + 1}/${MAX_RETRIES})`
+            );
+            
+            // Wait before retrying to allow backend to initialize
+            await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+            
+            // Retry the query
+            return executeQuery(request, retryCount + 1);
+          }
+          
+          // Provide more helpful error message with AWS Request ID for backend team
+          const enhancedError = new Error(
+            `SSE stream was empty - no data received from backend. ` +
+            `AWS Request ID: ${awsRequestId}. ` +
+            `${retryCount >= MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
+            `This may indicate: (1) Backend cold start/initialization delay, (2) Backend processing error, ` +
+            `(3) Authentication/authorization issue (check token expiration), ` +
+            `(4) Query processing failure, or (5) Rate limiting. ` +
+            `Status: ${response.status} ${response.statusText}. ` +
+            `Please check backend logs for Request ID: ${awsRequestId}`
+          );
+          throw enhancedError;
+        }
+      }
+
+      // Parse regular JSON response
+      const responseText = await response.text();
+      
+      if (!responseText || responseText.trim() === '') {
+        console.error('Empty response received:', {
+          status: response.status,
+          statusText: response.statusText,
+          headers: Object.fromEntries(response.headers.entries()),
+        });
+        throw new Error('Received empty response from backend. Please check backend logs and ensure the endpoint is working correctly.');
+      }
+      
+      console.log('Raw response text length:', responseText.length);
+      console.log('Raw response text (first 500 chars):', responseText.substring(0, 500));
+      
+      let bedrockResponse: BedrockAgentCoreResponse;
+      try {
+        bedrockResponse = parseResponseText(responseText);
+      } catch (parseError) {
+        console.error('Response parsing error:', {
+          error: parseError,
+          responseTextLength: responseText.length,
+          responseTextPreview: responseText.substring(0, 1000),
+          responseStatus: response.status,
+        });
+        throw new Error(
+          `Failed to parse response: ${parseError instanceof Error ? parseError.message : String(parseError)}`
+        );
+      }
+      
+      return transformBedrockResponse(bedrockResponse);
+    } catch (error) {
+      console.error('Error executing query:', error);
+      if (error instanceof TypeError && error.message.includes('fetch')) {
+        throw new Error('Network error: Unable to connect to backend. Please check your network connection and backend URL.');
+      }
+      throw error;
     }
-
-    const data: QueryResponse = await response.json();
-    return data;
-  } catch (error) {
-    console.error('Error executing query:', error);
-    throw error;
-  }
 }
 
 /**
@@ -128,11 +662,10 @@ export async function executeQuery(request: QueryRequest): Promise<QueryResponse
  */
 export async function getPipelineStatus(sessionId: string): Promise<PipelineResponse> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/query/pipeline/${sessionId}`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -154,11 +687,10 @@ export async function getPipelineStatus(sessionId: string): Promise<PipelineResp
  */
 export async function getSessionMetrics(sessionId: string): Promise<SessionMetrics> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/session/metrics/${sessionId}`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -180,11 +712,10 @@ export async function getSessionMetrics(sessionId: string): Promise<SessionMetri
  */
 export async function getSystemHealth(): Promise<SystemHealthResponse> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/health`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(5000), // Shorter timeout for health checks
     });
 
@@ -215,11 +746,10 @@ export async function getSystemHealth(): Promise<SystemHealthResponse> {
  */
 export async function saveQuery(query: string): Promise<{ success: boolean; id?: string }> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/queries/save`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({ query }),
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
@@ -242,11 +772,10 @@ export async function saveQuery(query: string): Promise<{ success: boolean; id?:
  */
 export async function getSavedQueries(): Promise<string[]> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/queries/saved`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -270,19 +799,18 @@ export async function getSavedQueries(): Promise<string[]> {
 export async function createSession(): Promise<{ sessionId: string }> {
   // Skip session creation if API is not configured - it's optional for FAQ queries
   if (!API_BASE_URL || API_BASE_URL.includes('localhost')) {
-    console.warn('Skipping session creation - API not configured');
-    return { sessionId: 'temp-session-' + Date.now() };
+    console.warn('Skipping session creation - API not configured, generating local session ID');
+    return { sessionId: generateSessionId() };
   }
   
   const url = `${API_BASE_URL}/session/create`;
   console.log('Creating session:', url);
   
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -293,9 +821,9 @@ export async function createSession(): Promise<{ sessionId: string }> {
     const data = await response.json();
     return data;
   } catch (error) {
-    // Session creation is optional - don't throw, just return a temp session ID
-    console.warn('Session creation failed (continuing with temp session):', error);
-    return { sessionId: 'temp-session-' + Date.now() };
+    // Session creation is optional - don't throw, just generate a local session ID
+    console.warn('Session creation failed (generating local session ID):', error);
+    return { sessionId: generateSessionId() };
   }
 }
 
@@ -308,45 +836,149 @@ export interface FaqQuestion {
 }
 
 /**
- * FAQ API Response (raw format from backend)
+ * Bedrock AgentCore API Response (raw format from backend)
  */
-interface FaqApiResponse {
+interface BedrockAgentCoreResponse {
   query: string;
-  result: any[];
+  data: any[];
+  visualization?: {
+    query?: string; // Optional query string in visualization wrapper
+    visualization?: {
+      status: string;
+      kpis?: Array<{
+        label: string;
+        value: string;
+        icon: string;
+        trend: string | null;
+      }>;
+      data?: {
+        columns: string[];
+        rows: any[];
+      };
+      visualization?: {
+        type: string;
+        title: string;
+        chart_data?: {
+          // New format from Bedrock AgentCore
+          data?: Array<Record<string, any>>;
+          dataKeys?: Array<{
+            key: string;
+            name: string;
+            stroke?: string;
+            fill?: string;
+          }>;
+          xAxisKey?: string;
+          xAxisLabel?: string;
+          yAxisLabel?: string;
+          // Legacy format (for backward compatibility)
+          labels?: string[];
+          datasets?: Array<{
+            label: string;
+            data: number[];
+            borderColor?: string;
+            backgroundColor?: string;
+            fill?: boolean;
+            tension?: number;
+            pointRadius?: number;
+            pointHoverRadius?: number;
+            pointBackgroundColor?: string;
+            pointBorderColor?: string;
+            pointBorderWidth?: number;
+          }>;
+        };
+        config?: any;
+        alternative_views?: Array<{
+          type: string;
+          description: string;
+        }>;
+      };
+      insights?: {
+        key_findings?: string[];
+        recommendations?: Array<{
+          category: string;
+          text: string;
+          color: string;
+        }>;
+      };
+      metadata?: {
+        row_count?: number;
+        column_count?: number;
+        columns?: string[];
+        chart_reasoning?: string;
+        question_id?: string;
+        source?: string;
+      };
+    };
+    // For backward compatibility - direct properties on visualization wrapper
+    status?: string;
+    kpis?: Array<{
+      label: string;
+      value: string;
+      icon: string;
+      trend: string | null;
+    }>;
+    data?: {
+      columns: string[];
+      rows: any[];
+    };
+    insights?: {
+      key_findings?: string[];
+      recommendations?: Array<{
+        category: string;
+        text: string;
+        color: string;
+      }>;
+    };
+    metadata?: {
+      row_count?: number;
+      column_count?: number;
+      columns?: string[];
+      chart_reasoning?: string;
+      question_id?: string;
+      source?: string;
+    };
+  };
 }
 
 /**
  * Get FAQ queries
- * GET /api/queries/faq
+ * GET /questions
  * 
  * Returns list of FAQ questions with IDs from DynamoDB
+ * Endpoint: https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod/questions
  */
 export async function getFaqQueries(): Promise<FaqQuestion[]> {
-  const url = `${API_BASE_URL}/api/queries/faq`;
+  const url = `${API_BASE_URL}/questions`;
   console.log('Fetching FAQ queries from:', url);
   
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(url, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error('FAQ API error response:', response.status, errorText);
+      console.error('FAQ Questions API error response:', response.status, errorText);
       throw new Error(`HTTP error! status: ${response.status}`);
     }
 
     const data = await response.json();
-    console.log('FAQ API response:', data);
+    console.log('FAQ Questions API response:', data);
     
-    // Backend should return: { queries: [{ id: "1", question: "..." }, ...] }
+    // Backend returns: { queries: [{ id: "faq_001", question: "..." }, ...] }
     const queries = data.queries || [];
     console.log('Parsed FAQ queries:', queries);
-    return queries;
+    
+    // Ensure we have the correct structure
+    const formattedQueries: FaqQuestion[] = queries.map((q: any) => ({
+      id: q.id || '',
+      question: q.question || ''
+    }));
+    
+    return formattedQueries;
   } catch (error) {
     console.error('Error getting FAQ queries:', error);
     console.error('API_BASE_URL:', API_BASE_URL);
@@ -357,68 +989,266 @@ export async function getFaqQueries(): Promise<FaqQuestion[]> {
 }
 
 /**
- * Execute FAQ query by ID
- * GET /faq/:questionId
- * 
- * This endpoint returns SQL query and results from Redshift
- * 
- * URL format: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev/faq/<questionId>
- * Example: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev/faq/2
- * 
- * The questionId is dynamically appended based on which FAQ question the user clicks
+ * Transform Bedrock AgentCore response to QueryResponse format
+ * Handles nested visualization structure from backend
  */
-export async function executeFaqById(questionId: string): Promise<QueryResponse> {
-  // Construct URL dynamically: base URL + /faq/ + question ID
-  // Example: https://dzjuknl5v9.execute-api.us-west-2.amazonaws.com/dev/faq/2
-  const url = `${FAQ_EXECUTION_BASE_URL}/faq/${questionId}`;
-  console.log('Executing FAQ query:', questionId);
-  console.log('FAQ Execution URL:', url);
-  console.log('FAQ_EXECUTION_BASE_URL:', FAQ_EXECUTION_BASE_URL);
+function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): QueryResponse {
+  // The backend returns visualization with a nested structure:
+  // visualization.visualization contains the actual visualization data
+  // We need to extract from the nested structure if it exists
+  const visWrapper = bedrockResponse.visualization;
+  const visData = visWrapper?.visualization || visWrapper;
+  
+  // Extract the inner visualization object if it exists
+  // Use type assertion since the structure can vary
+  const innerVisualization = (visData as any)?.visualization;
+  
+  return {
+    success: true,
+    data: {
+      sqlQuery: bedrockResponse.query || '',
+      tableData: bedrockResponse.data || [],
+      summary: {},
+      visualization: visData ? {
+        status: visData.status || 'complete',
+        kpis: visData.kpis,
+        data: visData.data,
+        visualization: innerVisualization ? {
+          type: innerVisualization.type || '',
+          title: innerVisualization.title || '',
+          chart_data: innerVisualization.chart_data || {
+            labels: [],
+            datasets: [],
+          },
+          config: innerVisualization.config,
+          alternative_views: innerVisualization.alternative_views,
+        } : undefined,
+        insights: visData.insights,
+        metadata: visData.metadata,
+      } : undefined,
+      insights: visData?.insights?.key_findings || [],
+    },
+    metadata: {
+      executionTime: 0,
+      tokensUsed: 0,
+      cost: 0,
+    },
+  };
+}
+
+/**
+ * Execute FAQ query by ID using Bedrock AgentCore
+ * POST to Bedrock AgentCore Runtime endpoint with Azure AD bearer token
+ * Includes retry logic for backend cold start issues (empty SSE streams)
+ * @param questionId - The FAQ question ID to execute
+ * @param sessionId - Optional session ID to use (if not provided, will generate one)
+ * @param retryCount - Internal retry counter for empty SSE stream handling
+ */
+export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0): Promise<QueryResponse> {
+  // Use provided sessionId or generate a new one (for backward compatibility)
+  const currentSessionId = sessionId || generateSessionId();
+  const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
+  const RETRY_DELAY = 2000; // Wait 2 seconds before retry
+  
+  // Payload for FAQ query: question_id is the FAQ ID, question is null
+  const requestBody = JSON.stringify({
+    question_id: questionId,
+    question: null,
+  }, null, 0);
   
   try {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(API_TIMEOUT),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
-      console.error('FAQ API error response:', response.status, errorText);
-      throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
-    }
-
-    const apiData: FaqApiResponse = await response.json();
-    console.log('FAQ API response received:', apiData);
+    // Get headers with Azure AD bearer token and Accept header for SSE
+    const headers = await getAuthHeaders(true);
     
-    // Transform API response to QueryResponse format
-    const queryResponse: QueryResponse = {
-      success: true,
-      data: {
-        sqlQuery: apiData.query || '',
-        tableData: apiData.result || [],
-        summary: {},
-        // Optional: Add visualization and insights if needed
-      },
-      metadata: {
-        executionTime: 0,
-        tokensUsed: 0,
-        cost: 0,
-      },
-    };
-
-    return queryResponse;
-  } catch (error) {
-    console.error('Error executing FAQ query:', error);
-    console.error('Full error details:', {
-      message: error instanceof Error ? error.message : String(error),
-      url: url,
-      baseUrl: FAQ_EXECUTION_BASE_URL,
+    console.log('Executing FAQ query:', questionId);
+    console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
+    console.log('Session ID:', currentSessionId);
+    console.log('Request payload:', requestBody);
+    console.log('Request headers:', { 
+      ...headers, 
+      Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
+      'Content-Type': headers['Content-Type'],
+      'Accept': headers['Accept'],
     });
-    throw error;
-  }
+    
+    // Verify token is actually present
+    if (!headers.Authorization || !headers.Authorization.startsWith('Bearer ')) {
+      console.error('WARNING: Authorization header is missing or invalid!');
+      throw new Error('Missing or invalid authorization token. Please log in again.');
+    }
+      
+      const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
+        method: 'POST',
+        headers,
+        body: requestBody,
+        signal: AbortSignal.timeout(API_TIMEOUT),
+      });
+
+      console.log('FAQ Response received:', {
+        status: response.status,
+        statusText: response.statusText,
+        ok: response.ok,
+        headers: Object.fromEntries(response.headers.entries()),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        console.error('Bedrock AgentCore error response:', {
+          status: response.status,
+          statusText: response.statusText,
+          errorText: errorText.substring(0, 500),
+        });
+        throw new Error(`HTTP error! status: ${response.status} - ${errorText || response.statusText}`);
+      }
+
+      // Check if response is Server-Sent Events (SSE) stream
+      const contentType = response.headers.get('content-type') || '';
+      const isSSE = contentType.includes('text/event-stream');
+      
+      console.log('Response content-type:', contentType, 'isSSE:', isSSE);
+      console.log('Response body check:', {
+        bodyExists: !!response.body,
+        bodyLocked: response.body?.locked,
+        contentLength: response.headers.get('content-length'),
+        transferEncoding: response.headers.get('transfer-encoding'),
+      });
+      
+      if (isSSE) {
+        console.log('Detected SSE stream response for FAQ, reading stream...');
+        
+        // Check if body exists before reading
+        if (!response.body) {
+          console.error('Response body is null for SSE stream - cannot read');
+          throw new Error('Response body is null - cannot read SSE stream. This may indicate a backend error.');
+        }
+        
+        // Clone the response so we can read it as text if SSE fails
+        const responseClone = response.clone();
+        
+        try {
+          return await readSSEStream(response);
+        } catch (sseError) {
+          // If SSE stream fails (empty or invalid), try to read as text to get error message
+          const responseHeaders = Object.fromEntries(response.headers.entries());
+          const awsRequestId = responseHeaders['x-amzn-requestid'] || responseHeaders['x-amzn-RequestId'] || 'N/A';
+          
+          console.error('SSE stream reading failed for FAQ, attempting to read response as text:', {
+            error: sseError,
+            errorMessage: sseError instanceof Error ? sseError.message : String(sseError),
+            contentType,
+            status: response.status,
+            statusText: response.statusText,
+            awsRequestId: awsRequestId,
+          });
+          
+          try {
+            // Wait a bit longer before reading text, in case stream is still buffering
+            await new Promise(resolve => setTimeout(resolve, 500));
+            
+            const errorText = await responseClone.text();
+            console.error('Response body as text (may contain error message):', {
+              textLength: errorText.length,
+              textPreview: errorText.substring(0, 1000),
+              isEmpty: !errorText || errorText.trim().length === 0,
+            });
+            
+            if (errorText && errorText.trim()) {
+              // Try to parse as JSON error
+              try {
+                const errorData = JSON.parse(errorText);
+                throw new Error(errorData.message || errorData.error || 'Backend returned an error: ' + errorText.substring(0, 200));
+              } catch (parseError) {
+                // If not JSON, but has content, show it
+                if (errorText.length > 0) {
+                  throw new Error(`Backend returned empty SSE stream. Response text: ${errorText.substring(0, 200)}`);
+                }
+              }
+            }
+          } catch (textError) {
+            console.error('Failed to read response as text:', textError);
+            // If text reading also fails, check if it's a different error
+            if (textError instanceof Error && sseError instanceof Error && textError.message !== sseError.message) {
+              console.error('Different error when reading as text:', textError.message);
+            }
+          }
+          
+          // Check if this is an empty SSE stream error and we haven't exceeded retries
+          const isEmptyStreamError = sseError instanceof Error && 
+            sseError.message.includes('SSE stream was empty');
+          
+          if (isEmptyStreamError && retryCount < MAX_RETRIES) {
+            console.warn(
+              `Empty SSE stream detected for FAQ query (possible backend cold start). ` +
+              `Retrying in ${RETRY_DELAY}ms... (attempt ${retryCount + 1}/${MAX_RETRIES})`
+            );
+            
+            // Wait before retrying to allow backend to initialize
+            await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+            
+            // Retry the FAQ query with same sessionId
+            return executeFaqById(questionId, currentSessionId, retryCount + 1);
+          }
+          
+          // Provide more helpful error message with AWS Request ID for backend team
+          const enhancedError = new Error(
+            `SSE stream was empty - no data received from backend. ` +
+            `AWS Request ID: ${awsRequestId}. ` +
+            `${retryCount >= MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
+            `This may indicate: (1) Backend cold start/initialization delay, (2) Backend processing error, ` +
+            `(3) Authentication/authorization issue (check token expiration), ` +
+            `(4) Query processing failure, or (5) Rate limiting. ` +
+            `Status: ${response.status} ${response.statusText}. ` +
+            `Please check backend logs for Request ID: ${awsRequestId}`
+          );
+          throw enhancedError;
+        }
+      }
+
+      // Parse regular JSON response
+      const responseText = await response.text();
+      
+      if (!responseText || responseText.trim() === '') {
+        console.error('Empty FAQ response received:', {
+          status: response.status,
+          statusText: response.statusText,
+          headers: Object.fromEntries(response.headers.entries()),
+        });
+        throw new Error('Received empty response from backend. Please check backend logs and ensure the endpoint is working correctly.');
+      }
+      
+      console.log('Raw FAQ response text length:', responseText.length);
+      console.log('Raw FAQ response text (first 500 chars):', responseText.substring(0, 500));
+      
+      let bedrockResponse: BedrockAgentCoreResponse;
+      try {
+        bedrockResponse = parseResponseText(responseText);
+      } catch (parseError) {
+        console.error('FAQ Response parsing error:', {
+          error: parseError,
+          responseTextLength: responseText.length,
+          responseTextPreview: responseText.substring(0, 1000),
+          responseStatus: response.status,
+        });
+        throw new Error(
+          `Failed to parse response: ${parseError instanceof Error ? parseError.message : String(parseError)}`
+        );
+      }
+      
+      console.log('Bedrock AgentCore response received:', bedrockResponse);
+      
+      return transformBedrockResponse(bedrockResponse);
+    } catch (error) {
+      console.error('Error executing FAQ query:', error);
+      console.error('Full error details:', {
+        message: error instanceof Error ? error.message : String(error),
+        endpoint: BEDROCK_AGENTCORE_ENDPOINT,
+        questionId: questionId,
+      });
+      if (error instanceof TypeError && error.message.includes('fetch')) {
+        throw new Error('Network error: Unable to connect to backend. Please check your network connection and backend URL.');
+      }
+      throw error;
+    }
 }
 
 /**
@@ -427,11 +1257,10 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
  */
 export async function getRecentQueries(): Promise<string[]> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/queries/recent`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -477,11 +1306,10 @@ export interface InfrastructureSpend {
 
 export async function getInfrastructureSpend(): Promise<InfrastructureSpend | null> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/infrastructure/spend`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -521,11 +1349,10 @@ export interface SystemMetrics {
 
 export async function getSystemMetrics(): Promise<SystemMetrics | null> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/system/metrics`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
