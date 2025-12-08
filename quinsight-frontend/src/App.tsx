@@ -21,22 +21,14 @@ import {
   login
 } from "./services/auth";
 import { formatCurrency, formatNumber, formatPercentage } from "./components/utils/formatters";
+import { useAppData } from "./hooks/useAppData";
 import { 
   executeQuery as apiExecuteQuery, 
   createSession, 
   saveQuery as apiSaveQuery, 
-  getSavedQueries, 
-  getFaqQueries,
   executeFaqById,
-  getRecentQueries,
-  getSessionMetrics,
-  getInfrastructureSpend,
-  getSystemMetrics,
+  generateSessionId,
   type QueryResponse,
-  type SessionMetrics,
-  type InfrastructureSpend,
-  type SystemMetrics,
-  type FaqQuestion
 } from "./services/api";
 // import logoImage from 'figma:asset/e8407959466fc3dfc24991fc33f93d75f5149e73.png';
 // TODO: Replace with actual logo image
@@ -173,12 +165,28 @@ export default function App() {
   // Query result data from API
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   
-  // API data for sidebar and right rail
-  const [faqQueries, setFaqQueries] = useState<FaqQuestion[]>([]);
-  const [recentQueries, setRecentQueries] = useState<string[]>([]);
-  const [sessionMetrics, setSessionMetrics] = useState<SessionMetrics | null>(null);
-  const [infrastructureSpend, setInfrastructureSpend] = useState<InfrastructureSpend | null>(null);
-  const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null);
+  // Use custom hook for data fetching (only fetches when authenticated)
+  const {
+    faqQueries,
+    recentQueries,
+    savedQueries: appDataSavedQueries,
+    infrastructureSpend,
+    systemMetrics,
+    sessionMetrics,
+    isLoading: _isAppDataLoading, // Available for future use (e.g., loading indicators)
+    error: appDataError,
+  } = useAppData({
+    isAuthenticated,
+    isCheckingAuth,
+    sessionId,
+  });
+  
+  // Merge saved queries from hook with local state if needed
+  useEffect(() => {
+    if (appDataSavedQueries.length > 0) {
+      setSavedQueries(appDataSavedQueries);
+    }
+  }, [appDataSavedQueries]);
   
   // Display error message if API error occurs
   useEffect(() => {
@@ -186,78 +194,13 @@ export default function App() {
       console.error('API Error:', apiError);
     }
   }, [apiError]);
-  
-  // Fetch initial data from API on mount
+
+  // Display error from app data fetching if any
   useEffect(() => {
-    const fetchInitialData = async () => {
-      try {
-        // Fetch FAQ queries
-        console.log('Fetching FAQ queries...');
-        const faq = await getFaqQueries();
-        console.log('FAQ queries received:', faq);
-        // Sort FAQ queries by ID (extract numeric part from IDs like "faq_003")
-        const sortedFaq = [...faq].sort((a, b) => {
-          // Extract numeric part from IDs like "faq_003" or just "003"
-          const extractNumber = (id: string): number => {
-            // Match pattern like "faq_003" or "_003" or just "003"
-            const match = id.match(/_?(\d+)$/);
-            if (match && match[1]) {
-              return parseInt(match[1], 10);
-            }
-            // Fallback: try to parse the whole ID as number
-            const num = parseInt(id, 10);
-            return isNaN(num) ? 0 : num;
-          };
-          
-          const idA = extractNumber(a.id);
-          const idB = extractNumber(b.id);
-          
-          // If both IDs have numeric parts, sort numerically
-          if (idA !== 0 && idB !== 0) {
-            return idA - idB;
-          }
-          // Otherwise, sort alphabetically
-          return a.id.localeCompare(b.id);
-        });
-        console.log('FAQ queries sorted by ID:', sortedFaq);
-        setFaqQueries(sortedFaq);
-        
-        // Fetch recent queries
-        const recent = await getRecentQueries();
-        setRecentQueries(recent);
-        
-        // Fetch infrastructure spend
-        const spend = await getInfrastructureSpend();
-        setInfrastructureSpend(spend);
-        
-        // Fetch system metrics
-        const metrics = await getSystemMetrics();
-        setSystemMetrics(metrics);
-      } catch (error) {
-        console.error('Error fetching initial data:', error);
-        // Continue with empty data - app will show empty states
-      }
-    };
-    
-    fetchInitialData();
-  }, []);
-  
-  // Fetch session metrics when sessionId changes
-  useEffect(() => {
-    const fetchSessionMetrics = async () => {
-      if (sessionId) {
-        try {
-          const metrics = await getSessionMetrics(sessionId);
-          setSessionMetrics(metrics);
-        } catch (error) {
-          console.error('Error fetching session metrics:', error);
-          // Continue without session metrics
-        }
-      }
-    };
-    
-    fetchSessionMetrics();
-  }, [sessionId]);
+    if (appDataError) {
+      console.error('App Data Error:', appDataError);
+    }
+  }, [appDataError]);
   
   // Sidebar collapse state
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
@@ -569,9 +512,23 @@ export default function App() {
       setIsLoading(true);
       setApiError(null);
       
+      // Ensure we have a session ID before making the query
+      let currentSessionId = sessionId;
+      if (!currentSessionId) {
+        try {
+          const sessionResponse = await createSession();
+          currentSessionId = sessionResponse.sessionId;
+          setSessionId(currentSessionId);
+        } catch (error) {
+          console.error('Failed to create session, generating local session ID:', error);
+          currentSessionId = generateSessionId();
+          setSessionId(currentSessionId);
+        }
+      }
+      
       const response = await apiExecuteQuery({ 
         query: currentQuery, 
-        sessionId: sessionId || undefined 
+        sessionId: currentSessionId 
       });
       
       if (response.success && response.data) {
@@ -797,25 +754,29 @@ export default function App() {
       setQuestionsAsked((prev: number) => prev + 1);
     }
 
-    // Create session if needed
-    if (!sessionId) {
+    // Create or get session ID - ensure we have one before making query
+    let currentSessionId = sessionId;
+    if (!currentSessionId) {
       try {
         const sessionResponse = await createSession();
-        setSessionId(sessionResponse.sessionId);
+        currentSessionId = sessionResponse.sessionId;
+        setSessionId(currentSessionId);
       } catch (error) {
-        console.error('Failed to create session:', error);
-        // Continue without session ID
+        console.error('Failed to create session, generating local session ID:', error);
+        // Generate a local session ID if createSession fails
+        currentSessionId = generateSessionId();
+        setSessionId(currentSessionId);
       }
     }
 
     // Start pipeline animation
     handleLogsComplete();
     
-    // Call API to execute query
+    // Call API to execute query with the session ID
     try {
       const response = await apiExecuteQuery({ 
         query: queryText, 
-        sessionId: sessionId || undefined 
+        sessionId: currentSessionId 
       });
       
       if (response.success && response.data) {
@@ -857,14 +818,17 @@ export default function App() {
         query: questionText
       });
       
-      // Create session if needed
-      if (!sessionId) {
+      // Create or get session ID - ensure we have one before making query
+      let currentSessionId = sessionId;
+      if (!currentSessionId) {
         try {
           const sessionResponse = await createSession();
-          setSessionId(sessionResponse.sessionId);
+          currentSessionId = sessionResponse.sessionId;
+          setSessionId(currentSessionId);
         } catch (error) {
-          console.error('Failed to create session:', error);
-          // Continue without session ID
+          console.error('Failed to create session, generating local session ID:', error);
+          currentSessionId = generateSessionId();
+          setSessionId(currentSessionId);
         }
       }
       
@@ -929,14 +893,17 @@ export default function App() {
     
     setQuestionsAsked(prev => prev + 1);
 
-    // Create session if needed
-    if (!sessionId) {
+    // Create or get session ID - ensure we have one (FAQ queries don't require session ID, but we'll maintain consistency)
+    let currentSessionId = sessionId;
+    if (!currentSessionId) {
       try {
         const sessionResponse = await createSession();
-        setSessionId(sessionResponse.sessionId);
+        currentSessionId = sessionResponse.sessionId;
+        setSessionId(currentSessionId);
       } catch (error) {
-        console.error('Failed to create session:', error);
-        // Continue without session ID
+        console.error('Failed to create session, generating local session ID:', error);
+        currentSessionId = generateSessionId();
+        setSessionId(currentSessionId);
       }
     }
 
@@ -945,8 +912,8 @@ export default function App() {
     
     // Call FAQ API endpoint
     try {
-      console.log('Calling executeFaqById with questionId:', questionId);
-      const response = await executeFaqById(questionId);
+      console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
+      const response = await executeFaqById(questionId, currentSessionId);
       console.log('FAQ execution response:', response);
       
       if (response.success && response.data) {
@@ -974,8 +941,22 @@ export default function App() {
       setIsLoading(true);
       setApiError(null);
       
-      console.log('Calling executeFaqById with questionId:', questionId);
-      const response = await executeFaqById(questionId);
+      // Ensure we have a session ID for FAQ query in conversation mode
+      let currentSessionId = sessionId;
+      if (!currentSessionId) {
+        try {
+          const sessionResponse = await createSession();
+          currentSessionId = sessionResponse.sessionId;
+          setSessionId(currentSessionId);
+        } catch (error) {
+          console.error('Failed to create session, generating local session ID:', error);
+          currentSessionId = generateSessionId();
+          setSessionId(currentSessionId);
+        }
+      }
+      
+      console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
+      const response = await executeFaqById(questionId, currentSessionId);
       console.log('FAQ execution response:', response);
       console.log('FAQ response data structure:', JSON.stringify(response.data, null, 2));
       
@@ -1103,21 +1084,8 @@ export default function App() {
   };
 
   // Load saved queries from API on mount
-  useEffect(() => {
-    const loadSavedQueries = async () => {
-      try {
-        const queries = await getSavedQueries();
-        if (queries.length > 0) {
-          setSavedQueries(queries);
-        }
-      } catch (error) {
-        console.error('Failed to load saved queries from backend:', error);
-        // Continue with localStorage queries only
-      }
-    };
-    
-    loadSavedQueries();
-  }, []);
+  // Saved queries are now loaded via useAppData hook (only when authenticated)
+  // This is handled in the useAppData hook above
 
   useEffect(() => {
     return () => {

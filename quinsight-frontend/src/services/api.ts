@@ -71,7 +71,11 @@ async function readSSEStream(response: Response): Promise<QueryResponse> {
   let hasReceivedData = false;
   
   try {
-    while (true) {
+    let readAttempts = 0;
+    const maxReadAttempts = 10000; // Prevent infinite loop
+    
+    while (readAttempts < maxReadAttempts) {
+      readAttempts++;
       const { done, value } = await reader.read();
       
       if (done) {
@@ -80,7 +84,21 @@ async function readSSEStream(response: Response): Promise<QueryResponse> {
           bufferLength: buffer.length,
           accumulatedLength: accumulatedData.length,
           linesCount: allLines.length,
+          readAttempts,
+          wasEmpty: !hasReceivedData && buffer.length === 0,
         });
+        
+        // If we haven't received any data and buffer is empty, the stream truly had no data
+        if (!hasReceivedData && buffer.length === 0 && accumulatedData.length === 0) {
+          // Log detailed diagnostics before throwing
+          console.error('SSE Stream Diagnostics:', {
+            responseStatus: '200 OK',
+            contentType: 'text/event-stream',
+            bodyExists: true,
+            readAttempts,
+            streamCompletedImmediately: readAttempts === 1,
+          });
+        }
         break;
       }
       
@@ -174,7 +192,17 @@ async function readSSEStream(response: Response): Promise<QueryResponse> {
     
     // If no data was received at all, throw a more informative error
     if (!hasReceivedData && allLines.length === 0) {
-      throw new Error('SSE stream was empty - no data received from backend. This may indicate an authentication or backend error.');
+      const errorMessage = 'SSE stream was empty - no data received from backend. ' +
+        'This may indicate: (1) Backend processing error, (2) Authentication/authorization issue, ' +
+        '(3) Query processing failure, or (4) Rate limiting. Please check backend logs for details.';
+      console.error('Empty SSE stream error:', {
+        errorMessage,
+        responseStatus: '200 OK',
+        contentType: 'text/event-stream',
+        hasBody: true,
+        bodyLocked: false,
+      });
+      throw new Error(errorMessage);
     }
     
     // Log all lines for debugging
@@ -287,7 +315,7 @@ function parseResponseText(responseText: string): BedrockAgentCoreResponse {
 }
 
 // Generate unique session ID (33+ characters as required by Bedrock AgentCore)
-function generateSessionId(): string {
+export function generateSessionId(): string {
   // Generate a UUID-like string with timestamp to ensure uniqueness and 33+ characters
   const timestamp = Date.now().toString(36);
   const random = Math.random().toString(36).substring(2, 15);
@@ -410,9 +438,12 @@ export interface SystemHealthResponse {
 /**
  * Execute a natural language query using Bedrock AgentCore
  * POST to Bedrock AgentCore Runtime endpoint with Azure AD bearer token
+ * Includes retry logic for backend cold start issues (empty SSE streams)
  */
-export async function executeQuery(request: QueryRequest): Promise<QueryResponse> {
+export async function executeQuery(request: QueryRequest, retryCount: number = 0): Promise<QueryResponse> {
   const sessionId = request.sessionId || generateSessionId();
+  const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
+  const RETRY_DELAY = 2000; // Wait 2 seconds before retry
   
   // Payload for user query: question_id is null, question is user input
   const requestBody = JSON.stringify({
@@ -447,11 +478,15 @@ export async function executeQuery(request: QueryRequest): Promise<QueryResponse
         signal: AbortSignal.timeout(API_TIMEOUT),
       });
 
+      const responseHeaders = Object.fromEntries(response.headers.entries());
+      const awsRequestId = responseHeaders['x-amzn-requestid'] || responseHeaders['x-amzn-RequestId'] || 'N/A';
+      
       console.log('Response received:', {
         status: response.status,
         statusText: response.statusText,
         ok: response.ok,
-        headers: Object.fromEntries(response.headers.entries()),
+        awsRequestId: awsRequestId,
+        headers: responseHeaders,
       });
 
       if (!response.ok) {
@@ -477,34 +512,52 @@ export async function executeQuery(request: QueryRequest): Promise<QueryResponse
       console.log('Response content-type:', contentType, 'isSSE:', isSSE);
       console.log('Response body check:', {
         bodyExists: !!response.body,
+        bodyUsed: response.bodyUsed,
         bodyLocked: response.body?.locked,
         contentLength: response.headers.get('content-length'),
         transferEncoding: response.headers.get('transfer-encoding'),
+        awsRequestId: awsRequestId,
         allHeaders: Object.fromEntries(response.headers.entries()),
       });
       
       if (isSSE) {
         console.log('Detected SSE stream response, reading stream...');
         
-        // Check if body exists before reading
+        // Check if body exists and is not already used
         if (!response.body) {
           console.error('Response body is null for SSE stream - cannot read');
           throw new Error('Response body is null - cannot read SSE stream. This may indicate a backend error.');
+        }
+        
+        if (response.bodyUsed) {
+          console.error('Response body has already been read - cannot read SSE stream again');
+          throw new Error('Response body already consumed. This should not happen.');
         }
         
         // Clone the response so we can read it as text if SSE fails
         const responseClone = response.clone();
         
         try {
+          // Add a small delay to allow stream to initialize (some backends need this)
+          await new Promise(resolve => setTimeout(resolve, 100));
           return await readSSEStream(response);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
+          const responseHeaders = Object.fromEntries(response.headers.entries());
+          const awsRequestId = responseHeaders['x-amzn-requestid'] || responseHeaders['x-amzn-RequestId'] || 'N/A';
+          
           console.error('SSE stream reading failed, attempting to read response as text:', {
             error: sseError,
             errorMessage: sseError instanceof Error ? sseError.message : String(sseError),
             contentType,
             status: response.status,
             statusText: response.statusText,
+            awsRequestId: awsRequestId,
+            requestPayload: requestBody,
+            endpoint: BEDROCK_AGENTCORE_ENDPOINT,
+            bodyUsed: response.bodyUsed,
+            cloneBodyExists: !!responseClone.body,
+            cloneBodyUsed: responseClone.bodyUsed,
           });
           
           try {
@@ -525,10 +578,41 @@ export async function executeQuery(request: QueryRequest): Promise<QueryResponse
             }
           } catch (textError) {
             console.error('Failed to read response as text:', textError);
+            // If text reading also fails, check if it's a different error
+            if (textError instanceof Error && sseError instanceof Error && textError.message !== sseError.message) {
+              console.error('Different error when reading as text:', textError.message);
+            }
           }
           
-          // Re-throw the original SSE error
-          throw sseError;
+          // Check if this is an empty SSE stream error and we haven't exceeded retries
+          const isEmptyStreamError = sseError instanceof Error && 
+            sseError.message.includes('SSE stream was empty');
+          
+          if (isEmptyStreamError && retryCount < MAX_RETRIES) {
+            console.warn(
+              `Empty SSE stream detected (possible backend cold start). ` +
+              `Retrying in ${RETRY_DELAY}ms... (attempt ${retryCount + 1}/${MAX_RETRIES})`
+            );
+            
+            // Wait before retrying to allow backend to initialize
+            await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+            
+            // Retry the query
+            return executeQuery(request, retryCount + 1);
+          }
+          
+          // Provide more helpful error message with AWS Request ID for backend team
+          const enhancedError = new Error(
+            `SSE stream was empty - no data received from backend. ` +
+            `AWS Request ID: ${awsRequestId}. ` +
+            `${retryCount >= MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
+            `This may indicate: (1) Backend cold start/initialization delay, (2) Backend processing error, ` +
+            `(3) Authentication/authorization issue (check token expiration), ` +
+            `(4) Query processing failure, or (5) Rate limiting. ` +
+            `Status: ${response.status} ${response.statusText}. ` +
+            `Please check backend logs for Request ID: ${awsRequestId}`
+          );
+          throw enhancedError;
         }
       }
 
@@ -715,8 +799,8 @@ export async function getSavedQueries(): Promise<string[]> {
 export async function createSession(): Promise<{ sessionId: string }> {
   // Skip session creation if API is not configured - it's optional for FAQ queries
   if (!API_BASE_URL || API_BASE_URL.includes('localhost')) {
-    console.warn('Skipping session creation - API not configured');
-    return { sessionId: 'temp-session-' + Date.now() };
+    console.warn('Skipping session creation - API not configured, generating local session ID');
+    return { sessionId: generateSessionId() };
   }
   
   const url = `${API_BASE_URL}/session/create`;
@@ -737,9 +821,9 @@ export async function createSession(): Promise<{ sessionId: string }> {
     const data = await response.json();
     return data;
   } catch (error) {
-    // Session creation is optional - don't throw, just return a temp session ID
-    console.warn('Session creation failed (continuing with temp session):', error);
-    return { sessionId: 'temp-session-' + Date.now() };
+    // Session creation is optional - don't throw, just generate a local session ID
+    console.warn('Session creation failed (generating local session ID):', error);
+    return { sessionId: generateSessionId() };
   }
 }
 
@@ -955,9 +1039,16 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
 /**
  * Execute FAQ query by ID using Bedrock AgentCore
  * POST to Bedrock AgentCore Runtime endpoint with Azure AD bearer token
+ * Includes retry logic for backend cold start issues (empty SSE streams)
+ * @param questionId - The FAQ question ID to execute
+ * @param sessionId - Optional session ID to use (if not provided, will generate one)
+ * @param retryCount - Internal retry counter for empty SSE stream handling
  */
-export async function executeFaqById(questionId: string): Promise<QueryResponse> {
-  const sessionId = generateSessionId();
+export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0): Promise<QueryResponse> {
+  // Use provided sessionId or generate a new one (for backward compatibility)
+  const currentSessionId = sessionId || generateSessionId();
+  const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
+  const RETRY_DELAY = 2000; // Wait 2 seconds before retry
   
   // Payload for FAQ query: question_id is the FAQ ID, question is null
   const requestBody = JSON.stringify({
@@ -971,7 +1062,7 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
     
     console.log('Executing FAQ query:', questionId);
     console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
-    console.log('Session ID:', sessionId);
+    console.log('Session ID:', currentSessionId);
     console.log('Request payload:', requestBody);
     console.log('Request headers:', { 
       ...headers, 
@@ -1038,19 +1129,27 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
           return await readSSEStream(response);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
+          const responseHeaders = Object.fromEntries(response.headers.entries());
+          const awsRequestId = responseHeaders['x-amzn-requestid'] || responseHeaders['x-amzn-RequestId'] || 'N/A';
+          
           console.error('SSE stream reading failed for FAQ, attempting to read response as text:', {
             error: sseError,
             errorMessage: sseError instanceof Error ? sseError.message : String(sseError),
             contentType,
             status: response.status,
             statusText: response.statusText,
+            awsRequestId: awsRequestId,
           });
           
           try {
+            // Wait a bit longer before reading text, in case stream is still buffering
+            await new Promise(resolve => setTimeout(resolve, 500));
+            
             const errorText = await responseClone.text();
             console.error('Response body as text (may contain error message):', {
               textLength: errorText.length,
               textPreview: errorText.substring(0, 1000),
+              isEmpty: !errorText || errorText.trim().length === 0,
             });
             
             if (errorText && errorText.trim()) {
@@ -1058,16 +1157,50 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
               try {
                 const errorData = JSON.parse(errorText);
                 throw new Error(errorData.message || errorData.error || 'Backend returned an error: ' + errorText.substring(0, 200));
-              } catch {
-                throw new Error(`Backend returned empty SSE stream. Response text: ${errorText.substring(0, 200)}`);
+              } catch (parseError) {
+                // If not JSON, but has content, show it
+                if (errorText.length > 0) {
+                  throw new Error(`Backend returned empty SSE stream. Response text: ${errorText.substring(0, 200)}`);
+                }
               }
             }
           } catch (textError) {
             console.error('Failed to read response as text:', textError);
+            // If text reading also fails, check if it's a different error
+            if (textError instanceof Error && sseError instanceof Error && textError.message !== sseError.message) {
+              console.error('Different error when reading as text:', textError.message);
+            }
           }
           
-          // Re-throw the original SSE error
-          throw sseError;
+          // Check if this is an empty SSE stream error and we haven't exceeded retries
+          const isEmptyStreamError = sseError instanceof Error && 
+            sseError.message.includes('SSE stream was empty');
+          
+          if (isEmptyStreamError && retryCount < MAX_RETRIES) {
+            console.warn(
+              `Empty SSE stream detected for FAQ query (possible backend cold start). ` +
+              `Retrying in ${RETRY_DELAY}ms... (attempt ${retryCount + 1}/${MAX_RETRIES})`
+            );
+            
+            // Wait before retrying to allow backend to initialize
+            await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+            
+            // Retry the FAQ query with same sessionId
+            return executeFaqById(questionId, currentSessionId, retryCount + 1);
+          }
+          
+          // Provide more helpful error message with AWS Request ID for backend team
+          const enhancedError = new Error(
+            `SSE stream was empty - no data received from backend. ` +
+            `AWS Request ID: ${awsRequestId}. ` +
+            `${retryCount >= MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
+            `This may indicate: (1) Backend cold start/initialization delay, (2) Backend processing error, ` +
+            `(3) Authentication/authorization issue (check token expiration), ` +
+            `(4) Query processing failure, or (5) Rate limiting. ` +
+            `Status: ${response.status} ${response.statusText}. ` +
+            `Please check backend logs for Request ID: ${awsRequestId}`
+          );
+          throw enhancedError;
         }
       }
 
