@@ -27,5 +27,8 @@ scipy>=1.10.0
 # Database connectivity (required by FAQ Lambda for Redshift connection)
 redshift-connector>=2.0.0
 
+# JWT validation (required by API Gateway authorizer Lambda for Azure AD)
+PyJWT[crypto]>=2.8.0
+
 # Note: We use ThreadPoolExecutor for nested event loops instead of nest-asyncio
 # to avoid conflicts with uvicorn's asyncio.run() usage
