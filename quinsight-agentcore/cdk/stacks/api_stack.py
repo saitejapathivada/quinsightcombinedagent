@@ -16,6 +16,7 @@ from aws_cdk import (
     Stack,
     Duration,
     CfnOutput,
+    RemovalPolicy,
     aws_apigateway as apigw,
     aws_lambda as lambda_,
     aws_dynamodb as dynamodb,
@@ -54,6 +55,23 @@ class QuinstreetAPIStack(Stack):
             self,
             "ImportedFAQTable",
             table_name=faq_table_name
+        )
+
+        # ========================================
+        # Role Mapping DynamoDB Table
+        # ========================================
+        # Table to store mappings between Business Unit roles and Azure AD groups
+        role_mapping_table = dynamodb.Table(
+            self,
+            "RoleMappingTable",
+            table_name="quinstreet_role_mappings",
+            partition_key=dynamodb.Attribute(
+                name="role_name",
+                type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.RETAIN,  # Keep data on stack deletion
+            point_in_time_recovery=True,
         )
 
         # Use version-specific names if construct_id contains "V2" or "V4"
@@ -117,12 +135,15 @@ class QuinstreetAPIStack(Stack):
             memory_size=256,
             environment={
                 "FAQ_TABLE_NAME": faq_table.table_name,
+                "ROLE_MAPPING_TABLE_NAME": role_mapping_table.table_name,
+                "ROLE_MAPPING_CACHE_TTL": "300",  # 5 minutes cache TTL
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
         )
 
-        # Grant DynamoDB scan permissions
+        # Grant DynamoDB read permissions
         faq_table.grant_read_data(list_questions_lambda)
+        role_mapping_table.grant_read_data(list_questions_lambda)
 
         # ========================================
         # Azure AD JWT Authorizer Lambda (if enabled)
