@@ -31,38 +31,27 @@ A React-based analytics platform built with TypeScript, Vite, and Tailwind CSS f
    Or create a `.env` file manually in the root directory:
    ```env
    VITE_API_BASE_URL=https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod
-   VITE_BEDROCK_AGENTCORE_ENDPOINT=https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-EyOPBl4nMu/invocations?qualifier=DEFAULT
+   VITE_BEDROCK_AGENTCORE_ENDPOINT=https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT
+   
+   # Azure AD Configuration
+   VITE_AZURE_TENANT_ID=your-tenant-id
+   VITE_AZURE_CLIENT_ID=your-client-id
+   VITE_AZURE_REDIRECT_URI=http://localhost:3000
+   VITE_AZURE_API_SCOPE=your-api-scope
    ```
 
 4. **Start development server**
-   
-   **Option A: Direct (without proxy)**
    ```bash
    npm run dev
    ```
-   
-   **Option B: With Python Proxy Server (recommended for local development)**
-   ```bash
-   # Terminal 1: Start Python proxy server
-   python python-proxy-server.py
-   
-   # Terminal 2: Start frontend dev server
-   npm run dev
-   ```
-   
-   The Python proxy server will run on `http://localhost:3001` and handle AWS SigV4 authentication.
    
    The app will open at `http://localhost:3000`
-   
-   **Note:** The Python proxy server handles AWS SigV4 authentication server-side, making local development easier. See [PROXY_SETUP.md](./PROXY_SETUP.md) for details.
 
 ## 📦 Available Scripts
 
 ```bash
 # Development
 npm run dev          # Start dev server (port 3000)
-npm run proxy        # Start Node.js proxy server (port 3001)
-npm run dev:proxy    # Start both dev server and proxy concurrently
 
 # Build
 npm run build        # Build for production
@@ -85,20 +74,20 @@ Create a `.env` file in the root directory:
 VITE_API_BASE_URL=https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod
 
 # Bedrock AgentCore Runtime Endpoint (for executing queries)
-VITE_BEDROCK_AGENTCORE_ENDPOINT=https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-EyOPBl4nMu/invocations?qualifier=DEFAULT
+VITE_BEDROCK_AGENTCORE_ENDPOINT=https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT
 
-# AWS Credentials for SigV4 Authentication (temporary - will be handled differently going forward)
-# NOTE: Vite requires VITE_ prefix for environment variables to be accessible in browser
-VITE_AWS_ACCESS_KEY_ID=your-access-key-id
-VITE_AWS_SECRET_ACCESS_KEY=your-secret-access-key
-VITE_AWS_SESSION_TOKEN=your-session-token  # Optional, required for temporary credentials
+# Azure AD Configuration (for authentication)
+VITE_AZURE_TENANT_ID=your-tenant-id
+VITE_AZURE_CLIENT_ID=your-client-id
+VITE_AZURE_REDIRECT_URI=http://localhost:3000
+VITE_AZURE_API_SCOPE=your-api-scope
 ```
 
 **Defaults (if not set in .env):**
 - API Base URL: `https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod`
-- Bedrock AgentCore: `https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-EyOPBl4nMu/invocations?qualifier=DEFAULT`
+- Bedrock AgentCore: `https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT`
 
-**Note:** The Bedrock AgentCore endpoint requires AWS SigV4 authentication. See Authentication section below.
+**Note:** All API endpoints use Azure AD bearer token authentication. See Authentication section below.
 
 ## 🛠️ Tech Stack
 
@@ -180,26 +169,18 @@ npm install
 - Check that `VITE_API_BASE_URL` and `VITE_BEDROCK_AGENTCORE_ENDPOINT` are correct in `.env`
 - Verify backend API is running
 - Check browser console for specific error messages
-- **Bedrock AgentCore**: Ensure AWS SigV4 authentication is configured (see Authentication section)
+- **Authentication**: Ensure Azure AD is properly configured (see Authentication section)
 
-### Authentication (Bedrock AgentCore)
-The Bedrock AgentCore endpoint requires AWS SigV4 authentication. Configure authentication via:
-- AWS SDK with credentials configured
-- Backend proxy that handles SigV4 signing
-- API Gateway with IAM authentication
-
-For local development, you may need to configure AWS credentials:
-```bash
-# Set AWS credentials (if using AWS SDK directly)
-export AWS_ACCESS_KEY_ID=your-access-key
-export AWS_SECRET_ACCESS_KEY=your-secret-key
-export AWS_REGION=us-west-2
-```
+### Authentication
+All API endpoints use Azure AD bearer token authentication. Configure authentication via:
+- Set up Azure AD app registration
+- Configure redirect URIs in Azure Portal
+- Set environment variables in `.env` file (see Configuration section)
+- Login will be handled automatically via Microsoft Authentication Library (MSAL)
 
 ## 📚 Additional Documentation
 
 - **[API_DOCUMENTATION.md](./API_DOCUMENTATION.md)** - Complete API specification for backend team
-- **[PROXY_SETUP.md](./PROXY_SETUP.md)** - Guide for setting up the proxy server for local development
 - See `src/` folder for component documentation in code comments
 
 ## 🚀 Deployment

@@ -5,10 +5,6 @@
  * Backend team should implement these endpoints and update the base URL in .env
  */
 
-import { SignatureV4 } from '@aws-sdk/signature-v4';
-import { HttpRequest } from '@aws-sdk/protocol-http';
-import { Sha256 } from '@aws-crypto/sha256-js';
-
 // API Configuration
 // API Base URL for FAQ Questions endpoint
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 
@@ -16,31 +12,279 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ||
   
 // Bedrock AgentCore Runtime endpoint (direct)
 const BEDROCK_AGENTCORE_ENDPOINT = import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT || 
-  'https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-EyOPBl4nMu/invocations?qualifier=DEFAULT';
-
-// Proxy endpoint (simple solution - handles SigV4 signing on server)
-// Set VITE_USE_PROXY=true to use the proxy instead of direct signing
-const USE_PROXY = import.meta.env.VITE_USE_PROXY === 'true' || import.meta.env.VITE_USE_PROXY === '1';
-const PROXY_URL = import.meta.env.VITE_PROXY_URL || 'http://localhost:3001';
-const PROXY_ENDPOINT = `${PROXY_URL}/api/bedrock/invoke`;
+  'https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT';
 
 // Log configuration on load
 console.log('API Configuration:', {
   API_BASE_URL,
   BEDROCK_AGENTCORE_ENDPOINT,
-  USE_PROXY,
-  PROXY_URL: USE_PROXY ? PROXY_ENDPOINT : 'N/A',
+  authMethod: 'Azure AD Bearer Token (All Endpoints)',
   env: {
     VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL,
     VITE_BEDROCK_AGENTCORE_ENDPOINT: import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT,
-    VITE_USE_PROXY: import.meta.env.VITE_USE_PROXY,
-    VITE_PROXY_URL: import.meta.env.VITE_PROXY_URL,
-    hasAccessKey: !!import.meta.env.VITE_AWS_ACCESS_KEY_ID,
-    hasSecretKey: !!import.meta.env.VITE_AWS_SECRET_ACCESS_KEY,
-    hasSessionToken: !!import.meta.env.VITE_AWS_SESSION_TOKEN,
   }
 });
 const API_TIMEOUT = 120000; // 120 seconds - Bedrock queries can take longer
+
+// Helper function to get headers with Azure AD bearer token
+async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  
+  // Add Accept header for SSE streams if requested
+  if (includeAcceptHeader) {
+    headers['Accept'] = 'text/event-stream';
+  }
+  
+  try {
+    // Import getAccessToken from auth service
+    const { getAccessToken } = await import('./auth');
+    const token = await getAccessToken();
+    
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    } else {
+      console.warn('No access token available for API request');
+    }
+  } catch (error) {
+    console.error('Error getting access token:', error);
+    // Continue without token - backend will return 401 if auth is required
+  }
+  
+  return headers;
+}
+
+// Helper function to read Server-Sent Events (SSE) stream
+async function readSSEStream(response: Response): Promise<QueryResponse> {
+  // Check if body exists and is readable
+  if (!response.body) {
+    throw new Error('Response body is null or undefined');
+  }
+  
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  
+  let buffer = '';
+  let accumulatedData = '';
+  let allLines: string[] = [];
+  let hasReceivedData = false;
+  
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      
+      if (done) {
+        console.log('SSE stream completed', {
+          hasReceivedData,
+          bufferLength: buffer.length,
+          accumulatedLength: accumulatedData.length,
+          linesCount: allLines.length,
+        });
+        break;
+      }
+      
+      hasReceivedData = true;
+      
+      // Decode the chunk and add to buffer
+      const chunk = decoder.decode(value, { stream: true });
+      buffer += chunk;
+      
+      console.log('SSE chunk received:', {
+        chunkLength: chunk.length,
+        chunkPreview: chunk.substring(0, 200),
+        totalBufferLength: buffer.length,
+      });
+      
+      // Process complete lines (SSE format uses newlines)
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+      
+      for (const line of lines) {
+        allLines.push(line);
+        const trimmed = line.trim();
+        
+        if (!trimmed) {
+          continue;
+        }
+        
+        console.log('Processing SSE line:', trimmed.substring(0, 100));
+        
+        // Skip SSE event type lines
+        if (trimmed.startsWith('event:') || trimmed.startsWith('id:')) {
+          continue;
+        }
+        
+        // Handle "data: {...}" format
+        if (trimmed.startsWith('data: ')) {
+          const jsonStr = trimmed.substring(6).trim(); // Remove "data: " prefix
+          
+          if (jsonStr) {
+            accumulatedData += jsonStr;
+            console.log('Extracted JSON from data line:', jsonStr.substring(0, 200));
+            
+            // Try to parse if it looks like complete JSON
+            try {
+              const parsed = JSON.parse(jsonStr);
+              console.log('Successfully parsed SSE JSON:', {
+                hasQuery: !!parsed.query,
+                hasData: !!parsed.data,
+                hasVisualization: !!parsed.visualization,
+                keys: Object.keys(parsed),
+              });
+              console.log('Full SSE Response:', parsed);
+              // Check if this is a valid Bedrock response
+              if (parsed.query !== undefined || parsed.data !== undefined) {
+                const transformed = transformBedrockResponse(parsed);
+                console.log('Transformed Response:', transformed);
+                return transformed;
+              }
+            } catch (e) {
+              console.log('JSON parse failed for single line, will try accumulated:', e);
+              // Not complete JSON in this line, might be chunked
+            }
+          }
+        } else if (trimmed.startsWith('{')) {
+          // JSON without "data: " prefix
+          accumulatedData += trimmed;
+          console.log('Found JSON line without data prefix:', trimmed.substring(0, 200));
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed.query !== undefined || parsed.data !== undefined) {
+              return transformBedrockResponse(parsed);
+            }
+          } catch (e) {
+            console.log('JSON parse failed, will try accumulated:', e);
+          }
+        }
+      }
+    }
+    
+    // After stream ends, try to parse any remaining data
+    if (buffer.trim()) {
+      allLines.push(buffer);
+      const trimmed = buffer.trim();
+      console.log('Processing remaining buffer:', trimmed.substring(0, 200));
+      if (trimmed.startsWith('data: ')) {
+        accumulatedData += trimmed.substring(6).trim();
+      } else if (trimmed.startsWith('{')) {
+        accumulatedData += trimmed;
+      }
+    }
+    
+    // If no data was received at all, throw a more informative error
+    if (!hasReceivedData && allLines.length === 0) {
+      throw new Error('SSE stream was empty - no data received from backend. This may indicate an authentication or backend error.');
+    }
+    
+    // Log all lines for debugging
+    console.log('All SSE lines received:', allLines);
+    console.log('Accumulated data length:', accumulatedData.length);
+    console.log('Accumulated data preview:', accumulatedData.substring(0, 1000));
+    
+    // Final attempt to parse accumulated data
+    if (accumulatedData.trim()) {
+      try {
+        const parsed = JSON.parse(accumulatedData.trim());
+        console.log('Successfully parsed final accumulated SSE data:', {
+          hasQuery: !!parsed.query,
+          hasData: !!parsed.data,
+          keys: Object.keys(parsed),
+        });
+        if (parsed.query !== undefined || parsed.data !== undefined) {
+          return transformBedrockResponse(parsed);
+        }
+      } catch (e) {
+        console.error('Failed to parse accumulated SSE data:', {
+          error: e,
+          dataLength: accumulatedData.length,
+          dataPreview: accumulatedData.substring(0, 1000),
+        });
+      }
+    }
+    
+    // Try to find JSON in all lines combined
+    const allText = allLines.join('\n');
+    console.log('Trying to extract JSON from all text:', allText.substring(0, 1000));
+    
+    // Try to find JSON object in the text
+    const jsonMatch = allText.match(/\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/s);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]);
+        console.log('Extracted and parsed JSON from text:', {
+          hasQuery: !!parsed.query,
+          hasData: !!parsed.data,
+        });
+        if (parsed.query !== undefined || parsed.data !== undefined) {
+          return transformBedrockResponse(parsed);
+        }
+      } catch (e) {
+        console.error('Failed to parse extracted JSON:', e);
+      }
+    }
+    
+    throw new Error(`SSE stream completed but no valid JSON response found. Received ${allLines.length} lines, accumulated ${accumulatedData.length} chars. Preview: ${allText.substring(0, 500)}`);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// Helper function to parse response text that might be in different formats
+function parseResponseText(responseText: string): BedrockAgentCoreResponse {
+  // Clean the response text
+  const cleaned = responseText.trim();
+  
+  // Try direct JSON parse first
+  try {
+    return JSON.parse(cleaned);
+  } catch (e) {
+    // Continue to other parsing methods
+  }
+  
+  // Try handling SSE format ("data: {...}")
+  if (cleaned.startsWith('data: ')) {
+    try {
+      return JSON.parse(cleaned.substring(6).trim());
+    } catch (e) {
+      // Continue
+    }
+  }
+  
+  // Try extracting JSON from lines (SSE format with multiple lines)
+  const lines = cleaned.split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('data: ')) {
+      try {
+        return JSON.parse(trimmed.substring(6).trim());
+      } catch (e) {
+        continue;
+      }
+    } else if (trimmed.startsWith('{')) {
+      try {
+        return JSON.parse(trimmed);
+      } catch (e) {
+        continue;
+      }
+    }
+  }
+  
+  // Try to extract JSON object from text using regex
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      return JSON.parse(jsonMatch[0]);
+    } catch (e) {
+      // Continue
+    }
+  }
+  
+  // If all parsing attempts fail, throw a helpful error
+  throw new Error(
+    `Failed to parse response as JSON. Response preview: ${cleaned.substring(0, 500)}`
+  );
+}
 
 // Generate unique session ID (33+ characters as required by Bedrock AgentCore)
 function generateSessionId(): string {
@@ -49,247 +293,6 @@ function generateSessionId(): string {
   const random = Math.random().toString(36).substring(2, 15);
   const extra = Math.random().toString(36).substring(2, 15);
   return `session-${timestamp}-${random}-${extra}`.substring(0, 40); // Ensure at least 33 chars
-}
-
-// AWS Credentials from environment variables (temporary - will be handled differently going forward)
-// Note: Vite requires VITE_ prefix for environment variables to be accessible in browser
-function getAwsCredentials() {
-  const accessKeyId = import.meta.env.VITE_AWS_ACCESS_KEY_ID || import.meta.env.AWS_ACCESS_KEY_ID;
-  const secretAccessKey = import.meta.env.VITE_AWS_SECRET_ACCESS_KEY || import.meta.env.AWS_SECRET_ACCESS_KEY;
-  const sessionToken = import.meta.env.VITE_AWS_SESSION_TOKEN || import.meta.env.AWS_SESSION_TOKEN;
-  
-  if (!accessKeyId || !secretAccessKey) {
-    console.warn('AWS credentials not found in environment variables. Please set VITE_AWS_ACCESS_KEY_ID and VITE_AWS_SECRET_ACCESS_KEY in .env file');
-    console.warn('Available env vars:', {
-      hasAccessKey: !!import.meta.env.VITE_AWS_ACCESS_KEY_ID,
-      hasSecretKey: !!import.meta.env.VITE_AWS_SECRET_ACCESS_KEY,
-      hasSessionToken: !!import.meta.env.VITE_AWS_SESSION_TOKEN,
-    });
-    return null;
-  }
-  
-  return {
-    accessKeyId,
-    secretAccessKey,
-    sessionToken, // Optional, for temporary credentials
-  };
-}
-
-// Sign request with AWS SigV4 for Bedrock AgentCore
-// Returns signed request details that can be used with fetch()
-async function signRequest(url: string, method: string, body: string, headers: Record<string, string>): Promise<{
-  url: string;
-  method: string;
-  headers: Record<string, string>;
-  body: string | undefined;
-}> {
-  const credentials = getAwsCredentials();
-  
-  if (!credentials) {
-    // Bedrock AgentCore requires authentication - throw error if credentials not available
-    const error = new Error('AWS credentials not found. Please set VITE_AWS_ACCESS_KEY_ID, VITE_AWS_SECRET_ACCESS_KEY (and optionally VITE_AWS_SESSION_TOKEN) in your .env file.');
-    console.error('SigV4 Signing Error:', error.message);
-    throw error;
-  }
-  
-  console.log('Signing request with AWS credentials (Access Key ID:', credentials.accessKeyId.substring(0, 8) + '...)');
-  
-  // Parse URL to extract region
-  const urlObj = new URL(url);
-  const region = urlObj.hostname.includes('us-west-2') ? 'us-west-2' : 'us-east-1';
-  
-  // CRITICAL: Preserve original path encoding for signing
-  // urlObj.pathname is URL-decoded, but AWS SigV4 requires the original encoded path
-  // Extract path+query from original URL string to preserve % encoding (e.g., %3A for :)
-  const urlAfterHost = url.substring(url.indexOf(urlObj.hostname) + urlObj.hostname.length);
-  const originalPathWithQuery = urlAfterHost.split('#')[0]; // Remove fragment if any
-  
-  // Create signer with SHA256 crypto implementation
-  // Note: Service must be 'bedrock-agentcore' for Bedrock AgentCore API
-  const signer = new SignatureV4({
-    credentials,
-    region,
-    service: 'bedrock-agentcore',
-    sha256: Sha256,
-  });
-  
-  // Prepare headers for signing
-  // AWS SigV4 requires headers to be normalized (lowercase) for canonical request
-  // CRITICAL: 'host' header MUST be included in signed headers
-  const normalizedHeaders: Record<string, string> = {};
-  
-  // Add user-provided headers first (normalize to lowercase)
-  Object.entries(headers).forEach(([key, value]) => {
-    normalizedHeaders[key.toLowerCase()] = String(value);
-  });
-  
-  // Ensure Content-Type is set for POST requests with body
-  if (method === 'POST' && body && !normalizedHeaders['content-type']) {
-    normalizedHeaders['content-type'] = 'application/json';
-  }
-  
-  // CRITICAL: Add host header - MUST be included in signed headers for AWS SigV4
-  // Use lowercase key to match AWS SigV4 canonical request format
-  normalizedHeaders['host'] = urlObj.hostname;
-  
-  // Normalize body to string if provided
-  // CRITICAL: Use body exactly as provided (like Python's requests.json=payload)
-  // Do NOT re-stringify as it can change key order, null handling, or formatting
-  // Python's requests library serializes once and we sign that exact serialization
-  let bodyString: string | undefined;
-  if (body) {
-    // If body is already a string (already JSON.stringify'd), use it as-is
-    // Only stringify if it's an object (shouldn't happen in our code, but handle it)
-    bodyString = typeof body === 'string' ? body : JSON.stringify(body);
-  }
-  
-  // Create HTTP request for signing
-  // Protocol should be 'https' or 'http' (without colon)
-  // CRITICAL: Remove trailing colon from protocol
-  const protocol = urlObj.protocol.endsWith(':') 
-    ? urlObj.protocol.slice(0, -1) 
-    : urlObj.protocol;
-  
-  // Log protocol before creating request
-  console.log('Protocol check:', {
-    original: urlObj.protocol,
-    cleaned: protocol,
-    cleanedLength: protocol.length,
-  });
-  
-  // Use original path with preserved encoding (important for ARN with encoded characters like %3A)
-  // The AWS SDK expects the path as it appears in the URL (with encoding preserved)
-  console.log('Path encoding check:', {
-    originalUrl: url,
-    decodedPathname: urlObj.pathname,
-    decodedSearch: urlObj.search,
-    originalPathWithQuery: originalPathWithQuery,
-    pathsMatch: (urlObj.pathname + urlObj.search) === originalPathWithQuery,
-  });
-  
-  const request = new HttpRequest({
-    method,
-    protocol: protocol, // 'https' (not 'https:')
-    hostname: urlObj.hostname,
-    path: originalPathWithQuery, // Use original encoded path+query
-    headers: normalizedHeaders,
-    body: method !== 'GET' && bodyString ? bodyString : undefined,
-  });
-  
-  // Log after request creation to see if SDK modified it
-  console.log('Request before signing:', {
-    method: request.method,
-    protocol: request.protocol,
-    protocolLength: request.protocol?.length,
-    protocolType: typeof request.protocol,
-    hostname: request.hostname,
-    path: request.path,
-    pathLength: request.path?.length,
-    headers: request.headers,
-    headerCount: Object.keys(request.headers || {}).length,
-    bodyLength: request.body ? String(request.body).length : 0,
-    bodyPreview: request.body ? String(request.body).substring(0, 100) : 'none',
-  });
-  
-  // Sign the request
-  const signedRequest = await signer.sign(request);
-  
-  console.log('Signed request:', {
-    method: signedRequest.method,
-    headers: signedRequest.headers,
-    bodyLength: signedRequest.body ? String(signedRequest.body).length : 0,
-    bodyType: signedRequest.body ? typeof signedRequest.body : 'none',
-  });
-  
-  // Convert signed request headers to plain object for fetch()
-  // CRITICAL: Include ALL headers from signedRequest.headers exactly as they are
-  // Don't filter or reorder - use the headers exactly as returned by the SDK
-  const fetchHeaders: Record<string, string> = {};
-  
-  // Extract ALL headers from signed request in the order they appear
-  // The SDK has already calculated the signature with these headers in this exact format
-  Object.entries(signedRequest.headers).forEach(([key, value]) => {
-    if (value !== undefined && value !== null) {
-      // Handle array values (e.g., ['value1', 'value2'])
-      const headerValue = Array.isArray(value) ? value.join(', ') : String(value);
-      // Use the exact key case from SDK - don't modify it
-      // CRITICAL: Include Authorization header with exact case
-      fetchHeaders[key] = headerValue;
-    }
-  });
-  
-  // Log to verify Authorization header is included
-  console.log('Authorization header check:', {
-    hasAuthorization: 'authorization' in fetchHeaders || 'Authorization' in fetchHeaders,
-    authorizationKey: Object.keys(fetchHeaders).find(k => k.toLowerCase() === 'authorization'),
-    allHeaderKeys: Object.keys(fetchHeaders),
-  });
-  
-  // Log signed headers for debugging
-  console.log('Signed headers from SDK:', signedRequest.headers);
-  console.log('Headers being sent to fetch:', fetchHeaders);
-  
-  // CRITICAL: Use the exact body from the signed request
-  // The body that was signed must match exactly what we send
-  // Convert signed body to string if needed
-  let signedBody: string | undefined;
-  if (signedRequest.body !== undefined && signedRequest.body !== null) {
-    // The SDK returns the body as-is (string) after signing
-    signedBody = typeof signedRequest.body === 'string' 
-      ? signedRequest.body 
-      : String(signedRequest.body);
-  } else if (method !== 'GET' && bodyString) {
-    // Fallback to original body string if SDK didn't return it
-    signedBody = bodyString;
-  }
-  
-  // Log body comparison for debugging
-  console.log('Body comparison:', {
-    originalBody: bodyString ? bodyString.substring(0, 100) : 'none',
-    signedBody: signedBody ? signedBody.substring(0, 100) : 'none',
-    bodiesMatch: bodyString === signedBody,
-    originalLength: bodyString ? bodyString.length : 0,
-    signedLength: signedBody ? signedBody.length : 0,
-  });
-  
-  // Verify all signed headers are included
-  const signedHeaderNames = Object.keys(signedRequest.headers)
-    .filter(key => signedRequest.headers[key] !== undefined && signedRequest.headers[key] !== null)
-    .map(key => key.toLowerCase());
-  const fetchHeaderNames = Object.keys(fetchHeaders).map(key => key.toLowerCase());
-  
-  console.log('Header verification:', {
-    signedHeaderNames,
-    fetchHeaderNames,
-    allSignedHeadersIncluded: signedHeaderNames.every(h => fetchHeaderNames.includes(h)),
-    extraHeadersInFetch: fetchHeaderNames.filter(h => !signedHeaderNames.includes(h)),
-    missingHeadersInFetch: signedHeaderNames.filter(h => !fetchHeaderNames.includes(h)),
-  });
-  
-  // Construct the exact URL that was used for signing
-  // CRITICAL: Use the same URL format (protocol + hostname + path) that was signed
-  const signedUrl = `${urlObj.protocol}//${urlObj.hostname}${originalPathWithQuery}`;
-  
-  // Log final request details
-  console.log('Final fetch request:', {
-    originalUrl: url,
-    signedUrl: signedUrl,
-    urlsMatch: url === signedUrl,
-    method: signedRequest.method,
-    headers: fetchHeaders,
-    headerCount: Object.keys(fetchHeaders).length,
-    bodyLength: signedBody ? signedBody.length : 0,
-    bodyPreview: signedBody ? signedBody.substring(0, 100) : 'none',
-  });
-  
-  // Return signed request details as plain object (not Request object)
-  // CRITICAL: Use the exact URL that was signed (with preserved encoding)
-  return {
-    url: signedUrl, // Use the URL we constructed for signing
-    method: signedRequest.method,
-    headers: fetchHeaders,
-    body: signedBody,
-  };
 }
 
 // Types for API requests and responses
@@ -406,76 +409,167 @@ export interface SystemHealthResponse {
 
 /**
  * Execute a natural language query using Bedrock AgentCore
- * POST to Bedrock AgentCore Runtime endpoint
- * 
- * Note: This endpoint requires AWS SigV4 authentication. 
- * For browser-based calls, authentication should be handled via:
- * 1. AWS SDK with credentials configured
- * 2. Backend proxy that handles SigV4 signing
- * 3. API Gateway with IAM authentication
+ * POST to Bedrock AgentCore Runtime endpoint with Azure AD bearer token
  */
 export async function executeQuery(request: QueryRequest): Promise<QueryResponse> {
   const sessionId = request.sessionId || generateSessionId();
-  // Match Python's json.dumps() output exactly - ensure same key order and formatting
-  // Python: {'question_id': None, 'question': question}
-  const requestBodyForProxy = JSON.stringify({
+  
+  // Payload for user query: question_id is null, question is user input
+  const requestBody = JSON.stringify({
     question_id: null,
     question: request.query,
-    session_id: sessionId, // Include session_id in body for proxy
   }, null, 0);
   
-  const requestBodyForDirect = JSON.stringify({
-    question_id: null,
-    question: request.query,
-  }, null, 0); // No pretty-printing, compact format (matches Python's default)
-  
-  try {
-    let response: Response;
-    
-    if (USE_PROXY) {
-      // Use proxy server (handles SigV4 signing on backend)
-      console.log('Using proxy server:', PROXY_ENDPOINT);
-      response = await fetch(PROXY_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: requestBodyForProxy,
-        signal: AbortSignal.timeout(API_TIMEOUT),
-      });
-    } else {
-      // Direct signing (client-side SigV4)
-      const signedRequest = await signRequest(
-        BEDROCK_AGENTCORE_ENDPOINT,
-        'POST',
-        requestBodyForDirect,
-        {
-          'Content-Type': 'application/json',
-          'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': sessionId,
-        }
-      );
+    try {
+      // Get headers with Azure AD bearer token and Accept header for SSE
+      const headers = await getAuthHeaders(true);
       
-      // Use signed request details directly with fetch()
-      response = await fetch(signedRequest.url, {
-        method: signedRequest.method,
-        headers: signedRequest.headers,
-        body: signedRequest.body,
+      console.log('Executing user query to Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
+      console.log('Session ID:', sessionId);
+      console.log('Request payload:', requestBody);
+      console.log('Request headers:', { 
+        ...headers, 
+        Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
+        'Content-Type': headers['Content-Type'],
+        'Accept': headers['Accept'],
+      });
+      
+      // Verify token is actually present
+      if (!headers.Authorization || !headers.Authorization.startsWith('Bearer ')) {
+        console.error('WARNING: Authorization header is missing or invalid!');
+        throw new Error('Missing or invalid authorization token. Please log in again.');
+      }
+      
+      const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
+        method: 'POST',
+        headers,
+        body: requestBody,
         signal: AbortSignal.timeout(API_TIMEOUT),
       });
-    }
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
-    }
+      console.log('Response received:', {
+        status: response.status,
+        statusText: response.statusText,
+        ok: response.ok,
+        headers: Object.fromEntries(response.headers.entries()),
+      });
 
-    // Parse Bedrock AgentCore response format
-    const bedrockResponse = await response.json();
-    return transformBedrockResponse(bedrockResponse);
-  } catch (error) {
-    console.error('Error executing query:', error);
-    throw error;
-  }
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        console.error('Error response details:', {
+          status: response.status,
+          statusText: response.statusText,
+          errorText: errorText.substring(0, 500),
+        });
+        let errorData: any = {};
+        try {
+          errorData = JSON.parse(errorText);
+        } catch {
+          // If not JSON, use the text as error message
+        }
+        throw new Error(errorData.message || errorText || `HTTP error! status: ${response.status} - ${response.statusText}`);
+      }
+
+      // Check if response is Server-Sent Events (SSE) stream
+      const contentType = response.headers.get('content-type') || '';
+      const isSSE = contentType.includes('text/event-stream');
+      
+      console.log('Response content-type:', contentType, 'isSSE:', isSSE);
+      console.log('Response body check:', {
+        bodyExists: !!response.body,
+        bodyLocked: response.body?.locked,
+        contentLength: response.headers.get('content-length'),
+        transferEncoding: response.headers.get('transfer-encoding'),
+        allHeaders: Object.fromEntries(response.headers.entries()),
+      });
+      
+      if (isSSE) {
+        console.log('Detected SSE stream response, reading stream...');
+        
+        // Check if body exists before reading
+        if (!response.body) {
+          console.error('Response body is null for SSE stream - cannot read');
+          throw new Error('Response body is null - cannot read SSE stream. This may indicate a backend error.');
+        }
+        
+        // Clone the response so we can read it as text if SSE fails
+        const responseClone = response.clone();
+        
+        try {
+          return await readSSEStream(response);
+        } catch (sseError) {
+          // If SSE stream fails (empty or invalid), try to read as text to get error message
+          console.error('SSE stream reading failed, attempting to read response as text:', {
+            error: sseError,
+            errorMessage: sseError instanceof Error ? sseError.message : String(sseError),
+            contentType,
+            status: response.status,
+            statusText: response.statusText,
+          });
+          
+          try {
+            const errorText = await responseClone.text();
+            console.error('Response body as text (may contain error message):', {
+              textLength: errorText.length,
+              textPreview: errorText.substring(0, 1000),
+            });
+            
+            if (errorText && errorText.trim()) {
+              // Try to parse as JSON error
+              try {
+                const errorData = JSON.parse(errorText);
+                throw new Error(errorData.message || errorData.error || 'Backend returned an error: ' + errorText.substring(0, 200));
+              } catch {
+                throw new Error(`Backend returned empty SSE stream. Response text: ${errorText.substring(0, 200)}`);
+              }
+            }
+          } catch (textError) {
+            console.error('Failed to read response as text:', textError);
+          }
+          
+          // Re-throw the original SSE error
+          throw sseError;
+        }
+      }
+
+      // Parse regular JSON response
+      const responseText = await response.text();
+      
+      if (!responseText || responseText.trim() === '') {
+        console.error('Empty response received:', {
+          status: response.status,
+          statusText: response.statusText,
+          headers: Object.fromEntries(response.headers.entries()),
+        });
+        throw new Error('Received empty response from backend. Please check backend logs and ensure the endpoint is working correctly.');
+      }
+      
+      console.log('Raw response text length:', responseText.length);
+      console.log('Raw response text (first 500 chars):', responseText.substring(0, 500));
+      
+      let bedrockResponse: BedrockAgentCoreResponse;
+      try {
+        bedrockResponse = parseResponseText(responseText);
+      } catch (parseError) {
+        console.error('Response parsing error:', {
+          error: parseError,
+          responseTextLength: responseText.length,
+          responseTextPreview: responseText.substring(0, 1000),
+          responseStatus: response.status,
+        });
+        throw new Error(
+          `Failed to parse response: ${parseError instanceof Error ? parseError.message : String(parseError)}`
+        );
+      }
+      
+      return transformBedrockResponse(bedrockResponse);
+    } catch (error) {
+      console.error('Error executing query:', error);
+      if (error instanceof TypeError && error.message.includes('fetch')) {
+        throw new Error('Network error: Unable to connect to backend. Please check your network connection and backend URL.');
+      }
+      throw error;
+    }
 }
 
 /**
@@ -484,11 +578,10 @@ export async function executeQuery(request: QueryRequest): Promise<QueryResponse
  */
 export async function getPipelineStatus(sessionId: string): Promise<PipelineResponse> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/query/pipeline/${sessionId}`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -510,11 +603,10 @@ export async function getPipelineStatus(sessionId: string): Promise<PipelineResp
  */
 export async function getSessionMetrics(sessionId: string): Promise<SessionMetrics> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/session/metrics/${sessionId}`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -536,11 +628,10 @@ export async function getSessionMetrics(sessionId: string): Promise<SessionMetri
  */
 export async function getSystemHealth(): Promise<SystemHealthResponse> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/health`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(5000), // Shorter timeout for health checks
     });
 
@@ -571,11 +662,10 @@ export async function getSystemHealth(): Promise<SystemHealthResponse> {
  */
 export async function saveQuery(query: string): Promise<{ success: boolean; id?: string }> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/queries/save`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({ query }),
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
@@ -598,11 +688,10 @@ export async function saveQuery(query: string): Promise<{ success: boolean; id?:
  */
 export async function getSavedQueries(): Promise<string[]> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/queries/saved`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -634,11 +723,10 @@ export async function createSession(): Promise<{ sessionId: string }> {
   console.log('Creating session:', url);
   
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -670,7 +758,75 @@ interface BedrockAgentCoreResponse {
   query: string;
   data: any[];
   visualization?: {
-    status: string;
+    query?: string; // Optional query string in visualization wrapper
+    visualization?: {
+      status: string;
+      kpis?: Array<{
+        label: string;
+        value: string;
+        icon: string;
+        trend: string | null;
+      }>;
+      data?: {
+        columns: string[];
+        rows: any[];
+      };
+      visualization?: {
+        type: string;
+        title: string;
+        chart_data?: {
+          // New format from Bedrock AgentCore
+          data?: Array<Record<string, any>>;
+          dataKeys?: Array<{
+            key: string;
+            name: string;
+            stroke?: string;
+            fill?: string;
+          }>;
+          xAxisKey?: string;
+          xAxisLabel?: string;
+          yAxisLabel?: string;
+          // Legacy format (for backward compatibility)
+          labels?: string[];
+          datasets?: Array<{
+            label: string;
+            data: number[];
+            borderColor?: string;
+            backgroundColor?: string;
+            fill?: boolean;
+            tension?: number;
+            pointRadius?: number;
+            pointHoverRadius?: number;
+            pointBackgroundColor?: string;
+            pointBorderColor?: string;
+            pointBorderWidth?: number;
+          }>;
+        };
+        config?: any;
+        alternative_views?: Array<{
+          type: string;
+          description: string;
+        }>;
+      };
+      insights?: {
+        key_findings?: string[];
+        recommendations?: Array<{
+          category: string;
+          text: string;
+          color: string;
+        }>;
+      };
+      metadata?: {
+        row_count?: number;
+        column_count?: number;
+        columns?: string[];
+        chart_reasoning?: string;
+        question_id?: string;
+        source?: string;
+      };
+    };
+    // For backward compatibility - direct properties on visualization wrapper
+    status?: string;
     kpis?: Array<{
       label: string;
       value: string;
@@ -680,43 +836,6 @@ interface BedrockAgentCoreResponse {
     data?: {
       columns: string[];
       rows: any[];
-    };
-    visualization?: {
-      type: string;
-      title: string;
-      chart_data?: {
-        // New format from Bedrock AgentCore
-        data?: Array<Record<string, any>>;
-        dataKeys?: Array<{
-          key: string;
-          name: string;
-          stroke?: string;
-          fill?: string;
-        }>;
-        xAxisKey?: string;
-        xAxisLabel?: string;
-        yAxisLabel?: string;
-        // Legacy format (for backward compatibility)
-        labels?: string[];
-        datasets?: Array<{
-          label: string;
-          data: number[];
-          borderColor?: string;
-          backgroundColor?: string;
-          fill?: boolean;
-          tension?: number;
-          pointRadius?: number;
-          pointHoverRadius?: number;
-          pointBackgroundColor?: string;
-          pointBorderColor?: string;
-          pointBorderWidth?: number;
-        }>;
-      };
-      config?: any;
-      alternative_views?: Array<{
-        type: string;
-        description: string;
-      }>;
     };
     insights?: {
       key_findings?: string[];
@@ -749,11 +868,10 @@ export async function getFaqQueries(): Promise<FaqQuestion[]> {
   console.log('Fetching FAQ queries from:', url);
   
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(url, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -788,27 +906,34 @@ export async function getFaqQueries(): Promise<FaqQuestion[]> {
 
 /**
  * Transform Bedrock AgentCore response to QueryResponse format
+ * Handles nested visualization structure from backend
  */
 function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): QueryResponse {
+  // The backend returns visualization with a nested structure:
+  // visualization.visualization contains the actual visualization data
+  // We need to extract from the nested structure if it exists
+  const visWrapper = bedrockResponse.visualization;
+  const visData = visWrapper?.visualization || visWrapper;
+  
   return {
     success: true,
     data: {
       sqlQuery: bedrockResponse.query || '',
       tableData: bedrockResponse.data || [],
       summary: {},
-      visualization: bedrockResponse.visualization ? {
-        status: bedrockResponse.visualization.status || 'complete',
-        kpis: bedrockResponse.visualization.kpis,
-        data: bedrockResponse.visualization.data,
-        visualization: bedrockResponse.visualization.visualization ? {
-          ...bedrockResponse.visualization.visualization,
+      visualization: visData ? {
+        status: visData.status || 'complete',
+        kpis: visData.kpis,
+        data: visData.data,
+        visualization: visData.visualization ? {
+          ...visData.visualization,
           // chart_data can be in new format (data, dataKeys) or old format (labels, datasets)
-          chart_data: bedrockResponse.visualization.visualization.chart_data as any,
+          chart_data: visData.visualization.chart_data as any,
         } : undefined,
-        insights: bedrockResponse.visualization.insights,
-        metadata: bedrockResponse.visualization.metadata,
+        insights: visData.insights,
+        metadata: visData.metadata,
       } : undefined,
-      insights: bedrockResponse.visualization?.insights?.key_findings || [],
+      insights: visData?.insights?.key_findings || [],
     },
     metadata: {
       executionTime: 0,
@@ -820,87 +945,109 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
 
 /**
  * Execute FAQ query by ID using Bedrock AgentCore
- * POST to Bedrock AgentCore Runtime endpoint
- * 
- * Note: This endpoint requires AWS SigV4 authentication.
- * For browser-based calls, authentication should be handled via:
- * 1. AWS SDK with credentials configured
- * 2. Backend proxy that handles SigV4 signing
- * 3. API Gateway with IAM authentication
+ * POST to Bedrock AgentCore Runtime endpoint with Azure AD bearer token
  */
 export async function executeFaqById(questionId: string): Promise<QueryResponse> {
   const sessionId = generateSessionId();
-  // Match Python's json.dumps() output exactly - ensure same key order and formatting
-  // Python: {'question_id': question_id, 'question': None}
-  const requestBodyForProxy = JSON.stringify({
+  
+  // Payload for FAQ query: question_id is the FAQ ID, question is null
+  const requestBody = JSON.stringify({
     question_id: questionId,
     question: null,
-    session_id: sessionId, // Include session_id in body for proxy
   }, null, 0);
   
-  const requestBodyForDirect = JSON.stringify({
-    question_id: questionId,
-    question: null,
-  }, null, 0); // No pretty-printing, compact format (matches Python's default)
-  
   console.log('Executing FAQ query:', questionId);
-  console.log('Using proxy:', USE_PROXY ? PROXY_ENDPOINT : 'Direct signing');
+  console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
   console.log('Session ID:', sessionId);
   
-  try {
-    let response: Response;
-    
-    if (USE_PROXY) {
-      // Use proxy server (handles SigV4 signing on backend)
-      console.log('Using proxy server:', PROXY_ENDPOINT);
-      response = await fetch(PROXY_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: requestBodyForProxy,
-        signal: AbortSignal.timeout(API_TIMEOUT),
-      });
-    } else {
-      // Direct signing (client-side SigV4)
-      const signedRequest = await signRequest(
-        BEDROCK_AGENTCORE_ENDPOINT,
-        'POST',
-        requestBodyForDirect,
-        {
-          'Content-Type': 'application/json',
-          'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': sessionId,
-        }
-      );
+    try {
+      // Get headers with Azure AD bearer token
+      const headers = await getAuthHeaders();
       
-      // Use signed request details directly with fetch()
-      response = await fetch(signedRequest.url, {
-        method: signedRequest.method,
-        headers: signedRequest.headers,
-        body: signedRequest.body,
+      console.log('Executing FAQ query:', questionId);
+      console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
+      console.log('Session ID:', sessionId);
+      console.log('Request payload:', requestBody);
+      console.log('Request headers:', { ...headers, Authorization: headers.Authorization ? 'Bearer ***' : 'Missing' });
+      
+      const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
+        method: 'POST',
+        headers,
+        body: requestBody,
         signal: AbortSignal.timeout(API_TIMEOUT),
       });
-    }
 
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
-      console.error('Bedrock AgentCore error response:', response.status, errorText);
-      throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
-    }
+      console.log('FAQ Response received:', {
+        status: response.status,
+        statusText: response.statusText,
+        ok: response.ok,
+        headers: Object.fromEntries(response.headers.entries()),
+      });
 
-    const bedrockResponse = await response.json();
-    console.log('Bedrock AgentCore response received:', bedrockResponse);
-    
-    return transformBedrockResponse(bedrockResponse);
-  } catch (error) {
-    console.error('Error executing FAQ query:', error);
-    console.error('Full error details:', {
-      message: error instanceof Error ? error.message : String(error),
-      endpoint: BEDROCK_AGENTCORE_ENDPOINT,
-      questionId: questionId,
-    });
-    throw error;
-  }
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        console.error('Bedrock AgentCore error response:', {
+          status: response.status,
+          statusText: response.statusText,
+          errorText: errorText.substring(0, 500),
+        });
+        throw new Error(`HTTP error! status: ${response.status} - ${errorText || response.statusText}`);
+      }
+
+      // Check if response is Server-Sent Events (SSE) stream
+      const contentType = response.headers.get('content-type') || '';
+      const isSSE = contentType.includes('text/event-stream');
+      
+      if (isSSE) {
+        console.log('Detected SSE stream response for FAQ, reading stream...');
+        return await readSSEStream(response);
+      }
+
+      // Parse regular JSON response
+      const responseText = await response.text();
+      
+      if (!responseText || responseText.trim() === '') {
+        console.error('Empty FAQ response received:', {
+          status: response.status,
+          statusText: response.statusText,
+          headers: Object.fromEntries(response.headers.entries()),
+        });
+        throw new Error('Received empty response from backend. Please check backend logs and ensure the endpoint is working correctly.');
+      }
+      
+      console.log('Raw FAQ response text length:', responseText.length);
+      console.log('Raw FAQ response text (first 500 chars):', responseText.substring(0, 500));
+      
+      let bedrockResponse: BedrockAgentCoreResponse;
+      try {
+        bedrockResponse = parseResponseText(responseText);
+      } catch (parseError) {
+        console.error('FAQ Response parsing error:', {
+          error: parseError,
+          responseTextLength: responseText.length,
+          responseTextPreview: responseText.substring(0, 1000),
+          responseStatus: response.status,
+        });
+        throw new Error(
+          `Failed to parse response: ${parseError instanceof Error ? parseError.message : String(parseError)}`
+        );
+      }
+      
+      console.log('Bedrock AgentCore response received:', bedrockResponse);
+      
+      return transformBedrockResponse(bedrockResponse);
+    } catch (error) {
+      console.error('Error executing FAQ query:', error);
+      console.error('Full error details:', {
+        message: error instanceof Error ? error.message : String(error),
+        endpoint: BEDROCK_AGENTCORE_ENDPOINT,
+        questionId: questionId,
+      });
+      if (error instanceof TypeError && error.message.includes('fetch')) {
+        throw new Error('Network error: Unable to connect to backend. Please check your network connection and backend URL.');
+      }
+      throw error;
+    }
 }
 
 /**
@@ -909,11 +1056,10 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
  */
 export async function getRecentQueries(): Promise<string[]> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/queries/recent`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -959,11 +1105,10 @@ export interface InfrastructureSpend {
 
 export async function getInfrastructureSpend(): Promise<InfrastructureSpend | null> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/infrastructure/spend`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -1003,11 +1148,10 @@ export interface SystemMetrics {
 
 export async function getSystemMetrics(): Promise<SystemMetrics | null> {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/system/metrics`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
