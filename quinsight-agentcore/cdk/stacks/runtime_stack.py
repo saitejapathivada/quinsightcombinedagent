@@ -549,6 +549,22 @@ def handler(event, context):
                 resources=["*"],  # Data API doesn't support resource-level permissions
             )
         )
+        
+        # Grant permission to get cluster credentials for Data API
+        # Required when using database user/password authentication with Data API
+        faq_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="RedshiftGetClusterCredentials",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "redshift:GetClusterCredentials",
+                ],
+                resources=[
+                    f"arn:aws:redshift:{self.region}:{self.account}:dbuser:{redshift_cluster_id}/*",
+                    f"arn:aws:redshift:{self.region}:{self.account}:dbname:{redshift_cluster_id}/{redshift_config.get('database', '')}",
+                ],
+            )
+        )
 
         # ========================================
         # Query Execution Lambda Function (Shared Service)
@@ -614,6 +630,22 @@ def handler(event, context):
                     "redshift-data:CancelStatement",
                 ],
                 resources=["*"],  # Data API doesn't support resource-level permissions
+            )
+        )
+        
+        # Grant permission to get cluster credentials for Data API
+        # Required when using database user/password authentication with Data API
+        query_exec_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="RedshiftGetClusterCredentials",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "redshift:GetClusterCredentials",
+                ],
+                resources=[
+                    f"arn:aws:redshift:{self.region}:{self.account}:dbuser:{redshift_cluster_id}/*",
+                    f"arn:aws:redshift:{self.region}:{self.account}:dbname:{redshift_cluster_id}/{redshift_config.get('database', '')}",
+                ],
             )
         )
 
