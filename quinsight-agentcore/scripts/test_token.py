@@ -1,7 +1,6 @@
 import requests
 import sys
 import time
-import uuid
 import urllib.parse
 import json
 from pathlib import Path
@@ -106,8 +105,7 @@ else:
     payload = {"question_id": None, "question": "test"}
     test_type = "Default"
 
-# Generate a session ID that's at least 33 characters (AWS requirement)
-session_id = f"test-session-{int(time.time())}-{uuid.uuid4().hex[:16]}"
+session_id = f"test-session-{int(time.time())}"  # Original format that worked
 
 url = f"https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{urllib.parse.quote(runtime_arn, safe='')}/invocations?qualifier=DEFAULT"
 
@@ -128,10 +126,10 @@ try:
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
-            "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": session_id
+            "X-Session-Id": session_id  # Original header format that worked
         },
         stream=True,
-        timeout=120
+        timeout=None  # No timeout - let it take as long as needed
     )
     
     elapsed_time = time.time() - start_time
@@ -157,38 +155,18 @@ try:
     
     print(f"Response Time: {elapsed_time:.2f}s")
     
-    # Parse streaming response
+    # Parse streaming response - original simple format that worked
     print("\n" + "=" * 80)
     print("AGENT RESPONSE")
     print("=" * 80)
     
     response_data = None
-    content_type = response.headers.get('content-type', '')
-    
-    if 'text/event-stream' in content_type or 'event-stream' in content_type:
-        # Streaming response - collect all data chunks
-        for line in response.iter_lines():
-            if line:
-                line_str = line.decode('utf-8')
-                if line_str.startswith('data: '):
-                    try:
-                        response_data = json.loads(line_str[6:])
-                        break
-                    except json.JSONDecodeError:
-                        continue
-                elif line_str.strip() and not line_str.startswith(':'):
-                    try:
-                        response_data = json.loads(line_str)
-                        break
-                    except json.JSONDecodeError:
-                        pass
-    else:
-        # Regular JSON response
-        try:
-            response_data = response.json()
-        except:
-            print(f"Error parsing JSON: {response.text}")
-            sys.exit(1)
+    for line in response.iter_lines():
+        if line:
+            line_str = line.decode('utf-8')
+            if line_str.startswith('data: '):
+                response_data = json.loads(line_str[6:])
+                break
     
     if not response_data:
         print("✗ No response data received")

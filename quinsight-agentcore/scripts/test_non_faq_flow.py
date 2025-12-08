@@ -102,10 +102,9 @@ try:
 except Exception:
     azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
 
-# Get OAuth token if Azure AD enabled, otherwise use AWS SigV4
+# Get OAuth token - Azure AD authentication is required
 auth_token = None
 auth_headers = {}
-auth = None
 
 # If manual token provided, use it directly
 if manual_token:
@@ -159,30 +158,17 @@ elif azure_config.get("enabled", False) and azure_config.get("tenant_id") and az
             sys.exit(1)
     except Exception as e:
         print_error(f"OAuth token acquisition failed: {e}")
-        if azure_config.get("enabled", False):
-            print_error("Azure AD is enabled but token acquisition failed. Cannot proceed.")
-            sys.exit(1)
-        # Fall through to SigV4 only if Azure AD is disabled
-
-# Fallback to AWS SigV4 if OAuth not available (only when Azure AD is disabled)
-if not auth_token and not azure_config.get("enabled", False):
-    try:
-        from requests_aws4auth import AWS4Auth
-        session = boto3.Session()
-        credentials = session.get_credentials()
-        if not credentials:
-            print_error("No AWS credentials found")
-            sys.exit(1)
-        auth = AWS4Auth(
-            credentials.access_key,
-            credentials.secret_key,
-            region,
-            'bedrock-agentcore',
-            session_token=credentials.token
-        )
-    except Exception as e:
-        print_error(f"Authentication setup failed: {e}")
+        print_error("Azure AD authentication is required. Cannot proceed without OAuth token.")
         sys.exit(1)
+else:
+    print_error("Azure AD authentication is required but not properly configured.")
+    print_error("Please ensure Azure AD is enabled in env/dev.json and msal is installed.")
+    sys.exit(1)
+
+# Verify we have a token
+if not auth_token:
+    print_error("No OAuth token available. Azure AD authentication is required.")
+    sys.exit(1)
 
 # Get Supervisor endpoint
 try:
@@ -222,27 +208,20 @@ try:
     
     start_time = time.time()
     
-    # Build headers - original format with OAuth support
+    # Build headers with OAuth token
     request_headers = {
         'Content-Type': 'application/json',
-        'X-Session-Id': session_id  # Original header format that worked
+        'X-Session-Id': session_id,
+        'Authorization': auth_headers["Authorization"]  # OAuth token is required
     }
-    # Add Authorization header if OAuth token available
-    if auth_headers and "Authorization" in auth_headers:
-        request_headers["Authorization"] = auth_headers["Authorization"]
-        # When using OAuth, don't use auth parameter
-        auth_for_request = None
-    else:
-        # When using SigV4, use auth parameter
-        auth_for_request = auth
     
     response = requests.post(
         supervisor_url,
-        auth=auth_for_request,  # None for OAuth, AWS4Auth for SigV4
+        auth=None,  # Using OAuth Bearer token in header
         json=payload,
         headers=request_headers,
         stream=True,
-        timeout=120
+        timeout=None  # No timeout - let it take as long as needed
     )
     
     if response.status_code != 200:
@@ -332,6 +311,114 @@ if has_error:
 print(f"\n{Colors.BOLD}Response Structure:{Colors.ENDC}")
 print(f"  Keys: {list(response_data.keys())}")
 print(f"  Size: {len(json.dumps(response_data)):,} bytes")
+
+# Display grounding payload if present
+if 'grounding_payload' in response_data:
+    print(f"\n{Colors.BOLD}{Colors.OKCYAN}{'='*80}")
+    print(f"GROUNDING PAYLOAD (Passed to QueryExec Agent)")
+    print(f"{'='*80}{Colors.ENDC}")
+    
+    grounding = response_data['grounding_payload']
+    
+    if isinstance(grounding, dict):
+        print(f"\n{Colors.BOLD}Tables:{Colors.ENDC}")
+        tables = grounding.get('tables', [])
+        if tables:
+            for table in tables:
+                print(f"  - {table}")
+        else:
+            print("  (none)")
+        
+        print(f"\n{Colors.BOLD}Columns:{Colors.ENDC}")
+        columns = grounding.get('columns', [])
+        if columns:
+            for col in columns[:20]:  # Show first 20 columns
+                print(f"  - {col}")
+            if len(columns) > 20:
+                print(f"  ... and {len(columns) - 20} more columns")
+        else:
+            print("  (none)")
+        
+        print(f"\n{Colors.BOLD}Filters:{Colors.ENDC}")
+        filters = grounding.get('filters', [])
+        if filters:
+            for i, filter_item in enumerate(filters[:10], 1):  # Show first 10 filters
+                print(f"  {i}. {json.dumps(filter_item, indent=4)}")
+            if len(filters) > 10:
+                print(f"  ... and {len(filters) - 10} more filters")
+        else:
+            print("  (none)")
+        
+        print(f"\n{Colors.BOLD}Aggregations:{Colors.ENDC}")
+        aggregations = grounding.get('aggregations', [])
+        if aggregations:
+            for i, agg in enumerate(aggregations[:10], 1):  # Show first 10 aggregations
+                print(f"  {i}. {json.dumps(agg, indent=4)}")
+            if len(aggregations) > 10:
+                print(f"  ... and {len(aggregations) - 10} more aggregations")
+        else:
+            print("  (none)")
+        
+        print(f"\n{Colors.BOLD}Group By:{Colors.ENDC}")
+        group_by = grounding.get('group_by', [])
+        if group_by:
+            print(f"  {', '.join(group_by)}")
+        else:
+            print("  (none)")
+        
+        print(f"\n{Colors.BOLD}Order By:{Colors.ENDC}")
+        order_by = grounding.get('order_by', [])
+        if order_by:
+            for i, order in enumerate(order_by[:10], 1):  # Show first 10 order by clauses
+                print(f"  {i}. {json.dumps(order, indent=4)}")
+            if len(order_by) > 10:
+                print(f"  ... and {len(order_by) - 10} more order by clauses")
+        else:
+            print("  (none)")
+        
+        print(f"\n{Colors.BOLD}Joins:{Colors.ENDC}")
+        joins = grounding.get('joins', [])
+        if joins:
+            for i, join in enumerate(joins[:10], 1):  # Show first 10 joins
+                print(f"  {i}. {json.dumps(join, indent=4)}")
+            if len(joins) > 10:
+                print(f"  ... and {len(joins) - 10} more joins")
+        else:
+            print("  (none)")
+        
+        print(f"\n{Colors.BOLD}Formulas:{Colors.ENDC}")
+        formulas = grounding.get('formulas', [])
+        if formulas:
+            for i, formula in enumerate(formulas[:10], 1):  # Show first 10 formulas
+                print(f"  {i}. {json.dumps(formula, indent=4)}")
+            if len(formulas) > 10:
+                print(f"  ... and {len(formulas) - 10} more formulas")
+        else:
+            print("  (none)")
+        
+        if 'limit' in grounding:
+            print(f"\n{Colors.BOLD}Limit:{Colors.ENDC} {grounding.get('limit')}")
+        
+        if 'having' in grounding:
+            having = grounding.get('having', [])
+            if having:
+                print(f"\n{Colors.BOLD}Having:{Colors.ENDC}")
+                for i, having_clause in enumerate(having[:10], 1):
+                    print(f"  {i}. {json.dumps(having_clause, indent=4)}")
+                if len(having) > 10:
+                    print(f"  ... and {len(having) - 10} more having clauses")
+        
+        print(f"\n{Colors.BOLD}Full Grounding Payload JSON:{Colors.ENDC}")
+        print(json.dumps(grounding, indent=2))
+    else:
+        print(f"\n{Colors.WARNING}Grounding payload is not a dictionary:{Colors.ENDC}")
+        print(f"  Type: {type(grounding)}")
+        print(f"  Value: {str(grounding)[:500]}")
+else:
+    print(f"\n{Colors.WARNING}Note:{Colors.ENDC} Grounding payload not found in response")
+    print("  (Grounding payload is only included in error responses)")
+    print("  (For successful queries, grounding payload is used internally and not returned)")
+    print(f"\n{Colors.OKCYAN}Tip:{Colors.ENDC} To see grounding payload, check error responses or CloudWatch logs")
 
 if 'query' in response_data:
     print(f"\n{Colors.BOLD}Generated SQL:{Colors.ENDC}")

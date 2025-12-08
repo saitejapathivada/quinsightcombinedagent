@@ -413,12 +413,18 @@ async def generate_sql(
     
     semantic_list = "\n".join(semantic_items) if semantic_items else "   - No semantic context"
     
-    # Extract grounding payload components
-    filters = metadata_ctx.get("filters", [])
-    aggregations = metadata_ctx.get("aggregations", [])
-    group_by = metadata_ctx.get("group_by", [])
-    order_by = metadata_ctx.get("order_by", [])
-    limit = metadata_ctx.get("limit")
+    # Extract ALL grounding payload components from semantic_context (normalized format)
+    # These come from the grounding payload after normalization in tool.py
+    # The normalization puts filters, aggregations, group_by, order_by, formulas, joins, having into semantic_context
+    filters = semantic_context.get("filters", [])
+    aggregations = semantic_context.get("aggregations", [])
+    group_by = semantic_context.get("group_by", [])
+    order_by = semantic_context.get("order_by", [])
+    formulas = semantic_context.get("formulas", [])  # Extract formulas from semantic_context
+    joins = semantic_context.get("joins", [])  # Extract joins from semantic_context
+    having = semantic_context.get("having", [])  # Extract having clauses from semantic_context
+    # Limit comes from execution_context (constraints.max_rows) or can be in original grounding
+    limit = exec_ctx.get("max_rows") or metadata_ctx.get("limit")
     
     # Format filters
     filters_text = ""
@@ -460,6 +466,49 @@ async def generate_sql(
             else:
                 order_text += f"   - {order}\n"
     
+    # Format formulas (calculated fields)
+    formulas_text = ""
+    if formulas:
+        formulas_text = "\nFormulas (Calculated Fields):\n"
+        for formula in formulas:
+            name = formula.get("name", "")
+            expression = formula.get("expression", "")
+            formulas_text += f"   - {name} = {expression}\n"
+        logger.info(f"Formulas extracted: {len(formulas)} formula(s) included in prompt")
+    
+    # Format joins
+    joins_text = ""
+    if joins:
+        joins_text = "\nJoins:\n"
+        for i, join in enumerate(joins[:10], 1):  # Show first 10 joins
+            if isinstance(join, dict):
+                join_type = join.get("type", "INNER")
+                table1 = join.get("table1", "")
+                table2 = join.get("table2", "")
+                condition = join.get("condition", "")
+                joins_text += f"   {i}. {join_type} JOIN {table2} ON {condition}\n"
+            else:
+                joins_text += f"   {i}. {join}\n"
+        if len(joins) > 10:
+            joins_text += f"   ... and {len(joins) - 10} more joins\n"
+        logger.info(f"Joins extracted: {len(joins)} join(s) included in prompt")
+    
+    # Format having clauses
+    having_text = ""
+    if having:
+        having_text = "\nHaving (HAVING conditions):\n"
+        for i, having_clause in enumerate(having[:10], 1):  # Show first 10 having clauses
+            if isinstance(having_clause, dict):
+                col = having_clause.get("column", "")
+                op = having_clause.get("operator", "=")
+                val = having_clause.get("value", "")
+                having_text += f"   {i}. {col} {op} {val}\n"
+            else:
+                having_text += f"   {i}. {having_clause}\n"
+        if len(having) > 10:
+            having_text += f"   ... and {len(having) - 10} more having clauses\n"
+        logger.info(f"Having clauses extracted: {len(having)} having clause(s) included in prompt")
+    
     # Format limit
     limit_text = f"\nLimit: No limit - return all data" if not limit else f"\nLimit: {limit} rows"
     
@@ -482,7 +531,7 @@ Allowed Columns:
    - Infer appropriate columns from the question and table context
 
 Semantic Context:
-{semantic_list}{filters_text}{agg_text}{group_text}{order_text}{limit_text}
+{semantic_list}{filters_text}{joins_text}{agg_text}{group_text}{order_text}{formulas_text}{having_text}{limit_text}
 
 Constraints:
    - Only SELECT queries allowed
@@ -504,7 +553,7 @@ Allowed Columns:
    - See table definitions above
 
 Semantic Context:
-{semantic_list}{filters_text}{agg_text}{group_text}{order_text}{limit_text}
+{semantic_list}{filters_text}{joins_text}{agg_text}{group_text}{order_text}{formulas_text}{having_text}{limit_text}
 
 Constraints:
    - Only SELECT queries allowed

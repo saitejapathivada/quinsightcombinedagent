@@ -190,10 +190,11 @@ def main():
     print("=" * 80)
     print(Colors.ENDC)
     
-    # Get auth token
+    # Get auth token - Azure AD authentication is required
     token = manual_token or get_auth_token()
-    if not token and not manual_token:
-        print_info("No OAuth token - will use AWS SigV4 (if Azure AD disabled)")
+    if not token:
+        print_error("No OAuth token available. Azure AD authentication is required.")
+        sys.exit(1)
     
     # Get all FAQs from DynamoDB
     print(f"\n{Colors.BOLD}Fetching FAQs from DynamoDB...{Colors.ENDC}")

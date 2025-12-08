@@ -93,10 +93,9 @@ try:
 except Exception:
     azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
 
-# Get OAuth token if Azure AD enabled, otherwise use AWS SigV4
+# Get OAuth token - Azure AD authentication is required
 auth_token = None
 auth_headers = {}
-auth = None
 
 if azure_config.get("enabled", False) and azure_config.get("tenant_id") and azure_config.get("client_id") and MSAL_AVAILABLE:
     # Azure AD is enabled - get OAuth token
@@ -118,39 +117,43 @@ if azure_config.get("enabled", False) and azure_config.get("tenant_id") and azur
         # If no cached token, use device code flow
         if not auth_token:
             print_info("Azure AD authentication required...")
+            print("=" * 80)
             flow = app.initiate_device_flow(scopes=scopes)
             if "user_code" in flow:
-                print(f"Visit: {flow['verification_uri']}")
-                print(f"Enter code: {flow['user_code']}")
+                print(f"\n1. Visit: {flow['verification_uri']}")
+                print(f"2. Enter code: {flow['user_code']}")
+                print("\nWaiting for authentication... (this may take up to 5 minutes)")
+                print("=" * 80)
                 result = app.acquire_token_by_device_flow(flow)
                 if "access_token" in result:
                     auth_token = result["access_token"]
+                    print_success("✓ Authentication successful! Token acquired.")
+                else:
+                    error = result.get("error_description", result.get("error", "Unknown error"))
+                    print_error(f"✗ Authentication failed: {error}")
+                    sys.exit(1)
+            else:
+                print_error(f"✗ Failed to initiate device flow: {flow.get('error_description', 'Unknown error')}")
+                sys.exit(1)
         
         if auth_token:
             auth_headers = {"Authorization": f"Bearer {auth_token}"}
-    except Exception as e:
-        print_error(f"OAuth token acquisition failed: {e}, falling back to AWS SigV4")
-        # Fall through to SigV4
-
-# Fallback to AWS SigV4 if OAuth not available
-if not auth_token:
-    try:
-        from requests_aws4auth import AWS4Auth
-        session = boto3.Session()
-        credentials = session.get_credentials()
-        if not credentials:
-            print_error("No AWS credentials found")
+        else:
+            print_error("✗ Failed to acquire OAuth token")
             sys.exit(1)
-        auth = AWS4Auth(
-            credentials.access_key,
-            credentials.secret_key,
-            region,
-            'bedrock-agentcore',
-            session_token=credentials.token
-        )
     except Exception as e:
-        print_error(f"Authentication setup failed: {e}")
+        print_error(f"OAuth token acquisition failed: {e}")
+        print_error("Azure AD authentication is required. Cannot proceed without OAuth token.")
         sys.exit(1)
+else:
+    print_error("Azure AD authentication is required but not properly configured.")
+    print_error("Please ensure Azure AD is enabled in env/dev.json and msal is installed.")
+    sys.exit(1)
+
+# Verify we have a token
+if not auth_token:
+    print_error("No OAuth token available. Azure AD authentication is required.")
+    sys.exit(1)
 
 # Get runtime ARN
 print_info("Locating Supervisor Agent endpoint...")
@@ -186,25 +189,20 @@ for idx, question in enumerate(TEST_QUESTIONS, 1):
     start_time = time.time()
     
     try:
-        # Build headers - original format with OAuth support
+        # Build headers with OAuth token
         request_headers = {
             'Content-Type': 'application/json',
-            'X-Session-Id': session_id  # Original header format that worked
+            'X-Session-Id': session_id,
+            'Authorization': auth_headers["Authorization"]  # OAuth token is required
         }
-        # Add Authorization header if OAuth token available
-        if auth_headers and "Authorization" in auth_headers:
-            request_headers["Authorization"] = auth_headers["Authorization"]
-            auth_for_request = None
-        else:
-            auth_for_request = auth
         
         response = requests.post(
             url, 
-            auth=auth_for_request,  # None for OAuth, AWS4Auth for SigV4
+            auth=None,  # Using OAuth Bearer token in header
             json=payload,
             headers=request_headers,
             stream=True,
-            timeout=120
+            timeout=None  # No timeout - let it take as long as needed
         )
         
         if response.status_code != 200:

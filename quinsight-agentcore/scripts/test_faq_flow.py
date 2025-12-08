@@ -104,10 +104,9 @@ try:
 except Exception:
     azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
 
-# Get OAuth token if Azure AD enabled, otherwise use AWS SigV4
+# Get OAuth token - Azure AD authentication is required
 auth_token = None
 auth_headers = {}
-auth = None
 
 # If manual token provided, use it directly
 if manual_token:
@@ -131,11 +130,17 @@ elif azure_config.get("enabled", False) and azure_config.get("tenant_id") and az
             result = app.acquire_token_silent(scopes, account=accounts[0])
             if result and "access_token" in result:
                 auth_token = result["access_token"]
+                if verbose:
+                    print_info("Using cached OAuth token")
         
         # If no cached token, use device code flow
         if not auth_token:
-            print_info("Azure AD authentication required...")
-            print("=" * 80)
+            if verbose:
+                print_info("Azure AD authentication required...")
+                print("=" * 80)
+            else:
+                print(f"\n{Colors.OKCYAN}Azure AD authentication required...{Colors.ENDC}")
+                print("=" * 80)
             flow = app.initiate_device_flow(scopes=scopes)
             if "user_code" in flow:
                 print(f"\n1. Visit: {flow['verification_uri']}")
@@ -145,7 +150,10 @@ elif azure_config.get("enabled", False) and azure_config.get("tenant_id") and az
                 result = app.acquire_token_by_device_flow(flow)
                 if "access_token" in result:
                     auth_token = result["access_token"]
-                    print_success("✓ Authentication successful! Token acquired.")
+                    if verbose:
+                        print_success("✓ Authentication successful! Token acquired.")
+                    else:
+                        print(f"{Colors.OKGREEN}✓ Authentication successful!{Colors.ENDC}")
                 else:
                     error = result.get("error_description", result.get("error", "Unknown error"))
                     print_error(f"✗ Authentication failed: {error}")
@@ -161,30 +169,17 @@ elif azure_config.get("enabled", False) and azure_config.get("tenant_id") and az
             sys.exit(1)
     except Exception as e:
         print_error(f"OAuth token acquisition failed: {e}")
-        if azure_config.get("enabled", False):
-            print_error("Azure AD is enabled but token acquisition failed. Cannot proceed.")
-            sys.exit(1)
-        # Fall through to SigV4 only if Azure AD is disabled
-
-# Fallback to AWS SigV4 if OAuth not available (only when Azure AD is disabled)
-if not auth_token and not azure_config.get("enabled", False):
-    try:
-        from requests_aws4auth import AWS4Auth
-        session = boto3.Session()
-        credentials = session.get_credentials()
-        if not credentials:
-            print_error("No AWS credentials found")
-            sys.exit(1)
-        auth = AWS4Auth(
-            credentials.access_key,
-            credentials.secret_key,
-            region,
-            'bedrock-agentcore',
-            session_token=credentials.token
-        )
-    except Exception as e:
-        print_error(f"Authentication setup failed: {e}")
+        print_error("Azure AD authentication is required. Cannot proceed without OAuth token.")
         sys.exit(1)
+else:
+    print_error("Azure AD authentication is required but not properly configured.")
+    print_error("Please ensure Azure AD is enabled in env/dev.json and msal is installed.")
+    sys.exit(1)
+
+# Verify we have a token
+if not auth_token:
+    print_error("No OAuth token available. Azure AD authentication is required.")
+    sys.exit(1)
 
 # Get Supervisor endpoint
 try:
@@ -201,6 +196,7 @@ try:
     
     if verbose:
         print_success("Found Supervisor Agent Runtime")
+        print(f"  ARN: {runtime_arn}")
         print(f"  Endpoint: {supervisor_url}")
 except Exception as e:
     print_error(f"Failed to get runtime: {e}")
@@ -222,27 +218,20 @@ try:
     
     start_time = time.time()
     
-    # Build headers - original format with OAuth support
+    # Build headers with OAuth token
     request_headers = {
         'Content-Type': 'application/json',
-        'X-Session-Id': session_id  # Original header format that worked
+        'X-Session-Id': session_id,
+        'Authorization': auth_headers["Authorization"]  # OAuth token is required
     }
-    # Add Authorization header if OAuth token available
-    if auth_headers and "Authorization" in auth_headers:
-        request_headers["Authorization"] = auth_headers["Authorization"]
-        # When using OAuth, don't use auth parameter
-        auth_for_request = None
-    else:
-        # When using SigV4, use auth parameter
-        auth_for_request = auth
     
     response = requests.post(
         supervisor_url,
-        auth=auth_for_request,  # None for OAuth, AWS4Auth for SigV4
+        auth=None,  # Using OAuth Bearer token in header
         json=payload,
         headers=request_headers,
         stream=True,
-        timeout=120
+        timeout=None  # No timeout - let it take as long as needed
     )
     
     if response.status_code != 200:
@@ -252,13 +241,9 @@ try:
     
     # Parse streaming response - original simple format that worked
     response_data = None
-    raw_lines = []
-    line_count = 0
     for line in response.iter_lines():
         if line:
-            line_count += 1
             line_str = line.decode('utf-8')
-            raw_lines.append(line_str)
             if line_str.startswith('data: '):
                 response_data = json.loads(line_str[6:])
                 break
@@ -268,11 +253,7 @@ try:
     if not response_data:
         if not verbose:
             print()
-        print_error(f"No data received (received {line_count} lines)")
-        if verbose and raw_lines:
-            print(f"\n{Colors.BOLD}Raw response lines received: {len(raw_lines)}{Colors.ENDC}")
-            for i, line in enumerate(raw_lines[:10]):
-                print(f"  Line {i+1}: {line[:150]}")
+        print_error("No data received")
         sys.exit(1)
     
     if not verbose:

@@ -215,10 +215,9 @@ try:
 except Exception:
     azure_config = {"enabled": False, "tenant_id": "", "client_id": ""}
 
-# Get OAuth token if Azure AD enabled, otherwise use AWS SigV4
+# Get OAuth token - Azure AD authentication is required
 auth_token = None
 auth_headers = {}
-auth = None
 
 # If manual token provided, use it directly
 if manual_token:
@@ -271,30 +270,17 @@ elif azure_config.get("enabled", False) and azure_config.get("tenant_id") and az
             sys.exit(1)
     except Exception as e:
         print(f"{Colors.FAIL}OAuth token acquisition failed: {e}{Colors.ENDC}")
-        if azure_config.get("enabled", False):
-            print(f"{Colors.FAIL}Azure AD is enabled but token acquisition failed. Cannot proceed.{Colors.ENDC}")
-            sys.exit(1)
-        # Fall through to SigV4 only if Azure AD is disabled
-
-# Fallback to AWS SigV4 if OAuth not available (only when Azure AD is disabled)
-if not auth_token and not azure_config.get("enabled", False):
-    try:
-        from requests_aws4auth import AWS4Auth
-        session = boto3.Session()
-        credentials = session.get_credentials()
-        if not credentials:
-            print(f"{Colors.FAIL}No AWS credentials found{Colors.ENDC}")
-            sys.exit(1)
-        auth = AWS4Auth(
-            credentials.access_key,
-            credentials.secret_key,
-            region,
-            'bedrock-agentcore',
-            session_token=credentials.token
-        )
-    except Exception as e:
-        print(f"{Colors.FAIL}Authentication setup failed: {e}{Colors.ENDC}")
+        print(f"{Colors.FAIL}Azure AD authentication is required. Cannot proceed without OAuth token.{Colors.ENDC}")
         sys.exit(1)
+else:
+    print(f"{Colors.FAIL}Azure AD authentication is required but not properly configured.{Colors.ENDC}")
+    print(f"{Colors.FAIL}Please ensure Azure AD is enabled in env/dev.json and msal is installed.{Colors.ENDC}")
+    sys.exit(1)
+
+# Verify we have a token
+if not auth_token:
+    print(f"{Colors.FAIL}No OAuth token available. Azure AD authentication is required.{Colors.ENDC}")
+    sys.exit(1)
 
 # Get runtime ARN
 cf_client = boto3.client('cloudformation', region_name=region)
@@ -320,22 +306,17 @@ print(f"{Colors.OKCYAN}► Sending FAQ request...{Colors.ENDC}")
 faq_start = time.time()
 
 try:
-    # Build headers - original format with OAuth support
+    # Build headers with OAuth token
     request_headers = {
         'Content-Type': 'application/json',
-        'X-Session-Id': faq_session_id  # Original header format that worked
+        'X-Session-Id': faq_session_id,
+        'Authorization': auth_headers["Authorization"]  # OAuth token is required
     }
-    # Add Authorization header if OAuth token available
-    if auth_headers and "Authorization" in auth_headers:
-        request_headers["Authorization"] = auth_headers["Authorization"]
-        auth_for_request = None
-    else:
-        auth_for_request = auth
     
-    faq_response = requests.post(url, auth=auth_for_request, json=faq_payload, 
+    faq_response = requests.post(url, auth=None, json=faq_payload, 
                                  headers=request_headers,
                                  stream=True,
-                                 timeout=120)  # 2 minute timeout
+                                 timeout=None)  # No timeout - let it take as long as needed
     
     print(f"  HTTP Status: {faq_response.status_code}")
     
@@ -346,17 +327,12 @@ try:
     
     # Parse streaming response - original simple format that worked
     faq_data = None
-    line_count = 0
-    try:
-        for line in faq_response.iter_lines():
-            if line:
-                line_count += 1
-                line_str = line.decode('utf-8')
-                if line_str.startswith('data: '):
-                    faq_data = json.loads(line_str[6:])
-                    break
-    except Exception as stream_error:
-        print(f"{Colors.WARNING}⚠ Stream read error: {stream_error}{Colors.ENDC}")
+    for line in faq_response.iter_lines():
+        if line:
+            line_str = line.decode('utf-8')
+            if line_str.startswith('data: '):
+                faq_data = json.loads(line_str[6:])
+                break
     
     faq_duration = time.time() - faq_start
     
@@ -367,7 +343,7 @@ try:
         print(f"  Rows returned: {len(faq_results)}")
         print(f"  SQL length: {len(faq_sql)} characters")
     else:
-        print(f"{Colors.FAIL}✗ FAQ path failed - no data returned (received {line_count} lines){Colors.ENDC}")
+        print(f"{Colors.FAIL}✗ FAQ path failed - no data returned{Colors.ENDC}")
         print(f"  This might indicate the runtime is still warming up after deployment.")
         print(f"  Wait 30 seconds and try again.")
         sys.exit(1)
@@ -398,22 +374,17 @@ print(f"{Colors.OKCYAN}► Sending natural language question...{Colors.ENDC}")
 non_faq_start = time.time()
 
 try:
-    # Build headers - original format with OAuth support
+    # Build headers with OAuth token
     request_headers = {
         'Content-Type': 'application/json',
-        'X-Session-Id': non_faq_session_id  # Original header format that worked
+        'X-Session-Id': non_faq_session_id,
+        'Authorization': auth_headers["Authorization"]  # OAuth token is required
     }
-    # Add Authorization header if OAuth token available
-    if auth_headers and "Authorization" in auth_headers:
-        request_headers["Authorization"] = auth_headers["Authorization"]
-        auth_for_request = None
-    else:
-        auth_for_request = auth
     
-    non_faq_response = requests.post(url, auth=auth_for_request, json=non_faq_payload,
+    non_faq_response = requests.post(url, auth=None, json=non_faq_payload,
                                      headers=request_headers,
                                      stream=True,
-                                     timeout=120)
+                                     timeout=None)  # No timeout - let it take as long as needed
     
     if non_faq_response.status_code != 200:
         print(f"{Colors.FAIL}✗ Non-FAQ path returned HTTP {non_faq_response.status_code}{Colors.ENDC}")
@@ -421,17 +392,12 @@ try:
         sys.exit(1)
     
     non_faq_data = None
-    line_count = 0
-    try:
-        for line in non_faq_response.iter_lines():
-            if line:
-                line_count += 1
-                line_str = line.decode('utf-8')
-                if line_str.startswith('data: '):
-                    non_faq_data = json.loads(line_str[6:])
-                    break
-    except Exception as stream_error:
-        print(f"{Colors.WARNING}⚠ Stream read error: {stream_error}{Colors.ENDC}")
+    for line in non_faq_response.iter_lines():
+        if line:
+            line_str = line.decode('utf-8')
+            if line_str.startswith('data: '):
+                non_faq_data = json.loads(line_str[6:])
+                break
     
     non_faq_duration = time.time() - non_faq_start
     
@@ -447,7 +413,7 @@ try:
         non_faq_sql = non_faq_data.get('query', '')
         non_faq_results = []
     else:
-        print(f"{Colors.FAIL}✗ Non-FAQ path failed - no data returned (received {line_count} lines){Colors.ENDC}")
+        print(f"{Colors.FAIL}✗ Non-FAQ path failed - no data returned{Colors.ENDC}")
         sys.exit(1)
         
 except Exception as e:
