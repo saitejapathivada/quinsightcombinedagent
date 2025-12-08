@@ -915,6 +915,10 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   const visWrapper = bedrockResponse.visualization;
   const visData = visWrapper?.visualization || visWrapper;
   
+  // Extract the inner visualization object if it exists
+  // Use type assertion since the structure can vary
+  const innerVisualization = (visData as any)?.visualization;
+  
   return {
     success: true,
     data: {
@@ -925,10 +929,15 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
         status: visData.status || 'complete',
         kpis: visData.kpis,
         data: visData.data,
-        visualization: visData.visualization ? {
-          ...visData.visualization,
-          // chart_data can be in new format (data, dataKeys) or old format (labels, datasets)
-          chart_data: visData.visualization.chart_data as any,
+        visualization: innerVisualization ? {
+          type: innerVisualization.type || '',
+          title: innerVisualization.title || '',
+          chart_data: innerVisualization.chart_data || {
+            labels: [],
+            datasets: [],
+          },
+          config: innerVisualization.config,
+          alternative_views: innerVisualization.alternative_views,
         } : undefined,
         insights: visData.insights,
         metadata: visData.metadata,
@@ -956,19 +965,26 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
     question: null,
   }, null, 0);
   
-  console.log('Executing FAQ query:', questionId);
-  console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
-  console.log('Session ID:', sessionId);
-  
-    try {
-      // Get headers with Azure AD bearer token
-      const headers = await getAuthHeaders();
-      
-      console.log('Executing FAQ query:', questionId);
-      console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
-      console.log('Session ID:', sessionId);
-      console.log('Request payload:', requestBody);
-      console.log('Request headers:', { ...headers, Authorization: headers.Authorization ? 'Bearer ***' : 'Missing' });
+  try {
+    // Get headers with Azure AD bearer token and Accept header for SSE
+    const headers = await getAuthHeaders(true);
+    
+    console.log('Executing FAQ query:', questionId);
+    console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
+    console.log('Session ID:', sessionId);
+    console.log('Request payload:', requestBody);
+    console.log('Request headers:', { 
+      ...headers, 
+      Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
+      'Content-Type': headers['Content-Type'],
+      'Accept': headers['Accept'],
+    });
+    
+    // Verify token is actually present
+    if (!headers.Authorization || !headers.Authorization.startsWith('Bearer ')) {
+      console.error('WARNING: Authorization header is missing or invalid!');
+      throw new Error('Missing or invalid authorization token. Please log in again.');
+    }
       
       const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
         method: 'POST',
@@ -998,9 +1014,61 @@ export async function executeFaqById(questionId: string): Promise<QueryResponse>
       const contentType = response.headers.get('content-type') || '';
       const isSSE = contentType.includes('text/event-stream');
       
+      console.log('Response content-type:', contentType, 'isSSE:', isSSE);
+      console.log('Response body check:', {
+        bodyExists: !!response.body,
+        bodyLocked: response.body?.locked,
+        contentLength: response.headers.get('content-length'),
+        transferEncoding: response.headers.get('transfer-encoding'),
+      });
+      
       if (isSSE) {
         console.log('Detected SSE stream response for FAQ, reading stream...');
-        return await readSSEStream(response);
+        
+        // Check if body exists before reading
+        if (!response.body) {
+          console.error('Response body is null for SSE stream - cannot read');
+          throw new Error('Response body is null - cannot read SSE stream. This may indicate a backend error.');
+        }
+        
+        // Clone the response so we can read it as text if SSE fails
+        const responseClone = response.clone();
+        
+        try {
+          return await readSSEStream(response);
+        } catch (sseError) {
+          // If SSE stream fails (empty or invalid), try to read as text to get error message
+          console.error('SSE stream reading failed for FAQ, attempting to read response as text:', {
+            error: sseError,
+            errorMessage: sseError instanceof Error ? sseError.message : String(sseError),
+            contentType,
+            status: response.status,
+            statusText: response.statusText,
+          });
+          
+          try {
+            const errorText = await responseClone.text();
+            console.error('Response body as text (may contain error message):', {
+              textLength: errorText.length,
+              textPreview: errorText.substring(0, 1000),
+            });
+            
+            if (errorText && errorText.trim()) {
+              // Try to parse as JSON error
+              try {
+                const errorData = JSON.parse(errorText);
+                throw new Error(errorData.message || errorData.error || 'Backend returned an error: ' + errorText.substring(0, 200));
+              } catch {
+                throw new Error(`Backend returned empty SSE stream. Response text: ${errorText.substring(0, 200)}`);
+              }
+            }
+          } catch (textError) {
+            console.error('Failed to read response as text:', textError);
+          }
+          
+          // Re-throw the original SSE error
+          throw sseError;
+        }
       }
 
       // Parse regular JSON response
