@@ -189,8 +189,8 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         # Initialize Data API client
         data_api = boto3.client("redshift-data", region_name=os.getenv("AWS_REGION", "us-west-2"))
         
-        # Prepare SQL with search_path (set it as a separate statement before the query)
-        # This matches the behavior of the original implementation
+        # Prepare SQL with search_path
+        # Note: We use BatchExecuteStatement for multi-statement queries to properly handle results
         full_sql = f"SET search_path TO quinsight, public; {sql_query}"
         
         logger.info(
@@ -199,35 +199,39 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
             REDSHIFT_DATABASE
         )
         
-        # Submit statement
-        execute_params = {
+        # Prepare common parameters
+        common_params = {
             "ClusterIdentifier": cluster_id,
             "Database": REDSHIFT_DATABASE,
-            "Sql": full_sql,
         }
         
         # Use IAM role if available, otherwise use DbUser with password
         if REDSHIFT_IAM_ROLE:
             # IAM-based authentication (no password needed)
-            execute_params["DbUser"] = REDSHIFT_USER
-            # Note: When using IAM role, the Lambda execution role must have
-            # permission to assume the Redshift IAM role
+            common_params["DbUser"] = REDSHIFT_USER
         else:
             # Database user/password authentication
             if not REDSHIFT_USER:
                 raise ValueError("REDSHIFT_USER is required when not using IAM role")
-            execute_params["DbUser"] = REDSHIFT_USER
+            common_params["DbUser"] = REDSHIFT_USER
         
-        response = data_api.execute_statement(**execute_params)
-        statement_id = response["Id"]
+        # Use BatchExecuteStatement for multi-statement queries to get proper SubStatements
+        batch_params = common_params.copy()
+        batch_params["Sqls"] = [
+            "SET search_path TO quinsight, public;",
+            sql_query
+        ]
         
-        logger.debug("Redshift Data API statement ID: %s", statement_id)
+        response = data_api.batch_execute_statement(**batch_params)
+        batch_statement_id = response["Id"]
         
-        # Poll for completion (no timeout - let query run as long as needed)
+        logger.debug("Redshift Data API batch statement ID: %s", batch_statement_id)
+        
+        # Poll for batch completion (no timeout - let query run as long as needed)
         poll_interval = 0.25  # 250ms polling
         
         while True:
-            desc = data_api.describe_statement(Id=statement_id)
+            desc = data_api.describe_statement(Id=batch_statement_id)
             status = desc["Status"]
             
             if status in ("FAILED", "ABORTED"):
@@ -235,19 +239,50 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                 raise RuntimeError(f"Redshift query failed: {error_msg}")
             
             if status == "FINISHED":
-                # For multi-statement queries (SET + SELECT), wait a bit more to ensure
-                # the result set is fully available
-                has_result_set = desc.get("HasResultSet", False)
-                if has_result_set:
-                    # Small delay to ensure result set is ready
-                    time.sleep(0.1)
-                    break
-                else:
-                    # Query completed but has no result set (e.g., DDL statements or SET commands)
-                    logger.info("Query completed but has no result set")
-                    return []
+                break
             
             time.sleep(poll_interval)
+        
+        # Get SubStatements to find the SELECT statement (last one should be our query)
+        # Wait a bit for SubStatements to be populated
+        time.sleep(0.3)
+        desc = data_api.describe_statement(Id=batch_statement_id)
+        sub_statements = desc.get("SubStatements", [])
+        
+        if not sub_statements:
+            # No sub-statements - this shouldn't happen, but handle gracefully
+            # Try waiting a bit more and retry
+            logger.warning("Batch statement completed but no sub-statements found, retrying...")
+            time.sleep(0.5)
+            desc = data_api.describe_statement(Id=batch_statement_id)
+            sub_statements = desc.get("SubStatements", [])
+            
+            if not sub_statements:
+                logger.error("Batch statement has no sub-statements after retry")
+                raise RuntimeError("Batch statement completed but no sub-statements available")
+        
+        # Check for errors in sub-statements
+        for sub_stmt in sub_statements:
+            if sub_stmt.get("Status") in ("FAILED", "ABORTED"):
+                error_msg = sub_stmt.get("Error", "Unknown error")
+                raise RuntimeError(f"Sub-statement failed: {error_msg}")
+        
+        # Find the statement with results (should be the SELECT query, which is the last one)
+        # Iterate backwards to find the first statement with HasResultSet=True
+        result_statement_id = None
+        for sub_stmt in reversed(sub_statements):
+            if sub_stmt.get("HasResultSet", False):
+                result_statement_id = sub_stmt["Id"]
+                logger.debug("Found result statement ID: %s (query: %s)", result_statement_id, sub_stmt.get("QueryString", "")[:50])
+                break
+        
+        if not result_statement_id:
+            # No statement has results (e.g., all DDL or SET commands)
+            logger.info("Query completed but no sub-statement has result set")
+            return []
+        
+        # Small delay to ensure result set is fully available
+        time.sleep(0.2)
         
         # Fetch results (with retry for timing issues)
         max_retries = 3
@@ -256,7 +291,7 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         
         for attempt in range(max_retries):
             try:
-                result_rows = data_api.get_statement_result(Id=statement_id)
+                result_rows = data_api.get_statement_result(Id=result_statement_id)
                 break
             except ClientError as e:
                 error_code = e.response.get("Error", {}).get("Code", "")
@@ -265,19 +300,30 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                 if error_code == "ResourceNotFoundException" and "does not have result" in error_msg:
                     if attempt < max_retries - 1:
                         # Wait a bit and retry - result might not be ready yet
-                        logger.debug(f"Result not ready yet, retrying in {retry_delay}s (attempt {attempt + 1}/{max_retries})")
+                        logger.info(
+                            "Result not ready yet for statement %s, retrying in %.1fs (attempt %d/%d)",
+                            result_statement_id[:8], retry_delay, attempt + 1, max_retries
+                        )
                         time.sleep(retry_delay)
                         retry_delay *= 2  # Exponential backoff
+                        # Re-check the sub-statement status before retrying
+                        sub_desc = data_api.describe_statement(Id=result_statement_id)
+                        has_result_set = sub_desc.get("HasResultSet", False)
+                        if not has_result_set:
+                            logger.info("Sub-statement no longer has result set after retry check")
+                            return []
                         continue
                     else:
-                        # After all retries, check if query actually has results
-                        desc = data_api.describe_statement(Id=statement_id)
-                        has_result_set = desc.get("HasResultSet", False)
+                        # After all retries, verify one more time
+                        sub_desc = data_api.describe_statement(Id=result_statement_id)
+                        has_result_set = sub_desc.get("HasResultSet", False)
                         if not has_result_set:
-                            logger.info("Query completed but has no result set")
+                            logger.info("Sub-statement has no result set after all retries")
                             return []
                         # If it should have results but doesn't, this is unexpected
-                        raise RuntimeError(f"Query completed but result is not available: {error_msg}")
+                        raise RuntimeError(
+                            f"Query completed but result is not available after {max_retries} retries: {error_msg}"
+                        )
                 else:
                     # Other errors should be raised immediately
                     raise
@@ -285,14 +331,24 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         if result_rows is None:
             raise RuntimeError("Failed to retrieve query results after retries")
         
-        # Extract column names
-        column_names = [col["name"] for col in result_rows.get("ColumnMetadata", [])]
+        # Extract column names (same for all pages)
+        column_metadata = result_rows.get("ColumnMetadata", [])
+        if not column_metadata:
+            # No columns - empty result set
+            logger.info("Query returned empty result set (no columns)")
+            return []
+        
+        column_names = [col["name"] for col in column_metadata]
         
         # Convert records to list of dictionaries
         output = []
         records = result_rows.get("Records", [])
         
+        # Process first page of records
         for record in records:
+            if not isinstance(record, list) or len(record) != len(column_names):
+                logger.warning("Record format mismatch, skipping record")
+                continue
             row = {}
             for col_name, value_dict in zip(column_names, record):
                 # Convert Data API value format to Python native type
@@ -300,7 +356,39 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                 row[col_name] = value
             output.append(row)
         
-        logger.info("Query executed successfully via Data API, returned %d rows", len(output))
+        # Handle pagination if results are large (Data API has 100MB limit per request)
+        next_token = result_rows.get("NextToken")
+        page_count = 1
+        while next_token:
+            try:
+                result_rows = data_api.get_statement_result(Id=result_statement_id, NextToken=next_token)
+                records = result_rows.get("Records", [])
+                
+                for record in records:
+                    if not isinstance(record, list) or len(record) != len(column_names):
+                        logger.warning("Record format mismatch in paginated results, skipping record")
+                        continue
+                    row = {}
+                    for col_name, value_dict in zip(column_names, record):
+                        value = _convert_data_api_value(value_dict)
+                        row[col_name] = value
+                    output.append(row)
+                
+                next_token = result_rows.get("NextToken")
+                page_count += 1
+                logger.debug("Fetched page %d, total rows so far: %d", page_count, len(output))
+            except ClientError as e:
+                error_code = e.response.get("Error", {}).get("Code", "")
+                if error_code == "ResourceNotFoundException":
+                    # No more results available
+                    logger.debug("No more paginated results available")
+                    break
+                raise
+        
+        if page_count > 1:
+            logger.info("Query executed successfully via Data API, returned %d rows across %d pages", len(output), page_count)
+        else:
+            logger.info("Query executed successfully via Data API, returned %d rows", len(output))
         return output
         
     except ClientError as e:
