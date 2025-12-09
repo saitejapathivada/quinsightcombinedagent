@@ -542,7 +542,6 @@ def handler(event, context):
                 effect=iam.Effect.ALLOW,
                 actions=[
                     "redshift-data:ExecuteStatement",
-                    "redshift-data:BatchExecuteStatement",  # For multi-statement queries
                     "redshift-data:DescribeStatement",
                     "redshift-data:GetStatementResult",
                     "redshift-data:CancelStatement",
@@ -626,7 +625,6 @@ def handler(event, context):
                 effect=iam.Effect.ALLOW,
                 actions=[
                     "redshift-data:ExecuteStatement",
-                    "redshift-data:BatchExecuteStatement",  # For multi-statement queries
                     "redshift-data:DescribeStatement",
                     "redshift-data:GetStatementResult",
                     "redshift-data:CancelStatement",
