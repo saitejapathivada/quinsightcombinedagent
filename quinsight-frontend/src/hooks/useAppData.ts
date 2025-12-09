@@ -21,6 +21,7 @@ interface UseAppDataProps {
   isAuthenticated: boolean;
   isCheckingAuth: boolean;
   sessionId: string | null;
+  activeRole?: string; // The selected role name (e.g., "Credit", "Personal Loans")
 }
 
 interface UseAppDataReturn {
@@ -42,6 +43,7 @@ export function useAppData({
   isAuthenticated,
   isCheckingAuth,
   sessionId,
+  activeRole,
 }: UseAppDataProps): UseAppDataReturn {
   const [faqQueries, setFaqQueries] = useState<FaqQuestion[]>([]);
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
@@ -83,11 +85,11 @@ export function useAppData({
 
   /**
    * Fetch initial application data (FAQ queries, recent queries, etc.)
-   * Only runs when user is authenticated
+   * Only runs when user is authenticated AND has selected a role
    */
   useEffect(() => {
-    // Don't fetch if still checking auth or not authenticated
-    if (isCheckingAuth || !isAuthenticated) {
+    // Don't fetch if still checking auth, not authenticated, or no role selected
+    if (isCheckingAuth || !isAuthenticated || !activeRole) {
       return;
     }
 
@@ -96,11 +98,11 @@ export function useAppData({
       setError(null);
 
       try {
-        console.log('Fetching initial application data...');
+        console.log('Fetching initial application data with role:', activeRole);
 
-        // Fetch FAQ queries
-        console.log('Fetching FAQ queries...');
-        const faq = await getFaqQueries();
+        // Fetch FAQ queries with active role filter
+        console.log('Fetching FAQ queries with active role:', activeRole);
+        const faq = await getFaqQueries(activeRole);
         console.log('FAQ queries received:', faq);
         const sortedFaq = sortFaqQueries(faq);
         console.log('FAQ queries sorted by ID:', sortedFaq);
@@ -135,7 +137,7 @@ export function useAppData({
     };
 
     fetchInitialData();
-  }, [isAuthenticated, isCheckingAuth]);
+  }, [isAuthenticated, isCheckingAuth, activeRole]);
 
   /**
    * Fetch session metrics when sessionId changes

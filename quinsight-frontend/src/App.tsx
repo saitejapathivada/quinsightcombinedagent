@@ -241,6 +241,7 @@ export default function App() {
     isAuthenticated,
     isCheckingAuth,
     sessionId,
+    activeRole: selectedRole?.name, // Pass the role name (e.g., "Personal Loans", "Credit")
   });
   
   // Merge saved queries from hook with local state if needed

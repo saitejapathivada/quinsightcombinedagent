@@ -27,7 +27,7 @@ console.log('API Configuration:', {
 const API_TIMEOUT = 120000; // 120 seconds - Bedrock queries can take longer
 
 // Helper function to get headers with Azure AD bearer token
-async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Record<string, string>> {
+async function getAuthHeaders(includeAcceptHeader: boolean = false, includeRoleHeader: boolean = false): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -48,11 +48,14 @@ async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Rec
       console.warn('No access token available for API request');
     }
     
-    // Add selected role header if available (backend can use this for role-based filtering)
-    const selectedRole = getSelectedRole();
-    if (selectedRole) {
-      headers['X-Selected-Role'] = selectedRole.id;
-      console.log('Including selected role in API request:', selectedRole.id);
+    // Add active role header only if explicitly requested (for endpoints that need it, like Bedrock)
+    // FAQ questions endpoint uses query parameter instead, so we don't send this header there
+    if (includeRoleHeader) {
+      const selectedRole = getSelectedRole();
+      if (selectedRole) {
+        headers['X-Active-Role'] = selectedRole.id;
+        console.log('Including active role in API request:', selectedRole.id);
+      }
     }
   } catch (error) {
     console.error('Error getting access token:', error);
@@ -460,7 +463,8 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
   
     try {
       // Get headers with Azure AD bearer token and Accept header for SSE
-      const headers = await getAuthHeaders(true);
+      // Include role header for Bedrock endpoints
+      const headers = await getAuthHeaders(true, true);
       
       console.log('Executing user query to Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
       console.log('Session ID:', sessionId);
@@ -949,17 +953,32 @@ interface BedrockAgentCoreResponse {
 
 /**
  * Get FAQ queries
- * GET /questions
+ * GET /questions?activeRole=<role>
  * 
- * Returns list of FAQ questions with IDs from DynamoDB
- * Endpoint: https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod/questions
+ * Returns list of FAQ questions with IDs from DynamoDB filtered by role
+ * Endpoint: {API_BASE_URL}/questions?activeRole=<role>
+ * 
+ * @param activeRole - The Business Unit role name (e.g., "Credit", "Personal Loans")
+ *                     Must be provided to filter FAQ questions by role
  */
-export async function getFaqQueries(): Promise<FaqQuestion[]> {
-  const url = `${API_BASE_URL}/questions`;
+export async function getFaqQueries(activeRole?: string): Promise<FaqQuestion[]> {
+  // Build URL with activeRole query parameter using existing API_BASE_URL
+  let url = `${API_BASE_URL}/questions`;
+  
+  if (activeRole) {
+    // URL-encode the role name (handles spaces like "Personal Loans" -> "Personal%20Loans")
+    const encodedRole = encodeURIComponent(activeRole);
+    url += `?activeRole=${encodedRole}`;
+  } else {
+    console.warn('getFaqQueries called without activeRole parameter. FAQ questions may not be filtered by role.');
+  }
+  
   console.log('Fetching FAQ queries from:', url);
+  console.log('Active role:', activeRole);
   
   try {
-    const headers = await getAuthHeaders();
+    // Don't include X-Active-Role header for FAQ questions - role is passed as query parameter
+    const headers = await getAuthHeaders(false, false);
     const response = await fetch(url, {
       method: 'GET',
       headers,
@@ -975,21 +994,42 @@ export async function getFaqQueries(): Promise<FaqQuestion[]> {
     const data = await response.json();
     console.log('FAQ Questions API response:', data);
     
-    // Backend returns: { queries: [{ id: "faq_001", question: "..." }, ...] }
+    // Backend returns: { 
+    //   queries: [{ id: "faq_001", question: "..." }, ...],
+    //   activeRole: "Personal Loans",
+    //   count: 7
+    // }
     const queries = data.queries || [];
-    console.log('Parsed FAQ queries:', queries);
+    const responseCount = data.count;
+    const responseRole = data.activeRole;
+    
+    console.log('Parsed FAQ queries:', {
+      queriesCount: queries.length,
+      responseCount: responseCount,
+      responseRole: responseRole,
+      activeRole: activeRole,
+    });
+    
+    // Validate response structure
+    if (!Array.isArray(queries)) {
+      console.error('Invalid response format: queries is not an array', data);
+      return [];
+    }
     
     // Ensure we have the correct structure
     const formattedQueries: FaqQuestion[] = queries.map((q: any) => ({
       id: q.id || '',
       question: q.question || ''
-    }));
+    })).filter(q => q.id && q.question); // Filter out any invalid entries
+    
+    console.log('Formatted FAQ queries:', formattedQueries);
     
     return formattedQueries;
   } catch (error) {
     console.error('Error getting FAQ queries:', error);
     console.error('API_BASE_URL:', API_BASE_URL);
     console.error('Full URL attempted:', url);
+    console.error('Active role:', activeRole);
     // Return empty array on error to allow app to continue
     return [];
   }
@@ -1065,7 +1105,8 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
   
   try {
     // Get headers with Azure AD bearer token and Accept header for SSE
-    const headers = await getAuthHeaders(true);
+    // Include role header for Bedrock endpoints
+    const headers = await getAuthHeaders(true, true);
     
     console.log('Executing FAQ query:', questionId);
     console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
