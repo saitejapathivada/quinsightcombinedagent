@@ -287,3 +287,43 @@ export function hasCreditAccess(): boolean {
   return userGroups.includes(CREDIT_GROUP);
 }
 
+/**
+ * Get selected role from session storage
+ */
+export function getSelectedRole(): { id: string; name: string; description?: string } | null {
+  try {
+    const roleStr = sessionStorage.getItem('selectedRole');
+    if (roleStr) {
+      return JSON.parse(roleStr);
+    }
+  } catch (error) {
+    console.error('Error reading selected role:', error);
+  }
+  return null;
+}
+
+/**
+ * Save selected role to session storage
+ */
+export function setSelectedRole(role: { id: string; name: string; description?: string }): void {
+  try {
+    sessionStorage.setItem('selectedRole', JSON.stringify(role));
+  } catch (error) {
+    console.error('Error saving selected role:', error);
+  }
+}
+
+/**
+ * Clear selected role from session storage
+ */
+export function clearSelectedRole(): void {
+  sessionStorage.removeItem('selectedRole');
+}
+
+/**
+ * Check if a role is currently selected
+ */
+export function hasSelectedRole(): boolean {
+  return getSelectedRole() !== null;
+}
+

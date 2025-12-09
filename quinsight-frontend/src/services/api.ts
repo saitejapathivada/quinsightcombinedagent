@@ -38,14 +38,21 @@ async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Rec
   }
   
   try {
-    // Import getAccessToken from auth service
-    const { getAccessToken } = await import('./auth');
+    // Import getAccessToken and getSelectedRole from auth service
+    const { getAccessToken, getSelectedRole } = await import('./auth');
     const token = await getAccessToken();
     
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     } else {
       console.warn('No access token available for API request');
+    }
+    
+    // Add selected role header if available (backend can use this for role-based filtering)
+    const selectedRole = getSelectedRole();
+    if (selectedRole) {
+      headers['X-Selected-Role'] = selectedRole.id;
+      console.log('Including selected role in API request:', selectedRole.id);
     }
   } catch (error) {
     console.error('Error getting access token:', error);
