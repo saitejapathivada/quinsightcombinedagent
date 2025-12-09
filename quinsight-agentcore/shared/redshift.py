@@ -199,88 +199,113 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         # Initialize Data API client
         data_api = boto3.client("redshift-data", region_name=os.getenv("AWS_REGION", "us-west-2"))
         
-        # Prepare SQL with search_path
-        # ExecuteStatement supports multi-statement queries (semicolon-separated)
-        # Ensure proper spacing between statements
-        sql_query_trimmed = sql_query.strip()
-        # Remove trailing semicolon if present to avoid double semicolons
-        if sql_query_trimmed.endswith(';'):
-            sql_query_trimmed = sql_query_trimmed[:-1].strip()
-        full_sql = f"SET search_path TO quinsight, public; {sql_query_trimmed}"
-        
         logger.info(
             "Executing query via Redshift Data API on cluster: %s, database: %s",
             cluster_id,
             REDSHIFT_DATABASE
         )
         
-        # Prepare parameters
-        execute_params = {
+        # Prepare common parameters
+        common_params = {
             "ClusterIdentifier": cluster_id,
             "Database": REDSHIFT_DATABASE,
-            "Sql": full_sql,
         }
         
         # Authentication: DbUser is always required for Data API
-        # When using IAM role, GetClusterCredentials is used automatically by Data API
-        # When not using IAM role, password is retrieved from Secrets Manager or environment
         if not REDSHIFT_USER:
             raise ValueError("REDSHIFT_USER is required for Redshift Data API")
-        execute_params["DbUser"] = REDSHIFT_USER
+        common_params["DbUser"] = REDSHIFT_USER
         
-        # Note: REDSHIFT_IAM_ROLE is for future use with SecretArn-based authentication
-        # Currently, Data API uses GetClusterCredentials automatically when IAM permissions are set
+        # Use BatchExecuteStatement for multi-statement queries (official AWS best practice)
+        # BatchExecuteStatement executes statements sequentially within a single transaction
+        # This ensures SET search_path applies to the SELECT query
+        # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_BatchExecuteStatement.html
         
-        # Submit statement
-        response = data_api.execute_statement(**execute_params)
-        statement_id = response["Id"]
+        sql_query_trimmed = sql_query.strip()
+        # Remove trailing semicolon if present
+        if sql_query_trimmed.endswith(';'):
+            sql_query_trimmed = sql_query_trimmed[:-1].strip()
         
-        logger.debug("Redshift Data API statement ID: %s", statement_id)
+        batch_params = common_params.copy()
+        batch_params["Sqls"] = [
+            "SET search_path TO quinsight, public;",
+            sql_query_trimmed
+        ]
         
-        # Poll for completion (no timeout - let query run as long as needed)
-        poll_interval = 0.25  # 250ms polling
-        max_poll_iterations = None  # No limit - let query run as long as needed
+        logger.debug("Executing batch statement: SET search_path + SELECT query")
+        batch_response = data_api.batch_execute_statement(**batch_params)
+        batch_statement_id = batch_response["Id"]
+        
+        logger.debug("Redshift Data API batch statement ID: %s", batch_statement_id)
+        
+        # Poll for batch completion (no timeout - let query run as long as needed)
+        # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_DescribeStatement.html
+        poll_interval = 0.25  # 250ms polling (AWS recommended)
         poll_count = 0
         
         while True:
-            desc = data_api.describe_statement(Id=statement_id)
+            desc = data_api.describe_statement(Id=batch_statement_id)
             status = desc["Status"]
             poll_count += 1
             
             if status in ("FAILED", "ABORTED"):
                 error_msg = desc.get("Error", "Unknown error")
-                raise RuntimeError(f"Redshift query failed: {error_msg}")
+                raise RuntimeError(f"Redshift batch query failed: {error_msg}")
             
             if status == "FINISHED":
-                logger.debug("Query finished after %d poll iterations", poll_count)
+                logger.debug("Batch query finished after %d poll iterations", poll_count)
                 break
             
             # Log progress every 20 polls (5 seconds) for long-running queries
             if poll_count % 20 == 0:
-                logger.debug("Query still running, status: %s (poll #%d)", status, poll_count)
+                logger.debug("Batch query still running, status: %s (poll #%d)", status, poll_count)
             
             time.sleep(poll_interval)
         
-        # For multi-statement queries, wait a bit longer to ensure result set is available
-        time.sleep(0.5)
+        # Get SubStatements to find the SELECT statement (last one should have results)
+        # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_SubStatementData.html
+        desc = data_api.describe_statement(Id=batch_statement_id)
+        sub_statements = desc.get("SubStatements", [])
         
-        # Re-check HasResultSet after query finishes (for multi-statement queries)
-        desc = data_api.describe_statement(Id=statement_id)
-        has_result_set = desc.get("HasResultSet", False)
+        if not sub_statements:
+            logger.error("Batch statement completed but no sub-statements found")
+            raise RuntimeError("Batch statement completed but no sub-statements available")
         
-        if not has_result_set:
-            # Query completed but has no result set (e.g., DDL statements or SET-only commands)
-            logger.info("Query completed but has no result set")
+        # Check for errors in sub-statements
+        for sub_stmt in sub_statements:
+            if sub_stmt.get("Status") in ("FAILED", "ABORTED"):
+                error_msg = sub_stmt.get("Error", "Unknown error")
+                raise RuntimeError(f"Sub-statement failed: {error_msg}")
+        
+        # Find the statement with results (should be the SELECT query, which is the last one)
+        # Iterate backwards to find the first statement with HasResultSet=True
+        result_statement_id = None
+        for sub_stmt in reversed(sub_statements):
+            if sub_stmt.get("HasResultSet", False):
+                result_statement_id = sub_stmt["Id"]
+                logger.debug("Found result statement ID: %s (query: %s)", 
+                           result_statement_id[:8], sub_stmt.get("QueryString", "")[:50])
+                break
+        
+        if not result_statement_id:
+            # No statement has results (e.g., all DDL or SET commands)
+            logger.info("Query completed but no sub-statement has result set")
             return []
         
-        # Fetch results (with retry for timing issues with multi-statement queries)
+        # Small delay to ensure result set is fully available
+        time.sleep(0.2)
+        
+        # Fetch results using the sub-statement ID
+        # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_GetStatementResult.html
         max_retries = 3
         retry_delay = 0.5
         result_rows = None
         
         for attempt in range(max_retries):
             try:
-                result_rows = data_api.get_statement_result(Id=statement_id)
+                result_rows = data_api.get_statement_result(Id=result_statement_id)
+                if attempt > 0:
+                    logger.info("Successfully retrieved results after %d retries", attempt)
                 break
             except ClientError as e:
                 error_code = e.response.get("Error", {}).get("Code", "")
@@ -288,33 +313,33 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                 
                 if error_code == "ResourceNotFoundException" and "does not have result" in error_msg:
                     if attempt < max_retries - 1:
-                        # Wait a bit and retry - result might not be ready yet for multi-statement queries
                         logger.info(
-                            "Result not ready yet for statement %s, retrying in %.1fs (attempt %d/%d)",
-                            statement_id[:8], retry_delay, attempt + 1, max_retries
+                            "Result not ready yet for sub-statement %s, retrying in %.1fs (attempt %d/%d)",
+                            result_statement_id[:8], retry_delay, attempt + 1, max_retries
                         )
                         time.sleep(retry_delay)
                         retry_delay *= 2  # Exponential backoff
-                        # Re-check HasResultSet before retrying
-                        desc = data_api.describe_statement(Id=statement_id)
-                        has_result_set = desc.get("HasResultSet", False)
+                        
+                        # Re-check the sub-statement status before retrying
+                        sub_desc = data_api.describe_statement(Id=result_statement_id)
+                        has_result_set = sub_desc.get("HasResultSet", False)
                         if not has_result_set:
-                            logger.info("Query completed but has no result set after retry check")
+                            logger.info("Sub-statement no longer has result set after retry check")
                             return []
                         continue
                     else:
-                        # After all retries, check one more time
-                        desc = data_api.describe_statement(Id=statement_id)
-                        has_result_set = desc.get("HasResultSet", False)
+                        # After all retries, verify one more time
+                        sub_desc = data_api.describe_statement(Id=result_statement_id)
+                        has_result_set = sub_desc.get("HasResultSet", False)
                         if not has_result_set:
-                            logger.info("Query completed but has no result set after all retries")
+                            logger.info("Sub-statement has no result set after all retries")
                             return []
-                        # If it should have results but doesn't, this is unexpected
                         raise RuntimeError(
                             f"Query completed but result is not available after {max_retries} retries: {error_msg}"
                         )
                 else:
                     # Other errors should be raised immediately
+                    logger.error("Unexpected error during result retrieval: %s - %s", error_code, error_msg)
                     raise
         
         if result_rows is None:
@@ -368,7 +393,7 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         page_count = 1
         while next_token:
             try:
-                result_rows = data_api.get_statement_result(Id=statement_id, NextToken=next_token)
+                result_rows = data_api.get_statement_result(Id=result_statement_id, NextToken=next_token)
                 records = result_rows.get("Records", [])
                 
                 for record_idx, record in enumerate(records):
