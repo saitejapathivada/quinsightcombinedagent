@@ -112,6 +112,16 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             options={"verify_exp": True, "verify_aud": True}
         )
         
+        # ADD THIS: Log decoded token info for debugging
+        print(f"[AUTHORIZER] Token decoded successfully")
+        print(f"[AUTHORIZER] User ID: {decoded.get('sub', 'N/A')}")
+        print(f"[AUTHORIZER] Email: {decoded.get('upn') or decoded.get('email', 'N/A')}")
+        print(f"[AUTHORIZER] Groups count: {len(decoded.get('groups', []))}")
+        print(f"[AUTHORIZER] Groups: {decoded.get('groups', [])}")
+        print(f"[AUTHORIZER] Audience: {decoded.get('aud', 'N/A')}")
+        print(f"[AUTHORIZER] Expiration: {decoded.get('exp', 'N/A')}")
+
+        
         # Extract method ARN and create policy Resource
         method_arn = event.get('methodArn', '')
         if not method_arn:
