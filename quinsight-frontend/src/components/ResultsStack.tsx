@@ -235,11 +235,8 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
   if (!apiData || !apiData.tableData || apiData.tableData.length === 0) {
     return (
       <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
-        <div className="text-center space-y-3">
+        <div className="text-center">
           <div className="text-slate-400 text-lg">Waiting for API response...</div>
-          <div className="text-slate-500 text-sm">
-            No data available. Please ensure the backend API is running and configured.
-          </div>
         </div>
       </div>
     );
