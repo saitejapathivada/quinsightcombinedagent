@@ -20,16 +20,22 @@ Quinsight_frontend/
 │   │   ├── ConversationVisualization.tsx
 │   │   ├── ExecutionStepper.tsx
 │   │   ├── Header.tsx
+│   │   ├── Login.tsx          # Azure AD login component
 │   │   ├── QueryInput.tsx
 │   │   ├── ResultsStack.tsx
 │   │   ├── RightRail.tsx
+│   │   ├── RoleSelection.tsx # Role selection screen
 │   │   ├── SessionTracing.tsx
 │   │   ├── Sidebar.tsx
 │   │   └── SystemHealthDashboard.tsx
 │   ├── config/               # Configuration files
-│   │   └── api.ts            # API configuration
+│   │   ├── api.ts            # API configuration
+│   │   └── roles.ts          # Role configuration and mapping
+│   ├── hooks/                # Custom React hooks
+│   │   └── useAppData.ts     # Data fetching hook
 │   ├── services/             # API service layer
-│   │   └── api.ts            # API service functions
+│   │   ├── api.ts            # API service functions
+│   │   └── auth.ts           # Azure AD authentication service
 │   ├── types/                # TypeScript type definitions
 │   │   └── api.ts            # API type interfaces
 │   ├── guidelines/           # Development guidelines
@@ -55,6 +61,7 @@ Quinsight_frontend/
 ├── node_modules/               # Dependencies (generated)
 │
 ├── .gitignore                 # Git ignore rules
+├── .env.example               # Example environment variables
 ├── .eslintrc.cjs              # ESLint configuration
 ├── .prettierrc                # Prettier configuration
 ├── amplify.yml                # AWS Amplify configuration
@@ -66,6 +73,9 @@ Quinsight_frontend/
 ├── tailwind.config.js         # Tailwind CSS configuration
 ├── vite.config.ts             # Vite configuration
 ├── README.md                  # Project overview
+├── SETUP_GUIDE.md             # Comprehensive setup guide
+├── API_SPECIFICATION.md       # API specification for backend team
+├── DEPLOY_TO_AMPLIFY.md       # AWS Amplify deployment guide
 └── PROJECT_STRUCTURE.md       # This file
 ```
 
@@ -108,6 +118,13 @@ Quinsight_frontend/
 - API service layer for backend communication
 - Functions for query execution, FAQ, session management
 - Error handling and response transformation
+- SSE stream handling for Bedrock responses
+
+#### `src/services/auth.ts`
+- Azure AD authentication using MSAL
+- Token management and refresh
+- User information extraction
+- Role selection and storage
 
 #### `src/types/api.ts`
 - TypeScript interfaces for API requests/responses
@@ -117,10 +134,22 @@ Quinsight_frontend/
 - API configuration and base URLs
 - Environment variable handling
 
+#### `src/config/roles.ts`
+- Application role definitions
+- Azure AD group mapping
+- Role access control functions
+
 #### `src/components/`
 - Main application components
 - UI component library (shadcn/ui)
 - Utility components and formatters
+- **Login.tsx**: Azure AD authentication UI
+- **RoleSelection.tsx**: Role selection screen after login
+
+#### `src/hooks/useAppData.ts`
+- Custom React hook for data fetching
+- Only fetches data after authentication and role selection
+- Manages FAQ queries, recent queries, saved queries, metrics
 
 #### `src/QUINSIGHT_SPECIFICATIONS.md`
 - Complete application specifications
@@ -275,6 +304,5 @@ Configured in `amplify.yml`:
 
 ---
 
-**Last Updated**: January 2025
-**Status**: Production Ready 🚀
+**Last Updated**: December 2025
 

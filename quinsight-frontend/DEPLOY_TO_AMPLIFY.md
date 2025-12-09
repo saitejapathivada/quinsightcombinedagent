@@ -147,6 +147,7 @@ If your app needs environment variables:
 2. Add variables with `VITE_` prefix:
    - `VITE_API_URL` = `your-api-url`
    - `VITE_APP_NAME` = `Quinsight`
+add all env ariable from env example
 3. Redeploy after adding variables
 
 ---

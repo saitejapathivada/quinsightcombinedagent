@@ -8,6 +8,7 @@ import { ResultsStack } from "./components/ResultsStack";
 import { RightRail } from "./components/RightRail";
 import { ConversationVisualization } from "./components/ConversationVisualization";
 import { Login } from "./components/Login";
+import { RoleSelection } from "./components/RoleSelection";
 import { Card } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -18,8 +19,12 @@ import {
   isAuthenticated as checkAzureAuth, 
   getUserInfo,
   logout as azureLogout,
-  login
+  login,
+  getSelectedRole,
+  setSelectedRole,
+  clearSelectedRole
 } from "./services/auth";
+import { type ApplicationRole, getRoleById } from "./config/roles";
 import { formatCurrency, formatNumber, formatPercentage } from "./components/utils/formatters";
 import { useAppData } from "./hooks/useAppData";
 import { 
@@ -76,6 +81,10 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
   const [userInfo, setUserInfo] = useState<{ name?: string; email?: string; username?: string } | null>(null);
+  
+  // Role selection state
+  const [selectedRole, setSelectedRoleState] = useState<ApplicationRole | null>(null);
+  const [showRoleSelection, setShowRoleSelection] = useState<boolean>(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>('dashboard');
   const [appState, setAppState] = useState<AppState>('empty');
@@ -107,6 +116,23 @@ export default function App() {
           const user = getUserInfo();
           setUserInfo(user);
           localStorage.setItem('isAuthenticated', 'true');
+          
+          // Check if role is already selected
+          const storedRole = getSelectedRole();
+          if (storedRole) {
+            // Fetch full role object from config
+            const fullRole = getRoleById(storedRole.id);
+            if (fullRole) {
+              setSelectedRoleState(fullRole);
+              setShowRoleSelection(false);
+            } else {
+              // Role ID not found, show selection screen
+              setShowRoleSelection(true);
+            }
+          } else {
+            // Show role selection screen
+            setShowRoleSelection(true);
+          }
         } else {
           // Check if user is already authenticated
           const authenticated = checkAzureAuth();
@@ -116,9 +142,27 @@ export default function App() {
             const user = getUserInfo();
             setUserInfo(user);
             localStorage.setItem('isAuthenticated', 'true');
+            
+            // Check if role is already selected
+            const storedRole = getSelectedRole();
+            if (storedRole) {
+              // Fetch full role object from config
+              const fullRole = getRoleById(storedRole.id);
+              if (fullRole) {
+                setSelectedRoleState(fullRole);
+                setShowRoleSelection(false);
+              } else {
+                // Role ID not found, show selection screen
+                setShowRoleSelection(true);
+              }
+            } else {
+              // Show role selection screen
+              setShowRoleSelection(true);
+            }
           } else {
             console.log('User not authenticated');
             setIsAuthenticated(false);
+            setShowRoleSelection(false);
           }
         }
       } catch (error) {
@@ -145,9 +189,24 @@ export default function App() {
     }
   };
 
+  // Handle role selection
+  const handleRoleSelected = (role: ApplicationRole) => {
+    // Save role to session storage
+    setSelectedRole(role);
+    setSelectedRoleState(role);
+    setShowRoleSelection(false);
+    console.log('Role selected:', role);
+    // Optionally reload or refresh data based on role
+  };
+
   // Handle sign out - clears Azure AD session
   const handleSignOut = async () => {
     try {
+      // Clear selected role
+      clearSelectedRole();
+      setSelectedRoleState(null);
+      setShowRoleSelection(false);
+      
       await azureLogout();
       // azureLogout will redirect, but clear local state just in case
       setIsAuthenticated(false);
@@ -156,6 +215,9 @@ export default function App() {
     } catch (error) {
       console.error('Logout error:', error);
       // Fallback: clear local state
+      clearSelectedRole();
+      setSelectedRoleState(null);
+      setShowRoleSelection(false);
       setIsAuthenticated(false);
       setUserInfo(null);
       localStorage.removeItem('isAuthenticated');
@@ -179,6 +241,7 @@ export default function App() {
     isAuthenticated,
     isCheckingAuth,
     sessionId,
+    activeRole: selectedRole?.name, // Pass the role name (e.g., "Personal Loans", "Credit")
   });
   
   // Merge saved queries from hook with local state if needed
@@ -1710,10 +1773,21 @@ export default function App() {
     return <Login onLogin={handleLogin} />;
   }
 
+  // Show role selection screen if authenticated but no role selected
+  if (showRoleSelection) {
+    return (
+      <RoleSelection
+        onRoleSelected={handleRoleSelected}
+        userName={userInfo?.name}
+        userEmail={userInfo?.email}
+      />
+    );
+  }
+
   return (
     <div className="h-screen bg-background text-foreground dark flex flex-col">
       <Header 
-        role="Personal Loans" 
+        role={selectedRole?.name || 'Select Role'} 
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onSignOut={handleSignOut}
