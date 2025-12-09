@@ -19,5 +19,13 @@
     "tenant_id": "31386ae4-e5c5-4956-80b9-3868597721b3",
     "client_id": "ec74655d-1971-452d-972f-51c27a9c1d0c",
     "enabled": true
+  },
+  "role_mappings": {
+    "Credit": [
+      "6f329466-245e-4413-aa43-74704bc7febe"
+    ],
+    "Personal Loans": [
+      "aaf1fb91-2ec7-486a-b1c9-7d87840c908b"
+    ]
   }
 }

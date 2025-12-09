@@ -9,6 +9,9 @@ GET /questions?activeRole=Credit
 
 Note: JWT token validation is handled by API Gateway authorizer BEFORE
 this Lambda is invoked. If this Lambda runs, the token is already validated.
+
+Role mappings are configured via the ROLE_MAPPINGS_JSON environment variable
+as a JSON string, e.g.: {"Credit": ["group-id-1"], "Personal Loans": ["group-id-2"]}
 """
 
 import os
@@ -29,19 +32,24 @@ logger.setLevel(logging.INFO)
 
 # Environment variables
 FAQ_TABLE_NAME = os.getenv("FAQ_TABLE_NAME")
-ROLE_MAPPING_TABLE_NAME = os.getenv("ROLE_MAPPING_TABLE_NAME", "quinstreet_role_mappings")
-ROLE_MAPPING_CACHE_TTL = int(os.getenv("ROLE_MAPPING_CACHE_TTL", "300"))  # 5 minutes default
+ROLE_MAPPINGS_JSON = os.getenv("ROLE_MAPPINGS_JSON", "{}")
 
 if not FAQ_TABLE_NAME:
     logger.error("FAQ_TABLE_NAME environment variable is not set")
     raise ValueError("FAQ_TABLE_NAME environment variable must be set")
 
 _faq_table = _dynamodb.Table(FAQ_TABLE_NAME)
-_role_mapping_table = _dynamodb.Table(ROLE_MAPPING_TABLE_NAME)
 
-# In-memory cache for role-to-group mappings
-_role_mapping_cache: Optional[Dict[str, List[str]]] = None
-_role_mapping_cache_time: float = 0
+# Parse role mappings from environment variable (JSON string)
+_role_mappings: Dict[str, List[str]] = {}
+try:
+    _role_mappings = json.loads(ROLE_MAPPINGS_JSON) if ROLE_MAPPINGS_JSON else {}
+    logger.info("Loaded %d role mappings from environment variable", len(_role_mappings))
+    for role, groups in _role_mappings.items():
+        logger.info("Role mapping: %s -> %d group(s): %s", role, len(groups), groups)
+except (json.JSONDecodeError, TypeError) as e:
+    logger.error("Failed to parse ROLE_MAPPINGS_JSON environment variable: %s", e)
+    _role_mappings = {}
 
 
 def lambda_handler(event, context):
@@ -183,7 +191,7 @@ def _validate_role_access(user_groups: List[str], requested_role: str) -> tuple[
     """
     Validate that the user's Azure AD groups include access to the requested role.
     
-    Uses cached role-to-group mappings from DynamoDB to check access.
+    Uses role-to-group mappings from environment variables to check access.
     
     Args:
         user_groups: List of Azure AD group IDs or names from JWT token
@@ -193,15 +201,13 @@ def _validate_role_access(user_groups: List[str], requested_role: str) -> tuple[
         Tuple of (has_access: bool, reason: str)
     """
     try:
-        # Get role-to-group mappings (cached)
-        role_mappings = _get_role_mappings()
-        
-        if requested_role not in role_mappings:
+        # Check if role exists in mappings
+        if requested_role not in _role_mappings:
             logger.warning("Unknown role requested: %s", requested_role)
             return False, f"Unknown role: {requested_role}"
         
         # Get allowed groups for this role
-        allowed_groups = role_mappings[requested_role]
+        allowed_groups = _role_mappings[requested_role]
         
         if not allowed_groups:
             logger.warning("Role %s has no associated groups configured", requested_role)
@@ -235,70 +241,6 @@ def _validate_role_access(user_groups: List[str], requested_role: str) -> tuple[
         return False, f"Error validating access: {str(e)}"
 
 
-def _get_role_mappings() -> Dict[str, List[str]]:
-    """
-    Get role-to-group mappings from DynamoDB with in-memory caching.
-    
-    Mappings are cached for ROLE_MAPPING_CACHE_TTL seconds to reduce
-    DynamoDB read operations.
-    
-    Returns:
-        Dictionary mapping role names to lists of Azure AD group IDs/names
-    """
-    global _role_mapping_cache, _role_mapping_cache_time
-    
-    current_time = time.time()
-    
-    # Return cached mappings if still valid
-    if (_role_mapping_cache is not None and 
-        (current_time - _role_mapping_cache_time) < ROLE_MAPPING_CACHE_TTL):
-        logger.debug("Returning cached role mappings")
-        return _role_mapping_cache
-    
-    logger.info("Fetching role mappings from DynamoDB table: %s", ROLE_MAPPING_TABLE_NAME)
-    
-    try:
-        # Scan the role mapping table
-        # Expected structure: { "role_name": "Credit", "group_ids": ["group-id-1", "group-id-2"] }
-        response = _role_mapping_table.scan()
-        
-        role_mappings = {}
-        for item in response.get("Items", []):
-            role_name = item.get("role_name")
-            group_ids = item.get("group_ids", [])
-            
-            if role_name:
-                # Handle both list and string formats
-                if isinstance(group_ids, str):
-                    try:
-                        group_ids = json.loads(group_ids)
-                    except json.JSONDecodeError:
-                        group_ids = [group_ids]
-                
-                role_mappings[role_name] = group_ids if isinstance(group_ids, list) else []
-                logger.debug("Loaded mapping: role=%s, groups=%s", role_name, group_ids)
-        
-        # Update cache
-        _role_mapping_cache = role_mappings
-        _role_mapping_cache_time = current_time
-        
-        logger.info("Loaded %d role mappings from DynamoDB", len(role_mappings))
-        
-        return role_mappings
-        
-    except ClientError as e:
-        logger.error("Failed to fetch role mappings from DynamoDB: %s", str(e), exc_info=True)
-        # Return empty dict or cached data if available
-        if _role_mapping_cache:
-            logger.warning("Using stale cached role mappings due to DynamoDB error")
-            return _role_mapping_cache
-        raise
-    except Exception as e:
-        logger.error("Unexpected error fetching role mappings: %s", str(e), exc_info=True)
-        if _role_mapping_cache:
-            logger.warning("Using stale cached role mappings due to error")
-            return _role_mapping_cache
-        raise
 
 
 def _get_questions_for_role(active_role: str) -> List[Dict[str, str]]:
@@ -339,7 +281,9 @@ def _get_questions_for_role(active_role: str) -> List[Dict[str, str]]:
                 business_unit = item.get("business_unit")  # If your schema has this
                 
                 # Filter by role if business_unit attribute exists
-                # If not, return all questions (you may need to add this attribute)
+                # Strip whitespace to handle any trailing newlines or spaces
+                if business_unit:
+                    business_unit = str(business_unit).strip()
                 if business_unit and business_unit != active_role:
                     continue
                 
