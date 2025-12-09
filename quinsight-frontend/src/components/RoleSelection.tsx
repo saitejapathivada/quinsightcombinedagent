@@ -1,9 +1,21 @@
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardTitle, CardDescription } from './ui/card';
-import { CheckCircle, Shield, AlertCircle, Loader2 } from 'lucide-react';
+import { CheckCircle, Shield, AlertCircle, Loader2, CreditCard, Coins } from 'lucide-react';
 import { getUserGroups } from '../services/auth';
 import { getAvailableRoles, type ApplicationRole } from '../config/roles';
 import { cn } from './ui/utils';
+
+// Get icon for each role
+const getRoleIcon = (roleId: string) => {
+  switch (roleId) {
+    case 'personal_loans':
+      return Coins; // Coins icon for Personal Loans
+    case 'credit':
+      return CreditCard; // Credit Card icon for Credit
+    default:
+      return Shield; // Default shield icon
+  }
+};
 
 interface RoleSelectionProps {
   onRoleSelected: (role: ApplicationRole) => void;
@@ -123,69 +135,70 @@ export function RoleSelection({ onRoleSelected, userName, userEmail }: RoleSelec
           </p>
         </div>
 
-        {/* Role Selection Cards - Centered for 1 role, centered grid for 2+ */}
-        <div className={cn(
-          "gap-6 w-full",
-          availableRoles.length === 1 
-            ? "flex justify-center items-center" 
-            : "grid grid-cols-1 md:grid-cols-2 justify-items-center"
-        )}>
-          {availableRoles.map((role) => {
-            const isSelected = selectedRole?.id === role.id;
-            return (
-              <Card
-                key={role.id}
-                className={cn(
-                  "cursor-pointer transition-all duration-300 ease-out border-2 relative overflow-hidden group",
-                  "hover:scale-[1.03] hover:shadow-2xl active:scale-[0.97]",
-                  isSelected
-                    ? "border-primary bg-primary/10 shadow-2xl ring-4 ring-primary/40 scale-[1.03]"
-                    : "border-border/50 hover:border-primary/70 hover:bg-card/90 hover:shadow-xl",
-                  "w-auto max-w-xs mx-auto"
-                )}
-                onClick={() => handleSelectRole(role)}
-              >
-                {/* Subtle gradient overlay */}
-                <div className={cn(
-                  "absolute inset-0 bg-gradient-to-br transition-opacity duration-300 pointer-events-none",
-                  isSelected 
-                    ? "opacity-100 from-primary/5 via-primary/5 to-primary/10" 
-                    : "opacity-0 group-hover:opacity-100 from-primary/3 via-primary/2 to-primary/5"
-                )} />
-                
-                <CardContent className="p-4 relative z-10">
-                  <div className="flex flex-col items-center text-center space-y-3">
-                    <div className={cn(
-                      "flex h-12 w-12 items-center justify-center rounded transition-all duration-300 shadow-lg",
-                      isSelected
-                        ? "bg-primary text-primary-foreground shadow-primary/50 scale-110"
-                        : "bg-muted text-muted-foreground group-hover:bg-primary/20 group-hover:text-primary group-hover:scale-105"
-                    )}>
-                      <Shield className="h-6 w-6" />
-                    </div>
-                    <div className="space-y-2 w-full">
-                      <div className="flex items-center justify-center">
-                        <div className="flex items-center gap-2.5">
-                          <CardTitle className="text-lg font-bold text-foreground">
-                            {role.name}
-                          </CardTitle>
-                          {isSelected && (
-                            <CheckCircle className="h-5 w-5 text-primary shrink-0 animate-in fade-in zoom-in duration-300" />
-                          )}
-                        </div>
+        {/* Role Selection Cards - Smaller, centered for both single and multiple roles */}
+        <div className="w-full flex justify-center">
+          <div className={cn(
+            availableRoles.length === 1 
+              ? "w-full max-w-xs" 
+              : "grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-lg"
+          )}>
+            {availableRoles.map((role) => {
+              const isSelected = selectedRole?.id === role.id;
+              const RoleIcon = getRoleIcon(role.id);
+              return (
+                <Card
+                  key={role.id}
+                  className={cn(
+                    "cursor-pointer transition-all duration-300 ease-out border-2 relative overflow-hidden group rounded-lg",
+                    "hover:scale-[1.03] hover:shadow-2xl active:scale-[0.97]",
+                    isSelected
+                      ? "border-primary !bg-primary/10 shadow-2xl ring-4 ring-primary/40 scale-[1.03]"
+                      : "border-border/50 hover:border-primary/70 hover:!bg-card/90 hover:shadow-xl !bg-card",
+                    "w-full"
+                  )}
+                  onClick={() => handleSelectRole(role)}
+                >
+                  {/* Subtle gradient overlay */}
+                  <div className={cn(
+                    "absolute inset-0 bg-gradient-to-br transition-opacity duration-300 pointer-events-none rounded-lg",
+                    isSelected 
+                      ? "opacity-100 from-primary/5 via-primary/5 to-primary/10" 
+                      : "opacity-0 group-hover:opacity-100 from-primary/3 via-primary/2 to-primary/5"
+                  )} />
+                  
+                  <CardContent className="p-4 relative z-10">
+                    <div className="flex flex-col items-center text-center space-y-3">
+                      <div className={cn(
+                        "flex h-12 w-12 items-center justify-center rounded transition-all duration-300 shadow-lg",
+                        isSelected
+                          ? "bg-primary text-primary-foreground shadow-primary/50 scale-110"
+                          : "bg-muted text-muted-foreground group-hover:bg-primary/20 group-hover:text-primary group-hover:scale-105"
+                      )}>
+                        <RoleIcon className="h-6 w-6" />
                       </div>
-                      <CardDescription className="text-sm leading-relaxed px-2 text-muted-foreground/90">
-                        {role.description}
-                      </CardDescription>
+                      <div className="space-y-2 w-full">
+                        <div className="flex items-center justify-center">
+                          <div className="flex items-center gap-2.5">
+                            <CardTitle className="text-lg font-bold text-foreground">
+                              {role.name}
+                            </CardTitle>
+                            {isSelected && (
+                              <CheckCircle className="h-5 w-5 text-primary shrink-0 animate-in fade-in zoom-in duration-300" />
+                            )}
+                          </div>
+                        </div>
+                        <CardDescription className="text-sm leading-relaxed px-2 text-muted-foreground/90">
+                          {role.description}
+                        </CardDescription>
+                      </div>
                     </div>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>
   );
 }
-
