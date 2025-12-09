@@ -357,7 +357,7 @@ export interface QueryResponse {
         columns: string[];
         rows: any[];
       };
-      visualization?: {
+    visualization?: {
         type: string;
         title: string;
         chart_data: {
@@ -378,8 +378,8 @@ export interface QueryResponse {
         };
         config?: any;
         alternative_views?: Array<{
-          type: string;
-          description: string;
+      type: string;
+      description: string;
         }>;
       };
       insights?: {
@@ -483,11 +483,11 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
       }
       
       const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
-        method: 'POST',
+      method: 'POST',
         headers,
         body: requestBody,
-        signal: AbortSignal.timeout(API_TIMEOUT),
-      });
+      signal: AbortSignal.timeout(API_TIMEOUT),
+    });
 
       const responseHeaders = Object.fromEntries(response.headers.entries());
       const awsRequestId = responseHeaders['x-amzn-requestid'] || responseHeaders['x-amzn-RequestId'] || 'N/A';
@@ -500,7 +500,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
         headers: responseHeaders,
       });
 
-      if (!response.ok) {
+    if (!response.ok) {
         const errorText = await response.text().catch(() => '');
         console.error('Error response details:', {
           status: response.status,
@@ -610,8 +610,8 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
             
             // Retry the query
             return executeQuery(request, retryCount + 1);
-          }
-          
+    }
+
           // Provide more helpful error message with AWS Request ID for backend team
           const enhancedError = new Error(
             `SSE stream was empty - no data received from backend. ` +
@@ -658,13 +658,13 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
       }
       
       return transformBedrockResponse(bedrockResponse);
-    } catch (error) {
-      console.error('Error executing query:', error);
+  } catch (error) {
+    console.error('Error executing query:', error);
       if (error instanceof TypeError && error.message.includes('fetch')) {
         throw new Error('Network error: Unable to connect to backend. Please check your network connection and backend URL.');
       }
-      throw error;
-    }
+    throw error;
+  }
 }
 
 /**
@@ -1051,11 +1051,11 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   const innerVisualization = (visData as any)?.visualization;
   
   return {
-    success: true,
-    data: {
+      success: true,
+      data: {
       sqlQuery: bedrockResponse.query || '',
       tableData: bedrockResponse.data || [],
-      summary: {},
+        summary: {},
       visualization: visData ? {
         status: visData.status || 'complete',
         kpis: visData.kpis,
@@ -1074,13 +1074,13 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
         metadata: visData.metadata,
       } : undefined,
       insights: visData?.insights?.key_findings || [],
-    },
-    metadata: {
-      executionTime: 0,
-      tokensUsed: 0,
-      cost: 0,
-    },
-  };
+      },
+      metadata: {
+        executionTime: 0,
+        tokensUsed: 0,
+        cost: 0,
+      },
+    };
 }
 
 /**
@@ -1285,18 +1285,18 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
       console.log('Bedrock AgentCore response received:', bedrockResponse);
       
       return transformBedrockResponse(bedrockResponse);
-    } catch (error) {
-      console.error('Error executing FAQ query:', error);
-      console.error('Full error details:', {
-        message: error instanceof Error ? error.message : String(error),
+  } catch (error) {
+    console.error('Error executing FAQ query:', error);
+    console.error('Full error details:', {
+      message: error instanceof Error ? error.message : String(error),
         endpoint: BEDROCK_AGENTCORE_ENDPOINT,
         questionId: questionId,
-      });
+    });
       if (error instanceof TypeError && error.message.includes('fetch')) {
         throw new Error('Network error: Unable to connect to backend. Please check your network connection and backend URL.');
       }
-      throw error;
-    }
+    throw error;
+  }
 }
 
 /**
