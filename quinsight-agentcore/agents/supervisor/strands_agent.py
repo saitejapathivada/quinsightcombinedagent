@@ -193,6 +193,7 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         # RequestResponse invocation type ensures we wait for the Lambda to complete
         # before proceeding. The Lambda handles DynamoDB lookup and Redshift execution.
         lambda_start = time.time()
+        logger.info("[PERF] Invoking FAQ Lambda - question_id=%s", question_id)
         response = get_lambda_client().invoke(
             FunctionName=FAQ_LAMBDA_ARN,
             InvocationType='RequestResponse',  # Synchronous invocation - wait for result
@@ -204,13 +205,18 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         
         # Parse Lambda response payload
         # Lambda responses are returned as bytes in the Payload field
+        parse_start = time.time()
         payload_str = response['Payload'].read().decode('utf-8')
         payload = json.loads(payload_str)
+        parse_time = time.time() - parse_start
         
         # Check Lambda invocation status code
         # StatusCode 200 indicates successful invocation (not necessarily successful query execution)
         status_code = response['StatusCode']
-        logger.info(f"Lambda responded: status={status_code}, duration={lambda_duration:.2f}s")
+        logger.info(
+            "[PERF] FAQ Lambda responded - question_id=%s, status=%d, lambda_time=%.3fs, parse_time=%.3fs",
+            question_id, status_code, lambda_duration, parse_time
+        )
         
         if status_code != 200:
             # Lambda invocation failed (e.g., function not found, timeout, etc.)
@@ -242,7 +248,10 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         row_count = len(results)
         
         total_duration = time.time() - start_time
-        logger.info(f"FAQ data fetched successfully: question_id={question_id}, rows={row_count}, total_duration={total_duration:.2f}s")
+        logger.info(
+            "[PERF] fetch_faq_data complete - question_id=%s, rows=%d, lambda_time=%.3fs, total_time=%.3fs",
+            question_id, row_count, lambda_duration, total_duration
+        )
         
         # Return structured response for Supervisor to process
         # Supervisor will call Viz Agent with these results if visualization is needed
@@ -452,11 +461,18 @@ async def handler(payload: Dict[str, Any]):
             
             # Step 1: Fetch FAQ data by invoking FAQ Lambda
             # The Lambda retrieves SQL template from DynamoDB and executes on Redshift
+            faq_start = time.time()
+            logger.info("[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
             faq_result = fetch_faq_data(question_id)
+            faq_time = time.time() - faq_start
             
             # Check for errors in FAQ Lambda response
             if "error" in faq_result:
-                logger.error(f"FAQ processing failed: id={request_id}, error={faq_result['error']}")
+                total_time = time.time() - request_start
+                logger.error(
+                    "[PERF] FAQ processing failed - id=%s, faq_lambda_time=%.3fs, total_time=%.3fs, error=%s",
+                    request_id, faq_time, total_time, faq_result['error']
+                )
                 result = {
                     "query": None,
                     "data": [],
@@ -468,14 +484,17 @@ async def handler(payload: Dict[str, Any]):
                 results = faq_result.get("results", [])
                 row_count = len(results)
                 query_length = len(sql_query)
-                logger.info(f"FAQ processing succeeded: id={request_id}, rows={row_count}, query_length={query_length}")
+                logger.info(
+                    "[PERF] FAQ Lambda complete - id=%s, rows=%d, query_length=%d, faq_lambda_time=%.3fs",
+                    request_id, row_count, query_length, faq_time
+                )
                 
                 # Step 2: Generate visualization if we have data and visualization tool is available
                 # Visualization agent generates Recharts-compatible charts, KPIs, and insights
                 if results and visualization_agent_tool:
                     try:
-                        logger.info(f"Generating visualization: id={request_id}, rows={row_count}")
                         viz_start = time.time()
+                        logger.info("[PERF] FAQ path - Generating visualization - id=%s, rows=%d", request_id, row_count)
                         
                         # Call visualization agent tool with SQL query and results
                         # The viz agent analyzes the data and generates Recharts-compatible visualizations
@@ -488,7 +507,7 @@ async def handler(payload: Dict[str, Any]):
                         )
                         
                         viz_duration = time.time() - viz_start
-                        logger.info(f"Visualization generated: id={request_id}, duration={viz_duration:.2f}s")
+                        logger.info("[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
                         
                         # Validate visualization agent response before parsing
                         # Response must be a JSON string for parsing
@@ -580,7 +599,12 @@ async def handler(payload: Dict[str, Any]):
             # Return as dict (BedrockAgentCoreApp will handle JSON encoding)
             response_size = len(json.dumps(result))
             total_duration = time.time() - request_start
-            logger.info(f"Request completed: id={request_id}, path=faq, duration={total_duration:.2f}s, response_size={response_size} bytes")
+            logger.info(
+                "[PERF] FAQ path complete - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
+                "viz_time=%.3fs, response_size=%d bytes",
+                request_id, total_duration, faq_time, 
+                viz_duration if 'viz_duration' in locals() else 0, response_size
+            )
             yield result
             
         elif question:
@@ -609,7 +633,7 @@ async def handler(payload: Dict[str, Any]):
                 # The metadata agent analyzes the question and discovers relevant tables/columns from schema
                 # It loads metadata instructions from DynamoDB and combines with system prompt
                 metadata_start = time.time()
-                logger.info(f"Calling metadata agent tool: id={request_id}, question_length={len(question)}")
+                logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
                 
                 # For MVP: use default instructions_type
                 # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
@@ -617,7 +641,10 @@ async def handler(payload: Dict[str, Any]):
                 grounding_payload_json = metadata_agent_tool(question, instructions_type=instructions_type)
                 
                 metadata_duration = time.time() - metadata_start
-                logger.info(f"Metadata agent responded: id={request_id}, duration={metadata_duration:.2f}s, payload_length={len(grounding_payload_json)}")
+                logger.info(
+                    "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
+                    request_id, metadata_duration, len(grounding_payload_json)
+                )
                 
                 # Parse grounding payload JSON response from metadata agent
                 # Grounding payload structure: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
@@ -643,7 +670,10 @@ async def handler(payload: Dict[str, Any]):
                         if query_exec_agent_tool:
                             try:
                                 query_exec_start = time.time()
-                                logger.info(f"Calling QueryExec agent: id={request_id}, grounding_tables={len(grounding_payload.get('tables', []))}")
+                                logger.info(
+                                    "[PERF] Non-FAQ path - Calling QueryExec agent - id=%s, grounding_tables=%d",
+                                    request_id, len(grounding_payload.get('tables', []))
+                                )
                                 
                                 # Call QueryExec agent with grounding payload
                                 # The QueryExec agent handles:
@@ -658,7 +688,10 @@ async def handler(payload: Dict[str, Any]):
                                 )
                                 
                                 query_exec_duration = time.time() - query_exec_start
-                                logger.info(f"QueryExec agent responded: id={request_id}, duration={query_exec_duration:.2f}s, response_length={len(query_exec_result_json)}")
+                                logger.info(
+                                    "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
+                                    request_id, query_exec_duration, len(query_exec_result_json)
+                                )
                                 
                                 # Parse QueryExec agent response JSON
                                 # Response structure: {user_question, query, status, authorized, rows_returned, columns, data, visualization_data, ...}
@@ -696,7 +729,10 @@ async def handler(payload: Dict[str, Any]):
                                         columns = query_exec_result.get("columns", [])
                                         row_count = len(full_data)
                                         
-                                        logger.info(f"Query executed successfully: id={request_id}, rows={row_count}, query_length={len(sql_query)}, viz_data_rows={len(visualization_data)}")
+                                        logger.info(
+                                            "[PERF] QueryExec succeeded - id=%s, rows=%d, query_length=%d, viz_data_rows=%d",
+                                            request_id, row_count, len(sql_query), len(visualization_data)
+                                        )
                                         
                                         # Step 3: Call Viz agent with query results for visualization generation
                                         # Viz agent generates Recharts-compatible charts, KPIs, and insights
@@ -704,7 +740,10 @@ async def handler(payload: Dict[str, Any]):
                                         if visualization_agent_tool and visualization_data:
                                             try:
                                                 viz_start = time.time()
-                                                logger.info(f"Generating visualization: id={request_id}, viz_rows={len(visualization_data)}, total_rows={row_count}")
+                                                logger.info(
+                                                    "[PERF] Non-FAQ path - Generating visualization - id=%s, viz_rows=%d, total_rows=%d",
+                                                    request_id, len(visualization_data), row_count
+                                                )
                                                 
                                                 # Call visualization agent with complete query results
                                                 metadata = {"source": "non_faq_path", "request_id": request_id}
@@ -715,7 +754,10 @@ async def handler(payload: Dict[str, Any]):
                                                 )
                                                 
                                                 viz_duration = time.time() - viz_start
-                                                logger.info(f"Visualization generated: id={request_id}, duration={viz_duration:.2f}s")
+                                                logger.info(
+                                                    "[PERF] Visualization generated - id=%s, duration=%.3fs",
+                                                    request_id, viz_duration
+                                                )
                                                 
                                                 # Validate visualization agent response before parsing
                                                 # Response must be a valid JSON string
@@ -852,7 +894,14 @@ async def handler(payload: Dict[str, Any]):
                 }
             
             total_duration = time.time() - request_start
-            logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s")
+            # Calculate component times for logging
+            viz_time = viz_duration if 'viz_duration' in locals() else 0
+            logger.info(
+                "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, "
+                "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs",
+                request_id, total_duration, metadata_duration, 
+                query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
+            )
             yield result
         else:
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")

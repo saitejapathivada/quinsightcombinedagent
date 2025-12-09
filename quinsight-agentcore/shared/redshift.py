@@ -195,12 +195,18 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
     if not REDSHIFT_USER:
         raise ValueError("REDSHIFT_USER is required for Redshift Data API")
     
+    # Track timing for performance analysis
+    start_time = time.time()
+    component_times = {}
+    
     try:
         # Initialize Data API client
+        client_start = time.time()
         data_api = boto3.client("redshift-data", region_name=os.getenv("AWS_REGION", "us-west-2"))
+        component_times["client_init"] = time.time() - client_start
         
         logger.info(
-            "Executing query via Redshift Data API on cluster: %s, database: %s",
+            "[PERF] Using Redshift Data API (BatchExecuteStatement) - cluster: %s, database: %s",
             cluster_id,
             REDSHIFT_DATABASE
         )
@@ -232,16 +238,23 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
             sql_query_trimmed
         ]
         
+        # Submit batch statement
+        batch_submit_start = time.time()
         logger.debug("Executing batch statement: SET search_path + SELECT query")
         batch_response = data_api.batch_execute_statement(**batch_params)
         batch_statement_id = batch_response["Id"]
+        component_times["batch_submit"] = time.time() - batch_submit_start
         
-        logger.debug("Redshift Data API batch statement ID: %s", batch_statement_id)
+        logger.info(
+            "[PERF] BatchExecuteStatement submitted - ID: %s, time: %.3fs",
+            batch_statement_id[:8], component_times["batch_submit"]
+        )
         
         # Poll for batch completion (no timeout - let query run as long as needed)
         # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_DescribeStatement.html
         poll_interval = 0.25  # 250ms polling (AWS recommended)
         poll_count = 0
+        polling_start = time.time()
         
         while True:
             desc = data_api.describe_statement(Id=batch_statement_id)
@@ -253,19 +266,27 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                 raise RuntimeError(f"Redshift batch query failed: {error_msg}")
             
             if status == "FINISHED":
-                logger.debug("Batch query finished after %d poll iterations", poll_count)
+                component_times["polling"] = time.time() - polling_start
+                logger.info(
+                    "[PERF] Batch query finished - polls: %d, polling_time: %.3fs",
+                    poll_count, component_times["polling"]
+                )
                 break
             
             # Log progress every 20 polls (5 seconds) for long-running queries
             if poll_count % 20 == 0:
-                logger.debug("Batch query still running, status: %s (poll #%d)", status, poll_count)
+                elapsed = time.time() - polling_start
+                logger.debug("Batch query still running, status: %s (poll #%d, elapsed: %.1fs)", 
+                           status, poll_count, elapsed)
             
             time.sleep(poll_interval)
         
         # Get SubStatements to find the SELECT statement (last one should have results)
         # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_SubStatementData.html
+        substmt_start = time.time()
         desc = data_api.describe_statement(Id=batch_statement_id)
         sub_statements = desc.get("SubStatements", [])
+        component_times["substmt_extraction"] = time.time() - substmt_start
         
         if not sub_statements:
             logger.error("Batch statement completed but no sub-statements found")
@@ -283,8 +304,10 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         for sub_stmt in reversed(sub_statements):
             if sub_stmt.get("HasResultSet", False):
                 result_statement_id = sub_stmt["Id"]
-                logger.debug("Found result statement ID: %s (query: %s)", 
-                           result_statement_id[:8], sub_stmt.get("QueryString", "")[:50])
+                logger.info(
+                    "[PERF] Found result sub-statement - ID: %s, extraction_time: %.3fs",
+                    result_statement_id[:8], component_times["substmt_extraction"]
+                )
                 break
         
         if not result_statement_id:
@@ -300,12 +323,22 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         max_retries = 3
         retry_delay = 0.5
         result_rows = None
+        result_fetch_start = time.time()
         
         for attempt in range(max_retries):
             try:
                 result_rows = data_api.get_statement_result(Id=result_statement_id)
+                component_times["result_fetch"] = time.time() - result_fetch_start
                 if attempt > 0:
-                    logger.info("Successfully retrieved results after %d retries", attempt)
+                    logger.info(
+                        "[PERF] Successfully retrieved results after %d retries, fetch_time: %.3fs",
+                        attempt, component_times["result_fetch"]
+                    )
+                else:
+                    logger.info(
+                        "[PERF] Results fetched successfully - fetch_time: %.3fs",
+                        component_times["result_fetch"]
+                    )
                 break
             except ClientError as e:
                 error_code = e.response.get("Error", {}).get("Code", "")
@@ -346,6 +379,7 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
             raise RuntimeError("Failed to retrieve query results after retries")
         
         # Extract column names (same for all pages)
+        conversion_start = time.time()
         column_metadata = result_rows.get("ColumnMetadata", [])
         if not column_metadata:
             # No columns - empty result set
@@ -389,6 +423,7 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
             output.append(row)
         
         # Handle pagination if results are large (Data API has 100MB limit per request)
+        pagination_start = time.time()
         next_token = result_rows.get("NextToken")
         page_count = 1
         while next_token:
@@ -440,10 +475,41 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                     # Other errors should be raised
                     raise
         
-        if page_count > 1:
-            logger.info("Query executed successfully via Data API, returned %d rows across %d pages", len(output), page_count)
+        component_times["data_conversion"] = time.time() - conversion_start
+        if next_token:
+            component_times["pagination"] = time.time() - pagination_start
         else:
-            logger.info("Query executed successfully via Data API, returned %d rows", len(output))
+            component_times["pagination"] = 0
+        
+        total_time = time.time() - start_time
+        component_times["total"] = total_time
+        
+        # Log comprehensive performance metrics
+        if page_count > 1:
+            logger.info(
+                "[PERF] Data API execution complete - rows: %d, pages: %d, total_time: %.3fs",
+                len(output), page_count, total_time
+            )
+        else:
+            logger.info(
+                "[PERF] Data API execution complete - rows: %d, total_time: %.3fs",
+                len(output), total_time
+            )
+        
+        # Log detailed component breakdown
+        logger.info(
+            "[PERF] Component breakdown - client_init: %.3fs, batch_submit: %.3fs, "
+            "polling: %.3fs, substmt_extraction: %.3fs, result_fetch: %.3fs, "
+            "data_conversion: %.3fs, pagination: %.3fs",
+            component_times.get("client_init", 0),
+            component_times.get("batch_submit", 0),
+            component_times.get("polling", 0),
+            component_times.get("substmt_extraction", 0),
+            component_times.get("result_fetch", 0),
+            component_times.get("data_conversion", 0),
+            component_times.get("pagination", 0)
+        )
+        
         return output
         
     except ClientError as e:
@@ -473,6 +539,10 @@ def _execute_query_connector(sql_query: str) -> List[Dict[str, Any]]:
         ValueError: If required configuration is missing
         RuntimeError: If query execution fails
     """
+    # Track timing for performance analysis
+    start_time = time.time()
+    component_times = {}
+    
     if not REDSHIFT_CONNECTOR_AVAILABLE:
         raise RuntimeError(
             "redshift-connector is required. Install with: pip install redshift-connector"
@@ -490,11 +560,14 @@ def _execute_query_connector(sql_query: str) -> List[Dict[str, Any]]:
     conn = None
     try:
         logger.info(
-            "Connecting to Redshift: %s:%s/%s",
+            "[PERF] Using redshift_connector (legacy method) - host: %s:%s/%s",
             REDSHIFT_HOST,
             REDSHIFT_PORT,
             REDSHIFT_DATABASE
         )
+        
+        # Connection establishment
+        connection_start = time.time()
         
         # Connect to Redshift provisioned cluster
         conn = redshift_connector.connect(
@@ -505,19 +578,28 @@ def _execute_query_connector(sql_query: str) -> List[Dict[str, Any]]:
             password=REDSHIFT_PASSWORD,
         )
         
+        component_times["connection"] = time.time() - connection_start
+        logger.info("[PERF] Connection established - time: %.3fs", component_times["connection"])
+        
         # Create cursor
         cursor = conn.cursor()
         
         # Set search_path to include quinsight schema for easier querying
+        set_path_start = time.time()
         logger.debug("Setting search_path to quinsight, public")
         cursor.execute("SET search_path TO quinsight, public;")
+        component_times["set_search_path"] = time.time() - set_path_start
         
         # Execute SQL query
+        query_exec_start = time.time()
         logger.info("Executing SQL query")
         cursor.execute(sql_query)
+        component_times["query_execution"] = time.time() - query_exec_start
         
         # Fetch all results
+        fetch_start = time.time()
         rows = cursor.fetchall()
+        component_times["fetch_results"] = time.time() - fetch_start
         
         # Get column names from cursor description
         column_names = (
@@ -527,6 +609,7 @@ def _execute_query_connector(sql_query: str) -> List[Dict[str, Any]]:
         )
         
         # Convert rows to dictionaries and serialize datetime objects to strings
+        conversion_start = time.time()
         result = []
         for row in rows:
             row_dict = {}
@@ -540,7 +623,25 @@ def _execute_query_connector(sql_query: str) -> List[Dict[str, Any]]:
                     row_dict[col_name] = col_value
             result.append(row_dict)
         
-        logger.info("Query executed successfully, returned %d rows", len(result))
+        component_times["data_conversion"] = time.time() - conversion_start
+        total_time = time.time() - start_time
+        component_times["total"] = total_time
+        
+        # Log comprehensive performance metrics
+        logger.info(
+            "[PERF] redshift_connector execution complete - rows: %d, total_time: %.3fs",
+            len(result), total_time
+        )
+        logger.info(
+            "[PERF] Component breakdown - connection: %.3fs, set_search_path: %.3fs, "
+            "query_execution: %.3fs, fetch_results: %.3fs, data_conversion: %.3fs",
+            component_times.get("connection", 0),
+            component_times.get("set_search_path", 0),
+            component_times.get("query_execution", 0),
+            component_times.get("fetch_results", 0),
+            component_times.get("data_conversion", 0)
+        )
+        
         return result
         
     except redshift_connector.Error as e:
@@ -605,10 +706,14 @@ def execute_query(sql_query: str) -> List[Dict[str, Any]]:
         >>> print(results)
         [{"vendor_name": "Vendor A", "revenue": 10000}, ...]
     """
+    # Track overall execution method and timing
+    method_start = time.time()
+    
     # Check if we should attempt Data API
     should_use_data_api = USE_REDSHIFT_DATA_API and BOTO3_AVAILABLE
     
     if should_use_data_api:
+        logger.info("[PERF] Attempting Redshift Data API (BatchExecuteStatement)")
         # Pre-check: Verify we can determine cluster identifier before attempting Data API
         cluster_id = REDSHIFT_CLUSTER_ID
         if not cluster_id and REDSHIFT_HOST:
@@ -617,8 +722,8 @@ def execute_query(sql_query: str) -> List[Dict[str, Any]]:
         # If we can't determine cluster ID, skip Data API and use connector
         if not cluster_id:
             if REDSHIFT_CONNECTOR_AVAILABLE and all([REDSHIFT_HOST, REDSHIFT_USER, REDSHIFT_PASSWORD, REDSHIFT_DATABASE]):
-                logger.info(
-                    "Cluster identifier could not be extracted from hostname '%s'. "
+                logger.warning(
+                    "[PERF] Cluster identifier could not be extracted from hostname '%s'. "
                     "Falling back to redshift_connector. To use Data API, set REDSHIFT_CLUSTER_ID explicitly.",
                     REDSHIFT_HOST
                 )
@@ -633,22 +738,41 @@ def execute_query(sql_query: str) -> List[Dict[str, Any]]:
         
         # We have a cluster ID, attempt Data API
         try:
-            return _execute_query_data_api(sql_query)
+            result = _execute_query_data_api(sql_query)
+            method_time = time.time() - method_start
+            logger.info(
+                "[PERF] execute_query completed using Data API - total_method_time: %.3fs",
+                method_time
+            )
+            return result
         except (ValueError, RuntimeError) as e:
             # If Data API fails, fall back to connector if available
             if REDSHIFT_CONNECTOR_AVAILABLE and all([REDSHIFT_HOST, REDSHIFT_USER, REDSHIFT_PASSWORD, REDSHIFT_DATABASE]):
                 logger.warning(
-                    "Redshift Data API failed, falling back to redshift_connector: %s",
+                    "[PERF] Redshift Data API failed, falling back to redshift_connector: %s",
                     str(e)
                 )
-                return _execute_query_connector(sql_query)
+                result = _execute_query_connector(sql_query)
+                method_time = time.time() - method_start
+                logger.info(
+                    "[PERF] execute_query completed using redshift_connector (fallback) - total_method_time: %.3fs",
+                    method_time
+                )
+                return result
             else:
                 # Can't fall back, raise the error
                 raise
     
     # Use redshift_connector (either explicitly requested or as fallback)
     elif REDSHIFT_CONNECTOR_AVAILABLE:
-        return _execute_query_connector(sql_query)
+        logger.info("[PERF] Using redshift_connector (explicitly requested or Data API disabled)")
+        result = _execute_query_connector(sql_query)
+        method_time = time.time() - method_start
+        logger.info(
+            "[PERF] execute_query completed using redshift_connector - total_method_time: %.3fs",
+            method_time
+        )
+        return result
     else:
         raise RuntimeError(
             "Neither Redshift Data API (boto3) nor redshift_connector is available. "

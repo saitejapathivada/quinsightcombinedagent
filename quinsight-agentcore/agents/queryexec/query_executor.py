@@ -169,16 +169,21 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
         
         # Step 1: Generate SQL using QueryExec Agent instance (true "Agent as Tool" pattern)
         # The Agent instance is created in tool.py and handles LLM interaction internally
-        logger.info("Step 1: Generating SQL using QueryExec Agent instance")
+        sql_gen_start = time.time()
+        logger.info("[PERF] Step 1: Generating SQL using QueryExec Agent instance")
         sql_result = await generate_sql(payload, prompts=prompts)
+        sql_gen_time = time.time() - sql_gen_start
         
         sql_query = sql_result["query"]
         tables_used = sql_result["tables_used"]
-        sql_gen_time = time.time() - start_time
+        logger.info(
+            "[PERF] SQL generation complete - sql_length=%d, tables_used=%d, time=%.3fs",
+            len(sql_query), len(tables_used), sql_gen_time
+        )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
-        logger.info("Step 2: Authorizing SQL (Python safety + LLM semantic)")
         auth_start = time.time()
+        logger.info("[PERF] Step 2: Authorizing SQL (Python safety + LLM semantic)")
         metadata_ctx = payload.get("metadata_context", {})
         execution_ctx = payload.get("execution_context", {})
         user_question = payload.get("user_question", "")
@@ -191,25 +196,35 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
             prompts=prompts
         )
         auth_time = time.time() - auth_start
+        logger.info(
+            "[PERF] SQL authorization complete - authorized=%s, time=%.3fs",
+            auth_result["authorized"], auth_time
+        )
         
         authorized = auth_result["authorized"]
         auth_message = auth_result["authorization_message"]
         
         # Step 3: Execute SQL (if authorized)
-        logger.info(f"Step 3: Execute SQL (authorized={authorized})")
         exec_start = time.time()
+        logger.info("[PERF] Step 3: Execute SQL (authorized=%s)", authorized)
         execution_error = None  # Store execution error message for response
         
         if authorized:
             # Execute query via Lambda (shared service for Redshift queries)
             try:
                 max_rows = execution_ctx.get("max_rows", 5000)
-                logger.info(f"Executing SQL query via QueryExec Lambda (max_rows={max_rows})")
+                lambda_invoke_start = time.time()
+                logger.info("[PERF] Invoking QueryExec Lambda - max_rows=%d", max_rows)
                 
                 # Invoke Lambda to execute query
                 lambda_result = execute_query_via_lambda(sql_query, max_rows=max_rows)
                 
+                lambda_invoke_time = time.time() - lambda_invoke_start
                 exec_time = time.time() - exec_start
+                logger.info(
+                    "[PERF] Lambda invocation complete - lambda_time=%.3fs, total_exec_time=%.3fs",
+                    lambda_invoke_time, exec_time
+                )
                 
                 # Extract results from Lambda response
                 status = lambda_result.get("status", "FAILED")
@@ -272,6 +287,13 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
             schema = []
         
         total_time = time.time() - start_time
+        
+        # Log comprehensive performance summary
+        logger.info(
+            "[PERF] QueryExec process_query complete - total_time=%.3fs, "
+            "sql_gen_time=%.3fs, auth_time=%.3fs, exec_time=%.3fs, rows=%d, status=%s",
+            total_time, sql_gen_time, auth_time, exec_time, row_count, status
+        )
         
         # Build structured output response matching expected format
         # This format is consumed by tool.py and formatted for Supervisor Agent

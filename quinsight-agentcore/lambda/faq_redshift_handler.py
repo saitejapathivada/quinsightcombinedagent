@@ -27,6 +27,7 @@ Returns:
 import os
 import json
 import logging
+import time
 
 import boto3
 
@@ -72,43 +73,54 @@ def lambda_handler(event, context):
     Returns:
         Dictionary with "query" and "result" keys
     """
-    logger.info("FAQ Lambda invoked: %s", json.dumps(event))
+    # Track overall execution time
+    lambda_start = time.time()
+    component_times = {}
+    
+    logger.info("[PERF] FAQ Lambda invoked: %s", json.dumps(event))
 
     question_id = _extract_question_id(event)
     if not question_id:
         logger.warning("Missing question_id in request")
         return {"error": "Missing question_id"}
 
-    logger.info("Resolved question_id=%s", question_id)
+    logger.info("[PERF] Resolved question_id=%s", question_id)
 
     try:
         # Step 1: Fetch SQL template from DynamoDB
+        dynamodb_start = time.time()
         sql_query = _get_sql_query(question_id)
+        component_times["dynamodb_fetch"] = time.time() - dynamodb_start
+        
         if not sql_query:
             logger.warning("No SQL found in DynamoDB for question_id=%s", question_id)
             return {"error": "Question not found"}
 
         logger.info(
-            "Fetched SQL from DynamoDB for question_id=%s:\n%s",
-            question_id,
-            sql_query,
+            "[PERF] Fetched SQL from DynamoDB - question_id=%s, dynamodb_time=%.3fs, sql_length=%d",
+            question_id, component_times["dynamodb_fetch"], len(sql_query)
         )
         
         # Step 2: Execute SQL on Redshift using shared module
-        logger.info("Executing SQL on Redshift for question_id=%s", question_id)
+        redshift_start = time.time()
+        logger.info("[PERF] Executing SQL on Redshift for question_id=%s", question_id)
         rows = execute_query(sql_query)
+        component_times["redshift_execution"] = time.time() - redshift_start
         
         if not rows:
+            total_time = time.time() - lambda_start
             logger.info(
-                "Redshift returned no rows for question_id=%s",
-                question_id,
+                "[PERF] Redshift returned no rows - question_id=%s, redshift_time=%.3fs, total_time=%.3fs",
+                question_id, component_times["redshift_execution"], total_time
             )
             return {"query": sql_query, "result": []}
 
+        total_time = time.time() - lambda_start
         logger.info(
-            "Redshift returned %s rows for question_id=%s",
-            len(rows),
-            question_id,
+            "[PERF] FAQ Lambda complete - question_id=%s, rows=%d, dynamodb_time=%.3fs, "
+            "redshift_time=%.3fs, total_time=%.3fs",
+            question_id, len(rows), component_times["dynamodb_fetch"],
+            component_times["redshift_execution"], total_time
         )
         
         # Return only query and results (no visualization)

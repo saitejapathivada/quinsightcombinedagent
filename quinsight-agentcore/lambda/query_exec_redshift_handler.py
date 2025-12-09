@@ -29,6 +29,7 @@ Returns:
 import os
 import json
 import logging
+import time
 from typing import Dict, Any, List
 
 # Import shared Redshift module for consistent database access
@@ -66,6 +67,9 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             - data: List of dictionaries representing rows
             - error: Error message (only if status is "FAILED")
     """
+    # Track overall execution time
+    lambda_start = time.time()
+    
     try:
         # Extract SQL query from event
         sql_query = event.get("sql_query")
@@ -84,19 +88,27 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         # No validation needed - authorization already done by authorize_sql.py
         # This Lambda only executes pre-authorized queries
         
-        logger.info(f"Executing authorized SQL query")
-        logger.debug(f"SQL query: {sql_query}")
+        logger.info("[PERF] QueryExec Lambda invoked - sql_length=%d, max_rows=%s", len(sql_query), max_rows)
+        logger.debug("SQL query: %s", sql_query)
         
         # Execute query using shared Redshift module
+        # Note: execute_query() already logs detailed performance metrics internally
+        redshift_start = time.time()
         results = execute_query(sql_query)
+        redshift_time = time.time() - redshift_start
         
         # Extract columns from first row if results exist
+        processing_start = time.time()
         columns = list(results[0].keys()) if results else []
+        processing_time = time.time() - processing_start
         
-        # Return all results - no truncation
-        original_count = len(results)
+        total_time = time.time() - lambda_start
         
-        logger.info(f"Query executed successfully, returned {len(results)} rows")
+        logger.info(
+            "[PERF] QueryExec Lambda complete - rows=%d, columns=%d, redshift_time=%.3fs, "
+            "processing_time=%.3fs, total_time=%.3fs",
+            len(results), len(columns), redshift_time, processing_time, total_time
+        )
         
         return {
             "status": "SUCCESS",
