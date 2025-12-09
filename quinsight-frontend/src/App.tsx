@@ -1707,7 +1707,7 @@ export default function App() {
 
                 <div className="mt-8 pt-4 border-t border-border/30 relative z-10">
                   <p className="text-center text-xs text-muted-foreground/50">
-                    Underlying data as of December 15, 2024 • Last refresh: 2 hours ago
+                    Underlying data as of [DATE] • Last refresh: [TIME]
                   </p>
                 </div>
 
