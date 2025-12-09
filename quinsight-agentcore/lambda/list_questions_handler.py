@@ -281,7 +281,9 @@ def _get_questions_for_role(active_role: str) -> List[Dict[str, str]]:
                 business_unit = item.get("business_unit")  # If your schema has this
                 
                 # Filter by role if business_unit attribute exists
-                # If not, return all questions (you may need to add this attribute)
+                # Strip whitespace to handle any trailing newlines or spaces
+                if business_unit:
+                    business_unit = str(business_unit).strip()
                 if business_unit and business_unit != active_role:
                     continue
                 

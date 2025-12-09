@@ -24,6 +24,7 @@ sample_faqs = [
     {
         'question_id': 'faq_001',
         'question_text': 'Revenue this month',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
 WITH recent_month AS (
     SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month
@@ -44,6 +45,7 @@ ORDER BY 1;
     {
         'question_id': 'faq_002',
         'question_text': 'Revenue last month',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
         WITH last_month AS (
     SELECT DATE_TRUNC('month', DATEADD(month, -1, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as last_month
@@ -62,6 +64,7 @@ ORDER BY 1;
     {
         'question_id': 'faq_003',
         'question_text': 'Revenue this week',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
         WITH recent_date AS (
     SELECT DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_week
@@ -79,6 +82,7 @@ ORDER BY 1;
     {
         'question_id': 'faq_004',
         'question_text': 'Revenue past 4 weeks',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
         WITH date_range AS (
     SELECT 
@@ -100,6 +104,7 @@ ORDER BY 1;
     {
         'question_id': 'faq_005',
         'question_text': 'Revenue past 3 months',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
         WITH last_3_months AS (
     SELECT DATE_TRUNC('month', DATEADD(month, -3, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as start_date
@@ -118,6 +123,7 @@ ORDER BY 1;
     {
         'question_id': 'faq_006',
         'question_text': 'Show inquiries, revenue and RPI for past 13 months',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
         WITH date_range AS (
     SELECT 
@@ -141,6 +147,7 @@ ORDER BY 1;
     {
         'question_id': 'faq_007',
         'question_text': 'Top 5 clients by Revenue (last 3 months)',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
 WITH date_range AS (
     SELECT 
@@ -169,6 +176,7 @@ LIMIT 5;
     {
         'question_id': 'faq_008',
         'question_text': 'Top 5 publishers by Media Margin$',
+        'business_unit': 'Personal Loans',
         'sql_query': '''
         WITH date_range AS (
     SELECT 
@@ -192,6 +200,57 @@ LIMIT 5;
         '''
     },
 ]
+def update_existing_rows():
+    """Update existing rows to add 'business_unit' column if missing."""
+    print("Updating existing rows to add 'business_unit' column...")
+    print(f"Table: {table.table_name}")
+    print("")
+    
+    updated_count = 0
+    skipped_count = 0
+    
+    try:
+        # Scan all items in the table
+        response = table.scan()
+        items = response.get('Items', [])
+        
+        while True:
+            for item in items:
+                question_id = item.get('question_id')
+                
+                # Check if business_unit already exists
+                if 'business_unit' in item:
+                    print(f"[SKIP] {question_id} already has business_unit: {item.get('business_unit')}")
+                    skipped_count += 1
+                    continue
+                
+                # Update item to add business_unit
+                try:
+                    table.update_item(
+                        Key={'question_id': question_id},
+                        UpdateExpression='SET business_unit = :bu',
+                        ExpressionAttributeValues={':bu': 'Personal Loans'}
+                    )
+                    print(f"[UPDATE] {question_id} - Added business_unit: Personal Loans")
+                    updated_count += 1
+                except Exception as e:
+                    print(f"[ERROR] Error updating {question_id}: {str(e)}")
+            
+            # Check if there are more items to scan
+            if 'LastEvaluatedKey' in response:
+                response = table.scan(ExclusiveStartKey=response['LastEvaluatedKey'])
+                items = response.get('Items', [])
+            else:
+                break
+        
+        print("")
+        print(f"[SUCCESS] Update complete!")
+        print(f"  Updated: {updated_count} rows")
+        print(f"  Skipped: {skipped_count} rows (already had business_unit)")
+        
+    except Exception as e:
+        print(f"[ERROR] Error scanning table: {str(e)}")
+
 def seed_table():
     """Seed DynamoDB table with sample FAQ questions."""
     print("Seeding DynamoDB table with sample FAQ questions...")
@@ -210,5 +269,11 @@ def seed_table():
     print(f"Total FAQs: {len(sample_faqs)}")
 
 if __name__ == '__main__':
+    # First, update existing rows to add business_unit column
+    update_existing_rows()
+    print("")
+    print("=" * 80)
+    print("")
+    # Then seed new items (or update existing ones)
     seed_table()
 

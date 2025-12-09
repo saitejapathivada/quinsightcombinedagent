@@ -16,6 +16,8 @@ from pathlib import Path
 
 # Default values (can be overridden via command line)
 DEFAULT_API_ENDPOINT = "https://f4q273rej2.execute-api.us-west-2.amazonaws.com/prod"
+DEFAULT_TOKEN = None  # Must be provided via command line
+DEFAULT_ACTIVE_ROLE = "Personal Loans"  # Default role to test
 
 
 def test_with_token(api_endpoint, token, active_role):
@@ -123,6 +125,17 @@ def main():
     api_endpoint = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_API_ENDPOINT
     token = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_TOKEN
     active_role = sys.argv[3] if len(sys.argv) > 3 else DEFAULT_ACTIVE_ROLE
+    
+    # Validate token is provided
+    if not token:
+        print("=" * 80)
+        print("ERROR: Token is required")
+        print("=" * 80)
+        print("\nUsage:")
+        print("  python scripts/test_api_questions.py <api-endpoint> <token> <activeRole>")
+        print("\nExample:")
+        print("  python scripts/test_api_questions.py https://api.example.com/prod <token> 'Personal Loans'")
+        return 1
     
     # Remove trailing slash from endpoint
     api_endpoint = api_endpoint.rstrip('/')
