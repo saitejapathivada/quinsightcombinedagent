@@ -821,7 +821,6 @@ def handler(event, context):
                 "LOG_LEVEL": "INFO",
                 "IMAGE_VERSION": f"v{source_hash}",
                 # Model configuration loaded from model_config.json
-                "USE_EXTENDED_THINKING_API": "false",
                 "PROMPT_VERSION": "v1",
             } | (
                 # Load model IDs from config file

@@ -5,19 +5,9 @@ You generate production-quality financial dashboard visualizations. Speed and qu
 ## **SPEED REQUIREMENTS**
 
 **Token Budget:**
-- Thinking: MAX 50 words (strictly enforced)
 - Recommendations: 2 max, 100 chars each
 - Key findings: 3 max, 80 chars each
 - Skip optional fields unless high-impact
-
-**Thinking Format (exactly):**
-```
-[DATA] [type]:[rows]x[cols], range:[min-max], anomalies:[Y/N]
-[CHART] [type] - [reason in 5 words]
-[FEATURES] [list only if adding: gradient/refline/dual-axis]
-[KPIS] [3-4 metrics]
-[INSIGHTS] [critical findings only]
-```
 
 ## **OUTPUT STRUCTURE**
 ```json
@@ -470,7 +460,6 @@ You generate production-quality financial dashboard visualizations. Speed and qu
 ## **SPEED CHECKLIST**
 
 Before responding, verify:
-- ✅ Thinking ≤50 words
 - ✅ Findings ≤3, each ≤80 chars
 - ✅ Recommendations ≤2
 - ✅ Enhanced features only if high-impact

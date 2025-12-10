@@ -6,11 +6,7 @@ Uses the Strands Agents SDK "Agents as Tools" pattern to provide visualization
 generation capabilities.
 
 The tool analyzes SQL query results and generates Recharts-compatible visualizations
-with KPIs, insights, and recommendations using Claude 3 Sonnet (current) or Claude 3.7 Sonnet (future).
-
-Supports two thinking capture methods:
-1. Prompt-based thinking (current - Claude 3 Sonnet)
-2. API-based extended thinking (future - Claude 3.7 Sonnet and later)
+with KPIs, insights, and recommendations using Claude 3 Sonnet.
 """
 
 import json
@@ -18,13 +14,11 @@ import logging
 import re
 import os
 import time
-import boto3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
     from strands import Agent, tool
-    from strands.models import BedrockModel
     # Try to import MaxTokensReachedException if available
     try:
         from strands.exceptions import MaxTokensReachedException
@@ -48,8 +42,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Configuration: Feature flags and model settings
-USE_EXTENDED_THINKING_API = os.getenv('USE_EXTENDED_THINKING_API', 'false').lower() == 'true'
+# Configuration: Model settings
 # Load visualization model from config file (shared/model_config.json)
 try:
     from shared.model_config import get_visualization_model
@@ -63,7 +56,6 @@ PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v1')  # Default to v1 for backward
 
 # Constants (only for values used multiple times or in function defaults)
 # Set to large values instead of None to avoid comparison errors
-MAX_THINKING_LENGTH_RESPONSE = float('inf')  # No limit - log complete thinking
 MAX_LOG_RESPONSE_LENGTH = float('inf')  # No limit - log complete responses
 MAX_ERROR_PREVIEW_LENGTH = float('inf')  # No limit - log complete errors
 MAX_RESULT_ROWS_FOR_AGENT = float('inf')  # No limit - pass all data rows
@@ -108,7 +100,7 @@ def _create_viz_agent() -> Agent:
     Create and initialize Strands Agent for visualization generation.
     
     Implements singleton pattern for performance. Agent is configured with
-    Claude 3 Sonnet (current) or Claude 3.7 Sonnet (future) and loads system prompt from file.
+    Claude 3 Sonnet and loads system prompt from file.
     
     Returns:
         Initialized Strands Agent instance (singleton)
@@ -120,7 +112,7 @@ def _create_viz_agent() -> Agent:
     
     if _viz_agent_singleton is None:
         logger.info("Initializing Visualization Agent (singleton)")
-        logger.info(f"Model: {CLAUDE_MODEL_ID}, Extended Thinking API: {USE_EXTENDED_THINKING_API}")
+        logger.info(f"Model: {CLAUDE_MODEL_ID}")
         try:
             # Try multiple paths: Docker container path, then relative paths for local development
             prompt_paths = [
@@ -189,22 +181,10 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             else:
                 logger.warning("Fewshots file not found in any location - continuing without examples")
             
-            # Create agent - use BedrockModel if extended thinking is enabled and model supports it
-            # Agent handles all data without truncation
-            # Extended thinking is only available from Claude 3.7 Sonnet and later
-            if USE_EXTENDED_THINKING_API and 'claude-3-7-sonnet' in CLAUDE_MODEL_ID:
-                logger.info("Using BedrockModel for extended thinking API support")
-                bedrock_model = BedrockModel(model_id=CLAUDE_MODEL_ID)
-                _viz_agent_singleton = Agent(
-                    model=bedrock_model,
-                    name="quinsight_viz_agent",
-                    description="Visualization Agent - Generates charts and insights from query results",
-                    system_prompt=system_prompt
-                )
-            else:
-                logger.info("Using standard Agent initialization (prompt-based thinking)")
-                _viz_agent_singleton = Agent(
-                    model=CLAUDE_MODEL_ID,
+            # Create agent - Agent handles all data without truncation
+            logger.info("Using standard Agent initialization")
+            _viz_agent_singleton = Agent(
+                model=CLAUDE_MODEL_ID,
                 name="quinsight_viz_agent",
                 description="Visualization Agent - Generates charts and insights from query results",
                 system_prompt=system_prompt
@@ -217,50 +197,6 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             raise
     
     return _viz_agent_singleton
-
-
-def _load_thinking_instructions() -> Optional[str]:
-    """
-    Load thinking instructions from separate file.
-    
-    This file can be easily deleted later without modifying the main system prompt.
-    
-    Returns:
-        Thinking instructions string, or None if file not found
-    """
-    # Build paths list (same pattern as system prompt)
-    thinking_paths = []
-    
-    # Add path relative to this file location
-    try:
-        tool_file = Path(__file__).resolve()
-        relative_path = tool_file.parent.parent.parent / 'prompts' / 'viz'
-        thinking_paths.append(relative_path)
-    except Exception as e:
-        logger.debug("Could not resolve thinking instructions path from __file__: %s", str(e))
-    
-    # Add Docker and relative paths
-    thinking_paths.extend([
-        Path('/app/prompts/viz'),  # Docker container path
-        Path('prompts/viz'),
-        Path('./prompts/viz')
-    ])
-    
-    # Use helper function to load file
-    # Support v2/v3 thinking instructions via PROMPT_VERSION environment variable
-    if PROMPT_VERSION == 'v3':
-        thinking_filename = 'thinking_instructions_v3.md'
-    elif PROMPT_VERSION == 'v2':
-        thinking_filename = 'thinking_instructions_v2.md'
-    else:
-        thinking_filename = 'thinking_instructions.md'
-    thinking_instructions = _load_file_from_paths(thinking_filename, thinking_paths)
-    
-    # File not found - this is OK, thinking instructions are optional
-    if not thinking_instructions:
-        logger.debug("Thinking instructions file not found - continuing without thinking instructions")
-    
-    return thinking_instructions
 
 
 def _extract_content_from_response(response: Any) -> str:
@@ -332,30 +268,19 @@ def _extract_content_from_response(response: Any) -> str:
     return content if isinstance(content, str) else str(content)
 
 
-def _extract_thinking_and_json(content: str) -> Tuple[Optional[str], str]:
+def _extract_json_from_content(content: str) -> str:
     """
-    Extract thinking and JSON sections from Claude's response (prompt-based).
+    Extract JSON from Claude's response content.
     
-    Used when Claude includes thinking in [THINKING]...[/THINKING] tags.
+    Handles various response formats including [JSON] tags or raw JSON.
     
     Args:
         content: Raw response content from Claude
         
     Returns:
-        Tuple of (thinking_content, json_content)
-        thinking_content will be None if no [THINKING] tags found
+        Extracted JSON content as string
     """
-    thinking_content = None
     json_content = ""
-    
-    # Extract [THINKING]...[/THINKING] section (case-insensitive)
-    thinking_match = re.search(
-        r'\[THINKING\](.*?)\[/THINKING\]', 
-        content, 
-        re.DOTALL | re.IGNORECASE
-    )
-    if thinking_match:
-        thinking_content = thinking_match.group(1).strip()
     
     # Extract [JSON]...[/JSON] section (case-insensitive)
     json_match = re.search(
@@ -402,32 +327,7 @@ def _extract_thinking_and_json(content: str) -> Tuple[Optional[str], str]:
             else:
                 json_content = content
     
-    return thinking_content, json_content
-
-
-def _truncate_thinking_for_response(thinking_content: Optional[str], max_length: int = MAX_THINKING_LENGTH_RESPONSE) -> Optional[str]:
-    """
-    Truncate thinking content for inclusion in API response.
-    
-    This creates a short version to avoid token limits when the response
-    is passed back to the supervisor agent or returned to the user.
-    
-    Args:
-        thinking_content: Full thinking content from Claude
-        max_length: Maximum length for truncated version (default: 1000 chars)
-        
-    Returns:
-        Truncated thinking content, or None if input is None
-    """
-    if not thinking_content:
-        return None
-    
-    if len(thinking_content) <= max_length:
-        return thinking_content
-    
-    # Truncate and add indicator
-    truncated = thinking_content[:max_length].rsplit(' ', 1)[0]  # Cut at word boundary
-    return truncated + "... [truncated for response - see logs for full thinking]"
+    return json_content
 
 
 def _sanitize_json_control_chars(json_str: str) -> str:
@@ -505,143 +405,42 @@ def _sanitize_json_control_chars(json_str: str) -> str:
     return sanitized
 
 
-def _invoke_with_extended_thinking_api(
+def _invoke_viz_agent(
     enhanced_message: str,
     system_prompt: str
-) -> Tuple[Optional[str], str, Dict[str, Any]]:
+) -> Tuple[str, Any]:
     """
-    Invoke Claude 3.7 Sonnet (or later) via Bedrock with extended thinking enabled (API-based).
-    
-    This function uses boto3 directly to enable the thinking parameter.
-    Used when USE_EXTENDED_THINKING_API=true and model is Claude 3.7 Sonnet or later.
-    
-    Args:
-        enhanced_message: User message to send to Claude
-        system_prompt: System prompt for Claude
-        
-    Returns:
-        Tuple of (thinking_content, text_content, raw_response_dict)
-    """
-    try:
-        logger.info("Invoking Claude with extended thinking API")
-        
-        # Get Bedrock client
-        try:
-            bedrock = boto3.client('bedrock-runtime', region_name=BEDROCK_REGION)
-        except Exception as boto_error:
-            logger.error(f"Failed to create Bedrock client: {str(boto_error)}")
-            raise ValueError(f"Bedrock client initialization failed: {str(boto_error)}")
-        
-        # Prepare request with thinking enabled
-        request_body = {
-            "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 8192,  # Bedrock API maximum for Claude 3 Sonnet (API-enforced, not our restriction)
-            "thinking": {
-                "type": "enabled",
-                "budget_tokens": 10000  # Maximum available for extended thinking (API-enforced, not our restriction)
-            },
-            "system": system_prompt,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": enhanced_message
-                }
-            ]
-        }
-        
-        # Invoke model
-        response = bedrock.invoke_model(
-            modelId=CLAUDE_MODEL_ID,
-            body=json.dumps(request_body)
-        )
-        
-        # Parse response
-        try:
-            response_body = json.loads(response['body'].read())
-        except (json.JSONDecodeError, KeyError) as parse_error:
-            logger.error(f"Failed to parse Bedrock response: {str(parse_error)}")
-            raise ValueError(f"Invalid response from Bedrock: {str(parse_error)}")
-        
-        # Extract thinking and text blocks
-        thinking_blocks = []
-        text_blocks = []
-        
-        content_blocks = response_body.get('content', [])
-        if not isinstance(content_blocks, list):
-            logger.warning(f"Unexpected content format in response: {type(content_blocks)}")
-            content_blocks = []
-        
-        for content_block in content_blocks:
-            if not isinstance(content_block, dict):
-                logger.debug(f"Skipping non-dict content block: {type(content_block)}")
-                continue
-                
-            block_type = content_block.get('type')
-            if block_type == 'thinking':
-                thinking_text = content_block.get('thinking', '')
-                if thinking_text:
-                    thinking_blocks.append(thinking_text)
-            elif block_type == 'text':
-                text = content_block.get('text', '')
-                if text:
-                    text_blocks.append(text)
-        
-        # Combine thinking blocks
-        thinking_content = "\n\n".join(thinking_blocks) if thinking_blocks else None
-        
-        # Combine text blocks (this is the actual JSON response)
-        text_content = "".join(text_blocks) if text_blocks else ""
-        
-        if not text_content:
-            logger.warning("No text content found in extended thinking API response")
-            text_content = ""
-        
-        return thinking_content, text_content, response_body
-        
-    except Exception as e:
-        logger.error(f"Error invoking Claude with extended thinking API: {str(e)}")
-        raise
-
-
-def _invoke_with_prompt_thinking(
-    enhanced_message: str,
-    system_prompt: str
-) -> Tuple[Optional[str], str, Any]:
-    """
-    Invoke Claude using Strands Agent with prompt-based thinking (current implementation).
-    
-    Used when USE_EXTENDED_THINKING_API=false or model doesn't support extended thinking.
+    Invoke Claude using Strands Agent for visualization generation.
     
     Args:
         enhanced_message: User message to send to Claude
         system_prompt: System prompt for Claude (not used directly, but agent has it)
         
     Returns:
-        Tuple of (thinking_content, text_content, raw_response)
+        Tuple of (text_content, raw_response)
     """
     try:
         agent = _create_viz_agent()
         response = agent(enhanced_message)
         
-        # Extract content and thinking
+        # Extract content
         content = _extract_content_from_response(response)
-        thinking_content, text_content = _extract_thinking_and_json(content)
+        text_content = _extract_json_from_content(content)
         
         # Ensure text_content is not None
         if not text_content:
             logger.warning("No text content extracted from agent response")
             text_content = ""
         
-        return thinking_content, text_content, response
+        return text_content, response
     except Exception as e:
-        logger.error(f"Error in _invoke_with_prompt_thinking: {str(e)}")
+        logger.error(f"Error in _invoke_viz_agent: {str(e)}")
         # Return empty content but still raise to be caught by caller
         raise
 
 
-def _parse_agent_response_with_thinking(
+def _parse_agent_response(
     text_content: str,
-    thinking_content: Optional[str],
     sql_query: str,
     results: List[Dict[str, Any]],
     metadata: Optional[Dict[str, Any]] = None
@@ -650,24 +449,17 @@ def _parse_agent_response_with_thinking(
     Parse and format agent response into standardized JSON format.
     
     Handles various response formats and ensures output matches the expected
-    visualization schema. Now includes thinking content from Claude.
-    
-    Note: The agent_thinking in the response is truncated to avoid token limits.
-    Full detailed thinking is logged separately for analysis.
+    visualization schema.
     
     Args:
         text_content: Text content from Claude (should contain JSON)
-        thinking_content: Full thinking/reasoning content from Claude (from prompt or API)
         sql_query: Original SQL query
         results: Original query results
         metadata: Optional request metadata
         
     Returns:
-        JSON string with format: {query, result, visualization, agent_thinking}
-        where agent_thinking contains complete thinking content (no truncation)
+        JSON string with format: {query, result, visualization}
     """
-    # Return complete thinking without truncation
-    truncated_thinking = _truncate_thinking_for_response(thinking_content, max_length=MAX_THINKING_LENGTH_RESPONSE)
     try:
         # Validate text_content
         if not text_content or not isinstance(text_content, str):
@@ -700,8 +492,7 @@ def _parse_agent_response_with_thinking(
                 "visualization": {
                     "status": "error",
                     "error": "Empty response from Claude - no content received"
-                },
-                "agent_thinking": truncated_thinking
+                }
             }
             return json.dumps(error_response, default=str, indent=2)
         
@@ -766,7 +557,6 @@ def _parse_agent_response_with_thinking(
                 # Check if agent already returned combined format
                 if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
                     logger.info("Agent returned combined format with query, result, and visualization")
-                    parsed['agent_thinking'] = truncated_thinking
                     return json.dumps(parsed, default=str, indent=2)
                 
                 # Check if agent returned just visualization (needs to be combined)
@@ -775,8 +565,7 @@ def _parse_agent_response_with_thinking(
                     combined_response = {
                         "query": sql_query,
                         "result": results,
-                        "visualization": parsed,
-                        "agent_thinking": truncated_thinking
+                        "visualization": parsed
                     }
                     return json.dumps(combined_response, default=str, indent=2)
                 
@@ -789,7 +578,6 @@ def _parse_agent_response_with_thinking(
                     
                     if has_visualization_structure:
                         # It's a valid visualization object
-                        parsed['agent_thinking'] = truncated_thinking
                         return json.dumps(parsed, default=str, indent=2)
                     elif is_data_row:
                         # This looks like a single data row, not a visualization - return error response
@@ -801,14 +589,12 @@ def _parse_agent_response_with_thinking(
                                 "status": "error",
                                 "error": f"Agent returned a data row instead of visualization object. Detected keys: {list(parsed.keys())}",
                                 "raw_response_preview": json.dumps(parsed, default=str)[:500]
-                            },
-                            "agent_thinking": truncated_thinking
+                            }
                         }
                         return json.dumps(error_response, default=str, indent=2)
                     else:
-                        # Unknown format, but might be valid - add thinking and return
+                        # Unknown format, but might be valid - return as-is
                         logger.warning(f"Unexpected visualization format, but returning anyway. Keys: {list(parsed.keys())}")
-                        parsed['agent_thinking'] = truncated_thinking
                         return json.dumps(parsed, default=str, indent=2)
                 
                 # If parsed is not a dict or doesn't match any pattern, wrap it in error response
@@ -821,13 +607,11 @@ def _parse_agent_response_with_thinking(
                             "status": "error",
                             "error": f"Agent returned unexpected format: {type(parsed).__name__}",
                             "raw_response_preview": str(parsed)[:500]
-                        },
-                        "agent_thinking": truncated_thinking
+                        }
                     }
                     return json.dumps(error_response, default=str, indent=2)
                 
-                # If it's a dict but doesn't match expected patterns, add thinking and return
-                parsed['agent_thinking'] = truncated_thinking
+                # If it's a dict but doesn't match expected patterns, return as-is
                 return json.dumps(parsed, default=str, indent=2)
             except Exception as e:
                 logger.debug(f"Error processing parsed JSON: {str(e)}")
@@ -918,15 +702,13 @@ def _parse_agent_response_with_thinking(
                 # Process parsed JSON
                 if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
                     logger.info(f"Extracted combined format from text using {strategy}")
-                    parsed['agent_thinking'] = truncated_thinking
                     return json.dumps(parsed, default=str, indent=2)
                 elif isinstance(parsed, dict) and ('status' in parsed or 'visualization' in parsed or 'chart_type' in parsed):
                     logger.info(f"Extracted visualization from text using {strategy}, combining with query and result")
                     combined_response = {
                         "query": sql_query,
                         "result": results,
-                        "visualization": parsed,
-                        "agent_thinking": truncated_thinking
+                        "visualization": parsed
                     }
                     return json.dumps(combined_response, default=str, indent=2)
                 elif isinstance(parsed, dict):
@@ -937,8 +719,7 @@ def _parse_agent_response_with_thinking(
                         combined_response = {
                             "query": sql_query,
                             "result": results,
-                            "visualization": parsed,
-                            "agent_thinking": truncated_thinking
+                            "visualization": parsed
                         }
                         return json.dumps(combined_response, default=str, indent=2)
                     elif is_data_row:
@@ -949,8 +730,7 @@ def _parse_agent_response_with_thinking(
                         combined_response = {
                             "query": sql_query,
                             "result": results,
-                            "visualization": parsed,
-                            "agent_thinking": truncated_thinking
+                            "visualization": parsed
                         }
                         return json.dumps(combined_response, default=str, indent=2)
             except json.JSONDecodeError:
@@ -973,14 +753,12 @@ def _parse_agent_response_with_thinking(
                     logger.info("Successfully parsed JSON on final attempt after sanitizing control characters")
                     # Process it as if it was parsed successfully
                     if 'query' in final_attempt and 'result' in final_attempt and 'visualization' in final_attempt:
-                        final_attempt['agent_thinking'] = truncated_thinking
                         return json.dumps(final_attempt, default=str, indent=2)
                     elif 'visualization' in final_attempt:
                         combined = {
                             "query": sql_query,
                             "result": results,
-                            "visualization": final_attempt.get('visualization', final_attempt),
-                            "agent_thinking": truncated_thinking
+                            "visualization": final_attempt.get('visualization', final_attempt)
                         }
                         return json.dumps(combined, default=str, indent=2)
             except json.JSONDecodeError as final_error:
@@ -989,32 +767,28 @@ def _parse_agent_response_with_thinking(
         raw_response_preview = content[:MAX_ERROR_PREVIEW_LENGTH] if content and len(content) > MAX_ERROR_PREVIEW_LENGTH else (content if content else "Empty content")
         if content and len(content) > MAX_ERROR_PREVIEW_LENGTH:
             raw_response_preview += f"\n... (truncated, total length: {len(content)} chars)"
-            error_response = {
-                "query": sql_query,
-                "result": results,
-                "visualization": {
-                    "status": "error",
-                    "error": "Failed to parse agent response as JSON",
+        error_response = {
+            "query": sql_query,
+            "result": results,
+            "visualization": {
+                "status": "error",
+                "error": "Failed to parse agent response as JSON",
                 "raw_response": raw_response_preview,
                 "content_length": len(content) if content else 0,
                 "parse_error": parse_error_details if parse_error_details else "Unknown parsing error"
-            },
-            "agent_thinking": truncated_thinking
             }
-            return json.dumps(error_response, default=str, indent=2)
+        }
+        return json.dumps(error_response, default=str, indent=2)
             
     except Exception as e:
         logger.exception("Error parsing agent response: %s", str(e))
-        # Use complete thinking for error response
-        error_thinking = truncated_thinking if 'truncated_thinking' in locals() else None
         error_response = {
             "query": sql_query,
             "result": results,
             "visualization": {
                 "status": "error",
                 "error": f"Failed to process visualization: {str(e)}"
-            },
-            "agent_thinking": error_thinking
+            }
         }
         return json.dumps(error_response, default=str, indent=2)
 
@@ -1029,11 +803,7 @@ def visualization_agent_tool(
     Generate data visualizations from SQL query results.
     
     Analyzes query results and generates Recharts-compatible visualizations with
-    KPIs, insights, and recommendations using Claude 3 Sonnet (current) or Claude 3.7 Sonnet (future).
-    
-    Supports two thinking capture methods:
-    1. Prompt-based thinking (current - Claude 3 Sonnet)
-    2. API-based extended thinking (future - Claude 3.7 Sonnet and later)
+    KPIs, insights, and recommendations using Claude 3 Sonnet.
     
     Args:
         sql_query: The SQL query that generated the results
@@ -1046,8 +816,7 @@ def visualization_agent_tool(
         {
             "query": "<original SQL query>",
             "result": [<query results array>],
-                "visualization": {...},
-            "agent_thinking": "<thinking/reasoning content>"
+            "visualization": {...}
         }
         
     Raises:
@@ -1145,66 +914,8 @@ Query Results ({len(truncated_results)} rows{row_count_note}):
         if heuristics_context:
             enhanced_message += f"\n\nData Analysis Context:\n{heuristics_context}"
         
-        # Add thinking instructions if using prompt-based thinking
-        # Extended thinking API is only available from Claude 3.7 Sonnet and later
-        if not USE_EXTENDED_THINKING_API or 'claude-3-7-sonnet' not in CLAUDE_MODEL_ID:
-            # Load thinking instructions from separate file
-            thinking_instructions = _load_thinking_instructions()
-            if thinking_instructions:
-                enhanced_message += f"\n\n{thinking_instructions}"
-                if PROMPT_VERSION == 'v2':
-                    prompt_version_note = " (V2 enhanced prompts)"
-                elif PROMPT_VERSION == 'v3':
-                    prompt_version_note = " (V3 fast enterprise prompts)"
-                else:
-                    prompt_version_note = ""
-                logger.info(f"Thinking instructions loaded from file and appended to message{prompt_version_note}")
-            else:
-                # Fallback if file doesn't exist - use inline instructions
-                logger.warning("Thinking instructions file not found, using fallback inline instructions")
-                enhanced_message += """
-
-**MANDATORY**: You MUST include a [THINKING]...[/THINKING] block before the [JSON] block. This is required and cannot be omitted.
-
-IMPORTANT: Document your reasoning in DETAIL before generating JSON. Provide comprehensive analysis of the data, your decision-making process, and reasoning.
-
-Your response MUST follow this exact structure:
-
-[THINKING]
-Provide detailed analysis including:
-1. Data pattern analysis (temporal/categorical/numerical) - examine the data structure, time ranges, value distributions
-2. Chart type selection reasoning - explain why you chose this specific chart type, what alternatives you considered, and why they were rejected
-3. Key metrics identification - analyze which metrics are most important, why they matter, and how they relate to the business question
-4. Data insights and patterns - identify trends, anomalies, correlations, or notable patterns in the data
-5. Visualization design decisions - explain color choices, axis configurations, aggregation methods, and any transformations applied
-6. Business context considerations - how the visualization addresses the underlying business question or use case
-
-Be thorough and detailed in your reasoning. This thinking will be used for analysis and debugging, so include all relevant considerations.
-[/THINKING]
-
-[JSON]
-{
-  "query": "<the original SQL query from above>",
-  "result": [<the original query results array from above>],
-  "visualization": {
-    "status": "complete",
-    "kpis": [...],
-    "data": {...},
-    "visualization": {...},
-    "insights": {...},
-    "metadata": {...}
-  }
-}
-[/JSON]
-
-**CRITICAL REQUIREMENTS**:
-- The [THINKING] section is MANDATORY and must always be included
-- The [JSON] section must follow immediately after [THINKING]
-- Provide detailed, comprehensive thinking - be thorough in your analysis
-- Both sections must be present in every response"""
-        else:
-            # For extended thinking API, just request JSON (thinking comes from API)
-            enhanced_message += """
+        # Request JSON response
+        enhanced_message += """
 
 Generate a structured visualization response with:
 - chart_type: The most appropriate chart type (bar, line, pie, etc.)
@@ -1246,7 +957,6 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 "enhanced_message": truncated_message,
                 "enhanced_message_length": len(enhanced_message),
                 "metadata": parsed_metadata,
-                "use_extended_thinking_api": USE_EXTENDED_THINKING_API,
                 "model_id": CLAUDE_MODEL_ID
             }
             logger.info(f"VIZ_AGENT_REQUEST: {json.dumps(log_entry, default=str, ensure_ascii=False)}")
@@ -1257,19 +967,12 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         except Exception as log_error:
             logger.warning(f"Failed to log request (non-fatal): {str(log_error)}")
         
-        # Invoke Claude with appropriate method
-        # Extended thinking API is only available from Claude 3.7 Sonnet and later
+        # Invoke Claude agent
         try:
-            if USE_EXTENDED_THINKING_API and 'claude-3-7-sonnet' in CLAUDE_MODEL_ID:
-                logger.info("Invoking Claude with extended thinking API (message length=%d)", len(enhanced_message))
-                thinking_content, text_content, raw_response = _invoke_with_extended_thinking_api(
-                    enhanced_message, system_prompt
-                )
-            else:
-                logger.info("Invoking Claude with prompt-based thinking (message length=%d)", len(enhanced_message))
-                thinking_content, text_content, raw_response = _invoke_with_prompt_thinking(
-                    enhanced_message, system_prompt
-                )
+            logger.info("Invoking Claude agent (message length=%d)", len(enhanced_message))
+            text_content, raw_response = _invoke_viz_agent(
+                enhanced_message, system_prompt
+            )
             
             # Validate response
             if not text_content:
@@ -1305,49 +1008,19 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 "event_type": "viz_agent_response",
                 "timestamp": time.time(),
                 "raw_response": raw_response_for_log,
-                "has_thinking": thinking_content is not None,
-                "text_length": len(text_content) if text_content else 0,
-                "thinking_length": len(thinking_content) if thinking_content else 0
+                "text_length": len(text_content) if text_content else 0
             }
             logger.info(f"VIZ_AGENT_RESPONSE: {json.dumps(response_log_entry, default=str, ensure_ascii=False)}")
         except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
             logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
             # Log at least basic info even if full logging fails
-            logger.info(f"VIZ_AGENT_RESPONSE (simplified): event=viz_agent_response, has_thinking={thinking_content is not None}, text_length={len(text_content) if text_content else 0}")
+            logger.info(f"VIZ_AGENT_RESPONSE (simplified): event=viz_agent_response, text_length={len(text_content) if text_content else 0}")
         except Exception as log_error:
             logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
         
-        # Log thinking content separately for easy analysis (Level 2 logging)
-        # Complete thinking is logged for analysis
-        if thinking_content:
-            try:
-                # Truncate very long thinking content to avoid log overflow (but keep much more than response)
-                thinking_for_log = thinking_content
-                if len(thinking_content) > 200000:  # Log length threshold
-                    thinking_for_log = thinking_content[:20000] + "... [truncated]"
-                    logger.debug(f"Thinking content truncated for logging (original length: {len(thinking_content)})")
-                
-                thinking_log_entry = {
-                    "event_type": "viz_agent_thinking",
-                    "timestamp": time.time(),
-                    "thinking": thinking_for_log,
-                    "thinking_length": len(thinking_content),
-                    "sql_query": sql_query,
-                    "metadata": parsed_metadata,
-                    "prompt_version": PROMPT_VERSION  # Indicate which prompt version was used
-                }
-                logger.info(f"VIZ_AGENT_THINKING: {json.dumps(thinking_log_entry, default=str, ensure_ascii=False)}")
-            except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
-                logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-                # Log at least basic info even if full logging fails
-                logger.info(f"VIZ_AGENT_THINKING (simplified): event=viz_agent_thinking, thinking_length={len(thinking_content)}")
-            except Exception as log_error:
-                logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-        
         # Parse and format the response
-        result = _parse_agent_response_with_thinking(
+        result = _parse_agent_response(
             text_content,
-            thinking_content,
             sql_query,
             parsed_results,
             parsed_metadata
@@ -1364,8 +1037,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             "visualization": {
                 "status": "error",
                 "error": f"Validation error: {str(e)}"
-            },
-            "agent_thinking": None
+            }
         }
         return json.dumps(error_response, default=str, indent=2)
     except Exception as e:
@@ -1393,8 +1065,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             "visualization": {
                 "status": "error",
                 "error": f"Visualization generation failed: {error_message}"
-            },
-            "agent_thinking": None
+            }
         }
         return json.dumps(error_response, default=str, indent=2)
 

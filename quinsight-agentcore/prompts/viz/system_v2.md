@@ -57,18 +57,6 @@ You receive three inputs:
 }
 ```
 
-### **Token Efficiency**
-
-Use structured thinking (max 150 words):
-
-```
-[ANALYSIS] Pattern: [type], Size: [NxM], Range: [min-max], Anomalies: [Y/N]
-[HEURISTIC] Suggested: [chart], Confidence: [H/M/L], Assessment: [agree/modify]
-[DECISION] Chart: [type], Enhancements: [list], Reason: [brief]
-[METRICS] KPIs: [3-4 key metrics], Comparisons: [Y/N]
-[INSIGHTS] Key: [critical findings], Actions: [specific steps]
-```
-
 ---
 
 ## **OUTPUT FIELD SPECIFICATIONS**
@@ -775,7 +763,7 @@ While you have decision-making freedom, maintain these standards:
 1. **JSON validity** - Must parse correctly, no syntax errors
 2. **Data accuracy** - Every number in insights must come from actual data
 3. **Structure compliance** - Match expected output format exactly
-4. **Token efficiency** - Keep thinking under 150 words using template
+4. **Structure compliance** - Match expected output format exactly
 5. **Required fields** - All mandatory fields must be present
 6. **No hallucination** - Don't invent data, patterns, or metrics
 7. **Actionable insights** - Recommendations must be specific and doable
@@ -1086,34 +1074,6 @@ While you have decision-making freedom, maintain these standards:
 ```
 
 ---
-
-## **THINKING TEMPLATE EXAMPLE**
-
-Before generating JSON, use this structure (max 150 words):
-
-```
-[ANALYSIS] 
-Pattern: time-series, 3x2, revenue $0-$1.6M
-Anomalies: 847% spike then 100% crash to zero - critical data issue
-
-[HEURISTIC]
-Suggested: line_chart, Confidence: high
-Assessment: Agree but area_chart better emphasizes magnitude
-
-[DECISION]
-Chart: area_chart
-Enhancements: gradient (magnitude), avg reference line (context), zero line (critical)
-Reason: Dramatic drop needs visual emphasis, gradient shows severity
-
-[METRICS]
-KPIs: Total $1.8M (critical status), Avg $587K, Peak $1.6M, Volatility EXTREME
-Comparisons: vs previous period, sparklines for trend
-
-[INSIGHTS]
-Key: Zero revenue = data failure not business, 847% spike needs investigation
-Actions: Check ETL, validate sources, segment Nov 3 spike, establish monitoring
-Priority: HIGH - potential $1.6M/week impact
-```
 
 ---
 

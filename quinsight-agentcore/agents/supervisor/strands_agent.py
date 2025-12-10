@@ -520,8 +520,7 @@ async def handler(payload: Dict[str, Any]):
                             viz_response = json.loads(viz_response_str)
                             
                             # Extract visualization object from response
-                            # The viz agent returns: {query, result, visualization, agent_thinking}
-                            # We extract visualization and query, but exclude agent_thinking from client response
+                            # The viz agent returns: {query, result, visualization}
                             viz_obj = viz_response.get("visualization", {}) or {}
                             
                             # Enrich visualization metadata with row counts
@@ -530,46 +529,13 @@ async def handler(payload: Dict[str, Any]):
                                 viz_metadata.setdefault("total_rows", row_count)
                                 viz_metadata.setdefault("visualization_rows", len(results))
                             
-                            # Extract agent_thinking for CloudWatch logging only
-                            # agent_thinking contains the agent's reasoning process but is not included
-                            # in the JSON response to clients (only logged for analysis)
-                            agent_thinking = viz_response.get("agent_thinking")
-                            
-                            # Build final response without agent_thinking field
+                            # Build final response
                             # Client receives: {query, data, visualization}
                             result = {
                                 "query": viz_response.get("query", sql_query),
                                 "data": results,
                                 "visualization": viz_obj
                             }
-                            
-                            # Log agent thinking content to CloudWatch for analysis and debugging
-                            # No truncation - log complete thinking for full transparency
-                            if agent_thinking:
-                                try:
-                                    # Log complete thinking content for analysis
-                                    thinking_for_log = agent_thinking
-                                    
-                                    # Create structured log entry for CloudWatch
-                                    # This enables easy filtering and analysis of agent reasoning patterns
-                                    thinking_log_entry = {
-                                        "event_type": "supervisor_received_thinking",
-                                        "timestamp": time.time(),
-                                        "request_id": request_id,
-                                        "question_id": question_id,
-                                        "thinking": thinking_for_log,
-                                        "thinking_length": len(agent_thinking)
-                                    }
-                                    logger.info(f"SUPERVISOR_RECEIVED_THINKING: {json.dumps(thinking_log_entry, default=str, ensure_ascii=False)}")
-                                except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
-                                    # Non-fatal logging error - continue with simplified log entry
-                                    logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-                                    # Log at least basic info even if full logging fails
-                                    logger.info(f"SUPERVISOR_RECEIVED_THINKING (simplified): event=supervisor_received_thinking, request_id={request_id}, thinking_length={len(agent_thinking) if agent_thinking else 0}")
-                                except Exception as log_error:
-                                    # Catch-all for any other logging errors
-                                    logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-                            # Note: agent_thinking is logged to CloudWatch but NOT included in JSON response to client
                         except (json.JSONDecodeError, ValueError, TypeError) as e:
                             logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
                             # Fallback to basic response
@@ -770,13 +736,8 @@ async def handler(payload: Dict[str, Any]):
                                                     viz_response = json.loads(viz_response_str)
                                                     
                                                     # Extract visualization object from response
-                                                    # Viz agent returns: {query, result, visualization, agent_thinking}
-                                                    # We extract visualization and query, exclude agent_thinking from client response
+                                                    # Viz agent returns: {query, result, visualization}
                                                     viz_obj = viz_response.get("visualization", {})
-                                                    
-                                                    # Extract agent_thinking for CloudWatch logging only
-                                                    # agent_thinking contains reasoning but is not included in JSON response
-                                                    agent_thinking = viz_response.get("agent_thinking")
                                                     
                                                     # Build final response with complete data
                                                     result = {
@@ -784,33 +745,6 @@ async def handler(payload: Dict[str, Any]):
                                                         "data": full_data,
                                                         "visualization": viz_obj
                                                     }
-                                                    
-                                                    # Log agent thinking content to CloudWatch for analysis
-                                                    # No truncation - log complete thinking for full transparency
-                                                    if agent_thinking:
-                                                        try:
-                                                            # Log complete thinking content for analysis
-                                                            thinking_for_log = agent_thinking
-                                                            
-                                                            # Create structured log entry for CloudWatch analysis
-                                                            # This enables easy filtering and analysis of agent reasoning patterns
-                                                            thinking_log_entry = {
-                                                                "event_type": "supervisor_received_thinking",
-                                                                "timestamp": time.time(),
-                                                                "request_id": request_id,
-                                                                "question": question,
-                                                                "thinking": thinking_for_log,
-                                                                "thinking_length": len(agent_thinking)
-                                                            }
-                                                            logger.info(f"SUPERVISOR_RECEIVED_THINKING: {json.dumps(thinking_log_entry, default=str, ensure_ascii=False)}")
-                                                        except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
-                                                            # Non-fatal logging error - continue with simplified log entry
-                                                            logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-                                                            logger.info(f"SUPERVISOR_RECEIVED_THINKING (simplified): event=supervisor_received_thinking, request_id={request_id}, thinking_length={len(agent_thinking) if agent_thinking else 0}")
-                                                        except Exception as log_error:
-                                                            # Catch-all for any other logging errors
-                                                            logger.warning(f"Failed to log thinking (non-fatal): {str(log_error)}")
-                                                    # Note: agent_thinking is logged to CloudWatch but NOT included in JSON response to client
                                                         
                                                 except (json.JSONDecodeError, ValueError, TypeError) as e:
                                                     logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
