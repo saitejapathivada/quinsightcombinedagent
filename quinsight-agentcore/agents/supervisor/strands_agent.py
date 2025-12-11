@@ -63,6 +63,7 @@ PERFORMANCE OPTIMIZATIONS:
 Version: 1.3.0 - Complete Non-FAQ Path Implementation
 """
 
+import sys
 from strands import Agent, tool
 from strands.models import BedrockModel
 import strands.telemetry.tracer as strands_tracer
@@ -75,6 +76,11 @@ import os
 import logging
 import time
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
+
+# Ensure project root is on PYTHONPATH (Docker/runtime safety)
+for _p in ("/app", "/app/observability"):
+    if _p not in sys.path:
+        sys.path.append(_p)
 
 # Disable Strands' internal OTEL exporter to prevent duplicate traces
 # Langfuse will be the single source of truth for observability
@@ -145,8 +151,14 @@ logger = logging.getLogger(__name__)
 logger.info("Supervisor Agent initializing")
 
 # Configure OTEL exporter for Langfuse and initialize client
+logger.info("=== Initializing Langfuse Client ===")
 configure_otel_for_langfuse()
 langfuse_client = get_langfuse_client()
+
+if langfuse_client:
+    logger.info("✅ Langfuse client initialized - detailed tracing enabled")
+else:
+    logger.warning("⚠️  Langfuse client not available - observability will be disabled")
 
 # Initialize BedrockAgentCoreApp - required entry point for AgentCore Runtime
 # This app handles HTTP request/response conversion and async streaming support
@@ -183,34 +195,49 @@ def get_lambda_client():
 @contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
     """
-    Safely create a Langfuse child span so we can build a hierarchy even if
-    Langfuse is disabled or throws errors.
+    Safely create a Langfuse child span using the Langfuse SDK.
+    
+    Uses parent.start_span() to create a properly nested span.
     """
-    if not parent_span:
+    if not parent_span or not hasattr(parent_span, 'start_span'):
         yield None
         return
 
+    child_span = None
     try:
-        if hasattr(parent_span, "start_observation"):
-            span = parent_span.start_observation(
-                name=name,
-                as_type=span_type,
-                **span_kwargs,
-            )
-        else:
-            span = parent_span.start_span(name=name, **span_kwargs)
-    except Exception as err:  # pragma: no cover - defensive
-        logger.warning("Failed to start child span %s: %s", name, err)
-        span = None
-
-    try:
-        yield span
+        # Extract kwargs
+        input_data = span_kwargs.get('input', {})
+        metadata = span_kwargs.get('metadata', {})
+        if not isinstance(metadata, dict):
+            metadata = {}
+        metadata['type'] = span_type
+        
+        # Create child span using parent.start_span() for proper nesting
+        child_span = parent_span.start_span(
+            name=name,
+            input=input_data,
+            metadata=metadata
+        )
+        
+        # Add helper attributes for further nesting
+        if hasattr(parent_span, 'trace_id'):
+            child_span.trace_id = parent_span.trace_id
+        if hasattr(parent_span, 'langfuse_client'):
+            child_span.langfuse_client = parent_span.langfuse_client
+        
+        logger.debug(f"Created child span: {name}, parent_id={getattr(parent_span, 'id', 'unknown')}")
+        yield child_span
+        
+    except Exception as err:
+        logger.warning(f"Failed to create child span {name}: {err}")
+        yield None
     finally:
-        if span:
+        # End the child span
+        if child_span and hasattr(child_span, 'end'):
             try:
-                span.end()
-            except Exception as err:  # pragma: no cover - defensive
-                logger.warning("Failed to end child span %s: %s", name, err)
+                child_span.end()
+            except Exception as end_err:
+                logger.warning(f"Failed to end child span {name}: {end_err}")
 
 
 def _record_reasoning_step(
@@ -223,17 +250,19 @@ def _record_reasoning_step(
     metadata: Optional[Dict[str, Any]] = None,
     span_type: str = "event",
 ) -> None:
-    """Lightweight helper to document what the supervisor is thinking."""
+    """Lightweight helper to document what the supervisor is thinking using OpenTelemetry."""
 
     if not parent_span:
         return
 
+    # Merge all input data
     payload_input: Dict[str, Any] = {}
     if reason:
         payload_input["reason"] = reason
     if inputs:
         payload_input.update(inputs)
 
+    # Use _child_span with OpenTelemetry
     with _child_span(
         parent_span,
         name,
@@ -244,7 +273,7 @@ def _record_reasoning_step(
         if thinking_span and outputs:
             try:
                 thinking_span.update(output=outputs)
-            except Exception as err:  # pragma: no cover - defensive
+            except Exception as err:
                 logger.warning("Failed to update reasoning span %s: %s", name, err)
 
 
@@ -496,41 +525,67 @@ logger.info("Supervisor Agent initialization complete")
 @contextmanager
 def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str):
     """
-    Context manager for Langfuse observation tracing.
+    Context manager for Langfuse span creation using the Langfuse SDK.
     
-    Creates a Langfuse observation if trace context is provided, otherwise no-op.
-    This enables distributed tracing across agent invocations.
+    Creates a root span directly with the given name. This creates the trace automatically.
+    Simple approach: one span = one trace entry.
     
     Args:
-        trace_id: Trace ID from caller (optional)
-        parent_obs_id: Parent observation ID from caller (optional)
-        name: Name for this observation
+        trace_id: Trace ID (auto-generated if not provided)
+        parent_obs_id: Parent observation ID from caller (optional, for nested traces)
+        name: Name for the root span (e.g., "Supervisor Agent")
         
     Yields:
-        None - context is established for duration of the block
+        Langfuse span object or None
     """
-    if langfuse_client and trace_id:
-        try:
-            # Use Langfuse context manager as per official docs
-            with langfuse_client.start_as_current_observation(
-                name=name,
-                trace_context={
-                    "trace_id": trace_id,
-                    "parent_observation_id": parent_obs_id
-                }
-            ):
-                logger.info(f"Started Langfuse observation: {name}, trace_id={trace_id}")
-                yield
-        except Exception as e:
-            logger.warning(f"Failed to create Langfuse observation: {e}, continuing without tracing")
-            yield
-    else:
-        # No trace context or client not available - proceed without tracing
+    if not langfuse_client or not trace_id:
+        # No client or trace_id - proceed without tracing
         if not langfuse_client:
-            logger.debug("Langfuse client not available, skipping observation")
-        elif not trace_id:
-            logger.debug("No trace_id provided, skipping observation")
-        yield
+            logger.warning(f"⚠️  Langfuse client not available for: {name}")
+        yield None
+        return
+        
+    span = None
+    try:
+        logger.info(f"🔵 Starting Langfuse span: {name}, trace_id={trace_id}")
+        
+        # Import TraceContext type
+        from langfuse.types import TraceContext
+        
+        # Create trace context
+        trace_context = TraceContext(
+            trace_id=trace_id,
+            parent_observation_id=parent_obs_id
+        )
+        
+        # Create root span directly - this creates the trace automatically
+        span = langfuse_client.start_span(
+            name=name,
+            trace_context=trace_context,
+            metadata={"agent": "supervisor", "type": "main"}
+        )
+        logger.info(f"✅ Langfuse span started: {name}, span_id={getattr(span, 'id', 'unknown')}")
+        
+        # Add helper attributes to span for child operations
+        span.trace_id = trace_id
+        span.langfuse_client = langfuse_client
+        
+        yield span
+        logger.info(f"✅ Langfuse span yielded: {name}")
+            
+    except Exception as e:
+        logger.error(f"❌ Failed to create Langfuse span: {e}", exc_info=True)
+        yield None
+    finally:
+        # End the span and flush
+        if span:
+            try:
+                span.end()
+                logger.info(f"✅ Langfuse span ended: {name}")
+                langfuse_client.flush()
+                logger.info(f"✅ Langfuse flushed: {name}")
+            except Exception as e:
+                logger.error(f"❌ Failed to end/flush Langfuse span: {e}")
 
 
 @app.entrypoint
@@ -621,11 +676,19 @@ async def handler(payload: Dict[str, Any]):
         question_id = payload.get('question_id')
         question = payload.get('question')
         
-        # Extract trace context for Langfuse distributed tracing
+        # Extract or auto-generate trace context for Langfuse distributed tracing
+        # If trace_id is not provided by client, auto-generate one
+        # Langfuse requires trace_id to be a 32-character lowercase hexadecimal string
         trace_id = payload.get('trace_id')
+        if not trace_id:
+            # Auto-generate trace ID as 32-char hex string (UUID4 without dashes)
+            import uuid
+            trace_id = uuid.uuid4().hex
+            logger.info(f"Auto-generated trace_id: {trace_id}")
+        
         parent_obs_id = payload.get('parent_obs_id')
         
-        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, has_trace_context={bool(trace_id)}")
+        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}")
         
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
@@ -636,14 +699,49 @@ async def handler(payload: Dict[str, Any]):
             logger.info(f"Routing decision: FAQ path selected for question_id={question_id}, id={request_id}")
             
             # Wrap execution in Langfuse observation context for distributed tracing
-            with _langfuse_observation_context(trace_id, parent_obs_id, "supervisor-faq-path"):
+            # This creates "Request" root span and "Supervisor Agent" child span automatically
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent") as obs:
                 
-                # Step 1: Fetch FAQ data by invoking FAQ Lambda
-                # The Lambda retrieves SQL template from DynamoDB and executes on Redshift
-                faq_start = time.time()
-                logger.info("[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
-                faq_result = fetch_faq_data(question_id)
-                faq_time = time.time() - faq_start
+                # Step 0: Parse request - capture input parsing
+                _record_reasoning_step(
+                    obs,
+                    "parse_request",
+                    span_type="event",
+                    inputs={"question_id": question_id, "request_id": request_id},
+                    outputs={"path": "faq", "validated": True}
+                )
+                
+                # Step 1: Agent thinking - routing decision
+                _record_reasoning_step(
+                    obs,
+                    "agent_thinking",
+                    span_type="chain",
+                    reason="Analyzing request and determining execution path",
+                    inputs={"question_id": question_id},
+                    outputs={"routing_decision": "FAQ path", "reason": "question_id provided"}
+                )
+                
+                # Step 2: Execute FAQ path
+                with _child_span(obs, "execute_faq_path", span_type="chain") as faq_path_span:
+                    
+                    # Step 2a: Fetch FAQ data by invoking FAQ Lambda
+                    # The Lambda retrieves SQL template from DynamoDB and executes on Redshift
+                    faq_start = time.time()
+                    logger.info("[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
+                    
+                    with _child_span(faq_path_span, "fetch_faq_data", span_type="tool", input={"question_id": question_id}) as faq_tool_span:
+                        faq_result = fetch_faq_data(question_id)
+                        faq_time = time.time() - faq_start
+                        
+                        if faq_tool_span:
+                            faq_tool_span.update(
+                                output={
+                                    "sql_query_length": len(faq_result.get("sql_query", "")),
+                                    "result_count": len(faq_result.get("results", [])),
+                                    "has_error": "error" in faq_result,
+                                    "duration_seconds": faq_time
+                                }
+                            )
                 
                 # Check for errors in FAQ Lambda response
                 if "error" in faq_result:
@@ -668,7 +766,7 @@ async def handler(payload: Dict[str, Any]):
                         request_id, row_count, query_length, faq_time
                     )
                     
-                    # Step 2: Generate visualization if we have data and visualization tool is available
+                    # Step 2b: Generate visualization if we have data and visualization tool is available
                     # Visualization agent generates Recharts-compatible charts, KPIs, and insights
                     if results and visualization_agent_tool:
                         try:
@@ -679,14 +777,36 @@ async def handler(payload: Dict[str, Any]):
                             # The viz agent analyzes the data and generates Recharts-compatible visualizations
                             # Metadata includes question_id and source path for context
                             metadata = {"question_id": question_id, "source": "faq_path"}
-                            viz_response_str = visualization_agent_tool(
-                                sql_query=sql_query,
-                                results=results,
-                                metadata=metadata
-                            )
                             
-                            viz_duration = time.time() - viz_start
-                            logger.info("[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
+                            with _child_span(faq_path_span, "Visualization Agent", span_type="tool") as viz_tool_span:
+                                if viz_tool_span:
+                                    viz_tool_span.update(
+                                        input={
+                                            "sql_query_length": len(sql_query),
+                                            "result_count": len(results),
+                                            "metadata": metadata
+                                        }
+                                    )
+                                
+                                # Pass parent span to tool so it can create child spans for flowchart
+                                viz_response_str = visualization_agent_tool(
+                                    sql_query=sql_query,
+                                    results=results,
+                                    metadata=metadata,
+                                    parent_span=viz_tool_span
+                                )
+                                
+                                viz_duration = time.time() - viz_start
+                                logger.info("[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
+                                
+                                if viz_tool_span:
+                                    viz_tool_span.update(
+                                        output={
+                                            "response_length": len(viz_response_str) if viz_response_str else 0,
+                                            "has_visualization": "visualization" in (viz_response_str or ""),
+                                            "duration_seconds": viz_duration
+                                        }
+                                    )
                             
                             # Validate visualization agent response before parsing
                             # Response must be a JSON string for parsing
@@ -751,13 +871,8 @@ async def handler(payload: Dict[str, Any]):
                     viz_duration if 'viz_duration' in locals() else 0, response_size
                 )
                 
-                # Flush Langfuse traces before returning (critical for serverless/container environments)
-                if langfuse_client:
-                    try:
-                        langfuse_client.flush()
-                        logger.info("Langfuse traces flushed successfully")
-                    except Exception as flush_err:
-                        logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+                # OpenTelemetry auto-exports spans - no manual flush needed
+                logger.info("OpenTelemetry spans will be automatically exported to Langfuse")
                 
                 yield result
             
@@ -768,40 +883,86 @@ async def handler(payload: Dict[str, Any]):
             logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
             
             # Wrap execution in Langfuse observation context for distributed tracing
-            with _langfuse_observation_context(trace_id, parent_obs_id, "supervisor-non-faq-path"):
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent") as obs:
+                
+                # Step 0: Parse request - capture input parsing
+                _record_reasoning_step(
+                    obs,
+                    "parse_request",
+                    span_type="event",
+                    inputs={"question": question[:100], "request_id": request_id},
+                    outputs={"path": "non-faq", "validated": True}
+                )
+                
+                # Step 1: Agent thinking - routing decision
+                _record_reasoning_step(
+                    obs,
+                    "agent_thinking",
+                    span_type="chain",
+                    reason="Analyzing request and determining execution path",
+                    inputs={"question": question[:100]},
+                    outputs={"routing_decision": "Non-FAQ path", "reason": "natural language question provided"}
+                )
                 
                 try:
-                    # Step 1: Validate metadata agent tool availability
-                    # Metadata agent is required for non-FAQ path to convert NL question to grounding payload
-                    if not metadata_agent_tool:
-                        logger.error(f"Metadata agent tool not available: id={request_id}")
-                        result = {
-                            "query": None,
-                            "data": [],
-                            "grounding_payload": None,
-                            "error": "Metadata agent tool not available"
-                        }
-                        total_duration = time.time() - request_start
-                        logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
-                        yield result
-                        return
-                    
-                    # Step 1: Call metadata agent to convert natural language question to grounding payload
-                    # The metadata agent analyzes the question and discovers relevant tables/columns from schema
-                    # It loads metadata instructions from DynamoDB and combines with system prompt
-                    metadata_start = time.time()
-                    logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
-                    
-                    # For MVP: use default instructions_type
-                    # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
-                    instructions_type = "default"
-                    grounding_payload_json = metadata_agent_tool(question, instructions_type=instructions_type)
-                    
-                    metadata_duration = time.time() - metadata_start
-                    logger.info(
-                        "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
-                        request_id, metadata_duration, len(grounding_payload_json)
-                    )
+                    # Step 2: Execute Non-FAQ path
+                    with _child_span(obs, "execute_non_faq_path", span_type="chain") as nonfaq_path_span:
+                        
+                        # Step 2a: Validate metadata agent tool availability
+                        # Metadata agent is required for non-FAQ path to convert NL question to grounding payload
+                        if not metadata_agent_tool:
+                            logger.error(f"Metadata agent tool not available: id={request_id}")
+                            result = {
+                                "query": None,
+                                "data": [],
+                                "grounding_payload": None,
+                                "error": "Metadata agent tool not available"
+                            }
+                            total_duration = time.time() - request_start
+                            logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
+                            yield result
+                            return
+                        
+                        # Step 2b: Call metadata agent to convert natural language question to grounding payload
+                        # The metadata agent analyzes the question and discovers relevant tables/columns from schema
+                        # It loads metadata instructions from DynamoDB and combines with system prompt
+                        metadata_start = time.time()
+                        logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
+                        
+                        # For MVP: use default instructions_type
+                        # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
+                        instructions_type = "default"
+                        
+                        with _child_span(nonfaq_path_span, "Metadata Agent", span_type="tool") as metadata_tool_span:
+                            if metadata_tool_span:
+                                metadata_tool_span.update(
+                                    input={
+                                        "question": question[:200],
+                                        "question_length": len(question),
+                                        "instructions_type": instructions_type
+                                    }
+                                )
+                            
+                            # Pass parent span to tool so it can create child spans for flowchart
+                            grounding_payload_json = metadata_agent_tool(
+                                question,
+                                instructions_type=instructions_type,
+                                parent_span=metadata_tool_span
+                            )
+                            
+                            metadata_duration = time.time() - metadata_start
+                            logger.info(
+                                "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
+                                request_id, metadata_duration, len(grounding_payload_json)
+                            )
+                            
+                            if metadata_tool_span:
+                                metadata_tool_span.update(
+                                    output={
+                                        "payload_length": len(grounding_payload_json),
+                                        "duration_seconds": metadata_duration
+                                    }
+                                )
                     
                     # Parse grounding payload JSON response from metadata agent
                     # Grounding payload structure: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
@@ -822,7 +983,7 @@ async def handler(payload: Dict[str, Any]):
                             # Grounding payload generated successfully - proceed to QueryExec agent
                             logger.info(f"Grounding payload generated successfully: id={request_id}, tables={len(grounding_payload.get('tables', []))}, columns={len(grounding_payload.get('columns', []))}")
                             
-                            # Step 2: Call QueryExec agent with grounding payload for SQL generation and execution
+                            # Step 2c: Call QueryExec agent with grounding payload for SQL generation and execution
                             # QueryExec agent normalizes the grounding payload, generates SQL, validates, and executes
                             if query_exec_agent_tool:
                                 try:
@@ -832,23 +993,43 @@ async def handler(payload: Dict[str, Any]):
                                         request_id, len(grounding_payload.get('tables', []))
                                     )
                                     
-                                    # Call QueryExec agent with grounding payload
-                                    # The QueryExec agent handles:
-                                    # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
-                                    # 2. SQL generation from natural language using Claude 3 Sonnet
-                                    # 3. Hybrid authorization (Python rules + LLM semantic validation)
-                                    # 4. Query execution via shared Lambda function on Redshift
-                                    # Grounding payload is passed as dict - tool handles all parsing/normalization internally
-                                    query_exec_result_json = query_exec_agent_tool(
-                                        user_question=question,
-                                        grounding=grounding_payload  # Pass as dict - tool handles normalization internally
-                                    )
-                                    
-                                    query_exec_duration = time.time() - query_exec_start
-                                    logger.info(
-                                        "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
-                                        request_id, query_exec_duration, len(query_exec_result_json)
-                                    )
+                                    with _child_span(nonfaq_path_span, "SQL Generation Agent", span_type="tool") as queryexec_tool_span:
+                                        if queryexec_tool_span:
+                                            queryexec_tool_span.update(
+                                                input={
+                                                    "user_question": question[:200],
+                                                    "grounding_tables": len(grounding_payload.get('tables', [])),
+                                                    "grounding_columns": len(grounding_payload.get('columns', []))
+                                                }
+                                            )
+                                        
+                                        # Call QueryExec agent with grounding payload
+                                        # The QueryExec agent handles:
+                                        # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
+                                        # 2. SQL generation from natural language using Claude 3 Sonnet
+                                        # 3. Hybrid authorization (Python rules + LLM semantic validation)
+                                        # 4. Query execution via shared Lambda function on Redshift
+                                        # Grounding payload is passed as dict - tool handles all parsing/normalization internally
+                                        # Pass parent span to tool so it can create child spans for flowchart
+                                        query_exec_result_json = query_exec_agent_tool(
+                                            user_question=question,
+                                            grounding=grounding_payload,  # Pass as dict - tool handles normalization internally
+                                            parent_span=queryexec_tool_span
+                                        )
+                                        
+                                        query_exec_duration = time.time() - query_exec_start
+                                        logger.info(
+                                            "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
+                                            request_id, query_exec_duration, len(query_exec_result_json)
+                                        )
+                                        
+                                        if queryexec_tool_span:
+                                            queryexec_tool_span.update(
+                                                output={
+                                                    "response_length": len(query_exec_result_json),
+                                                    "duration_seconds": query_exec_duration
+                                                }
+                                            )
                                     
                                     # Parse QueryExec agent response JSON
                                     # Response structure: {user_question, query, status, authorized, rows_returned, columns, data, visualization_data, ...}
@@ -891,7 +1072,7 @@ async def handler(payload: Dict[str, Any]):
                                                 request_id, row_count, len(sql_query), len(visualization_data)
                                             )
                                             
-                                            # Step 3: Call Viz agent with query results for visualization generation
+                                            # Step 2d: Call Viz agent with query results for visualization generation
                                             # Viz agent generates Recharts-compatible charts, KPIs, and insights
                                             # Only proceed if we have data and visualization tool is available
                                             if visualization_agent_tool and visualization_data:
@@ -902,19 +1083,40 @@ async def handler(payload: Dict[str, Any]):
                                                         request_id, len(visualization_data), row_count
                                                     )
                                                     
-                                                    # Call visualization agent with complete query results
-                                                    metadata = {"source": "non_faq_path", "request_id": request_id}
-                                                    viz_response_str = visualization_agent_tool(
-                                                        sql_query=sql_query,
-                                                        results=visualization_data,  # Complete dataset
-                                                        metadata=metadata
-                                                    )
+                                                    with _child_span(nonfaq_path_span, "Visualization Agent", span_type="tool") as viz_tool_span:
+                                                        if viz_tool_span:
+                                                            viz_tool_span.update(
+                                                                input={
+                                                                    "sql_query_length": len(sql_query),
+                                                                    "viz_data_count": len(visualization_data),
+                                                                    "total_row_count": row_count
+                                                                }
+                                                            )
                                                     
-                                                    viz_duration = time.time() - viz_start
-                                                    logger.info(
-                                                        "[PERF] Visualization generated - id=%s, duration=%.3fs",
-                                                        request_id, viz_duration
-                                                    )
+                                                        # Call visualization agent with complete query results
+                                                        # Pass parent span to tool so it can create child spans for flowchart
+                                                        metadata = {"source": "non_faq_path", "request_id": request_id}
+                                                        viz_response_str = visualization_agent_tool(
+                                                            sql_query=sql_query,
+                                                            results=visualization_data,  # Complete dataset
+                                                            metadata=metadata,
+                                                            parent_span=viz_tool_span
+                                                        )
+                                                        
+                                                        viz_duration = time.time() - viz_start
+                                                        logger.info(
+                                                            "[PERF] Visualization generated - id=%s, duration=%.3fs",
+                                                            request_id, viz_duration
+                                                        )
+                                                        
+                                                        if viz_tool_span:
+                                                            viz_tool_span.update(
+                                                                output={
+                                                                    "response_length": len(viz_response_str) if viz_response_str else 0,
+                                                                    "has_visualization": "visualization" in (viz_response_str or ""),
+                                                                    "duration_seconds": viz_duration
+                                                                }
+                                                            )
                                                     
                                                     # Validate visualization agent response before parsing
                                                     # Response must be a valid JSON string
@@ -1028,13 +1230,8 @@ async def handler(payload: Dict[str, Any]):
                     query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
                 )
                 
-                # Flush Langfuse traces before returning (critical for serverless/container environments)
-                if langfuse_client:
-                    try:
-                        langfuse_client.flush()
-                        logger.info("Langfuse traces flushed successfully")
-                    except Exception as flush_err:
-                        logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+                # OpenTelemetry auto-exports spans - no manual flush needed
+                logger.info("OpenTelemetry spans will be automatically exported to Langfuse")
                 
                 yield result
         else:
@@ -1048,13 +1245,8 @@ async def handler(payload: Dict[str, Any]):
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
             
-            # Flush Langfuse traces before returning (critical for serverless/container environments)
-            if langfuse_client:
-                try:
-                    langfuse_client.flush()
-                    logger.info("Langfuse traces flushed successfully")
-                except Exception as flush_err:
-                    logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+            # OpenTelemetry auto-exports spans - no manual flush needed
+            logger.info("OpenTelemetry spans will be automatically exported to Langfuse")
             
             yield result
         

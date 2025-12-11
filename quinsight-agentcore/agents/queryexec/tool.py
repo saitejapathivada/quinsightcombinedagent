@@ -103,11 +103,20 @@ import asyncio
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 try:
     from strands import Agent, tool
 except ImportError:
     raise ImportError("strands-agents is required. Install with: pip install strands-agents")
+
+# Import Langfuse for observability
+try:
+    from observability.langfuse_config import get_langfuse_client
+    langfuse_client = get_langfuse_client()
+except ImportError:
+    logger.warning("Failed to import Langfuse, tracing will be disabled")
+    langfuse_client = None
 
 try:
     from agents.queryexec.query_executor import process_query
@@ -119,6 +128,40 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
+    """
+    Safely create a Langfuse child span so we can build a hierarchy even if
+    Langfuse is disabled or throws errors.
+    """
+    if not parent_span:
+        yield None
+        return
+
+    try:
+        if hasattr(parent_span, "start_observation"):
+            span = parent_span.start_observation(
+                name=name,
+                as_type=span_type,
+                **span_kwargs,
+            )
+        else:
+            span = parent_span.start_span(name=name, **span_kwargs)
+    except Exception as err:
+        logger.warning("Failed to start child span %s: %s", name, err)
+        span = None
+
+    try:
+        yield span
+    finally:
+        if span:
+            try:
+                span.end()
+            except Exception as err:
+                logger.warning("Failed to end child span %s: %s", name, err)
+
 
 # Event loop handling: We use ThreadPoolExecutor for nested event loops instead of nest_asyncio
 # This avoids conflicts with uvicorn's asyncio.run() usage
@@ -720,10 +763,11 @@ def query_exec_agent_tool(
     user_question: str,
     grounding: Optional[Dict[str, Any]] = None,
     metadata_context: Optional[Dict[str, Any]] = None,
-    execution_context: Optional[Dict[str, Any]] = None
+    execution_context: Optional[Dict[str, Any]] = None,
+    parent_span: Optional[Any] = None
 ) -> str:
     """
-    Generate SQL from natural language and execute on Redshift with authorization.
+    Generate SQL from natural language and execute on Redshift with authorization and detailed Langfuse tracing.
     
     Converts natural language questions into SQL queries and securely executes them
     on Amazon Redshift provisioned cluster. Performs comprehensive authorization checks before
@@ -733,6 +777,8 @@ def query_exec_agent_tool(
         user_question: Natural language question to convert to SQL
         grounding: Optional grounding payload from metadata agent (can be Dict or JSON string).
             The tool will handle parsing/normalization internally. Structure:
+        trace_id: Langfuse trace ID for distributed tracing (optional)
+        parent_obs_id: Parent observation ID for span hierarchy (optional)
             {
                 "allowed_tables": [
                     {"table_name": "vendors", "columns": ["id", "name", "revenue"], "schema": "quinsight"}
@@ -780,15 +826,31 @@ def query_exec_agent_tool(
     Raises:
         ValueError: If required parameters are missing
     """
+    
+    # Use parent span from supervisor to create child spans for detailed flowchart
+    obs = parent_span  # Parent span created by supervisor
+    
     try:
-        logger.info("Query execution agent tool invoked: question_length=%d", 
-                   len(user_question) if user_question else 0)
-        
-        # Validate inputs
-        if not user_question:
-            raise ValueError("Missing required parameter: user_question")
-        if not isinstance(user_question, str):
-            raise ValueError("user_question must be a string")
+        # Step 1: queryexec_agent_thinking - validate inputs
+        with _child_span(obs, "queryexec_agent_thinking", span_type="chain") as thinking_span:
+            logger.info("Query execution agent tool invoked: question_length=%d", 
+                       len(user_question) if user_question else 0)
+            
+            # Validate inputs
+            if not user_question:
+                raise ValueError("Missing required parameter: user_question")
+            if not isinstance(user_question, str):
+                raise ValueError("user_question must be a string")
+            
+            if thinking_span:
+                thinking_span.update(
+                    input={
+                        "user_question": user_question[:200],
+                        "question_length": len(user_question),
+                        "has_grounding": bool(grounding)
+                    },
+                    output={"validated": True}
+                )
         
         # Handle grounding payload - parse if it's a JSON string, otherwise use as-is
         parsed_grounding = grounding
@@ -808,67 +870,121 @@ def query_exec_agent_tool(
                 logger.warning(f"Unexpected grounding type: {type(grounding)}, using as-is")
                 parsed_grounding = grounding
         
-        # Normalize grounding payload to internal format (handles both grounding and legacy formats)
-        # All parsing/normalization is handled here - supervisor just passes the payload through
-        normalized_metadata, normalized_execution = _normalize_grounding_payload(
-            grounding=parsed_grounding,
-            metadata_context=metadata_context,
-            execution_context=execution_context
-        )
-        
-        # Load validation prompts (for authorization)
-        validation_system_prompt, validation_fewshots = _load_validation_prompts()
-        
-        # Build payload with prompts (validation prompts passed to authorization)
-        payload = {
-            "user_question": user_question,
-            "metadata_context": normalized_metadata,
-            "execution_context": normalized_execution,
-            "prompts": {
-                "validation_system": validation_system_prompt,
-                "validation_fewshots": validation_fewshots
+        # Step 2: queryexec_normalize_payload - normalize grounding payload
+        with _child_span(obs, "queryexec_normalize_payload", span_type="event") as normalize_span:
+            if normalize_span:
+                normalize_span.update(
+                    input={
+                        "has_grounding": bool(parsed_grounding),
+                        "grounding_type": type(parsed_grounding).__name__
+                    }
+                )
+            
+            # Normalize grounding payload to internal format (handles both grounding and legacy formats)
+            # All parsing/normalization is handled here - supervisor just passes the payload through
+            normalized_metadata, normalized_execution = _normalize_grounding_payload(
+                grounding=parsed_grounding,
+                metadata_context=metadata_context,
+                execution_context=execution_context
+            )
+            
+            # Load validation prompts (for authorization)
+            validation_system_prompt, validation_fewshots = _load_validation_prompts()
+            
+            # Build payload with prompts (validation prompts passed to authorization)
+            payload = {
+                "user_question": user_question,
+                "metadata_context": normalized_metadata,
+                "execution_context": normalized_execution,
+                "prompts": {
+                    "validation_system": validation_system_prompt,
+                    "validation_fewshots": validation_fewshots
+                }
             }
-        }
+            
+            if normalize_span:
+                normalize_span.update(
+                    output={
+                        "normalized_tables": len(normalized_metadata.get("allowed_tables", [])),
+                        "has_validation_prompts": bool(validation_system_prompt)
+                    }
+                )
         
         logger.info("Invoking process_query with payload: question='%s'", user_question[:50])
         
-        # Call process_query (async function, need to run in event loop)
-        # Note: SQL generation now uses Agent instance (true "Agent as Tool" pattern)
-        # Handle nested event loops by using a thread pool if loop is already running
-        try:
-            # Try to get existing event loop
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                # Event loop is already running (e.g., in Bedrock AgentCore Runtime)
-                # Use ThreadPoolExecutor to run the async function in a separate thread
-                logger.debug("Event loop is running, using ThreadPoolExecutor for async execution")
-                with ThreadPoolExecutor() as executor:
-                    future = executor.submit(_run_async_in_thread, process_query, payload)
-                    response = future.result()
-            else:
-                # Event loop exists but is not running, safe to use run_until_complete
-                response = loop.run_until_complete(process_query(payload))
-        except RuntimeError:
-            # No event loop exists, create a new one
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
+        # Step 3: queryexec_agent_executing - execute query
+        with _child_span(obs, "queryexec_agent_executing", span_type="chain") as executing_span:
+            if executing_span:
+                executing_span.update(input={"user_question": user_question[:200]})
+            
+            # Call process_query (async function, need to run in event loop)
+            # Note: SQL generation now uses Agent instance (true "Agent as Tool" pattern)
+            # Handle nested event loops by using a thread pool if loop is already running
             try:
-                response = loop.run_until_complete(process_query(payload))
-            finally:
-                loop.close()
+                # Try to get existing event loop
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    # Event loop is already running (e.g., in Bedrock AgentCore Runtime)
+                    # Use ThreadPoolExecutor to run the async function in a separate thread
+                    logger.debug("Event loop is running, using ThreadPoolExecutor for async execution")
+                    with ThreadPoolExecutor() as executor:
+                        future = executor.submit(_run_async_in_thread, process_query, payload)
+                        response = future.result()
+                else:
+                    # Event loop exists but is not running, safe to use run_until_complete
+                    response = loop.run_until_complete(process_query(payload))
+            except RuntimeError:
+                # No event loop exists, create a new one
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    response = loop.run_until_complete(process_query(payload))
+                finally:
+                    loop.close()
+            
+            logger.info("Query processing complete: status=%s, rows=%d",
+                       response.get("result", {}).get("status", "UNKNOWN"),
+                       response.get("result", {}).get("rows_returned", 0))
+            
+            if executing_span:
+                executing_span.update(
+                    output={
+                        "status": response.get("result", {}).get("status", "UNKNOWN"),
+                        "rows_returned": response.get("result", {}).get("rows_returned", 0),
+                        "authorized": response.get("result", {}).get("authorized", False)
+                    }
+                )
         
-        logger.info("Query processing complete: status=%s, rows=%d",
-                   response.get("result", {}).get("status", "UNKNOWN"),
-                   response.get("result", {}).get("rows_returned", 0))
+        # Step 4: queryexec_parse_response - parse and format response
+        with _child_span(obs, "queryexec_parse_response", span_type="event") as parse_span:
+            if parse_span:
+                parse_span.update(input={"response_status": response.get("result", {}).get("status", "UNKNOWN")})
+            
+            # Parse and format the response
+            result = _parse_agent_response(response, user_question)
+            
+            if parse_span:
+                try:
+                    result_dict = json.loads(result)
+                    parse_span.update(
+                        output={
+                            "status": result_dict.get("status"),
+                            "rows_returned": result_dict.get("rows_returned", 0)
+                        }
+                    )
+                except:
+                    parse_span.update(output={"result_length": len(result)})
         
-        # Parse and format the response
-        result = _parse_agent_response(response, user_question)
+        # No need to flush - supervisor handles flushing
         
         logger.info("Query execution agent tool completed successfully")
         return result
         
     except ValueError as e:
         logger.error("Validation error in query execution agent tool: %s", str(e))
+        
+        # Error will be recorded by supervisor's span
+        
         error_response = {
             "user_question": user_question if user_question else "",
             "query": None,
@@ -882,6 +998,9 @@ def query_exec_agent_tool(
         return json.dumps(error_response, default=str, indent=2)
     except Exception as e:
         logger.exception("Error in query execution agent tool: %s", str(e))
+        
+        # Error will be recorded by supervisor's span
+        
         error_response = {
             "user_question": user_question if user_question else "",
             "query": None,

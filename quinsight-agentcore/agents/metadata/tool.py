@@ -59,17 +59,59 @@ import os
 import boto3
 from pathlib import Path
 from typing import Any, Dict, Optional
+from contextlib import contextmanager
 
 try:
     from strands import Agent, tool
 except ImportError:
     raise ImportError("strands-agents is required. Install with: pip install strands-agents")
 
+# Import Langfuse for observability
+try:
+    from observability.langfuse_config import get_langfuse_client
+    langfuse_client = get_langfuse_client()
+except ImportError:
+    logger.warning("Failed to import Langfuse, tracing will be disabled")
+    langfuse_client = None
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
+    """
+    Safely create a Langfuse child span so we can build a hierarchy even if
+    Langfuse is disabled or throws errors.
+    """
+    if not parent_span:
+        yield None
+        return
+
+    try:
+        if hasattr(parent_span, "start_observation"):
+            span = parent_span.start_observation(
+                name=name,
+                as_type=span_type,
+                **span_kwargs,
+            )
+        else:
+            span = parent_span.start_span(name=name, **span_kwargs)
+    except Exception as err:
+        logger.warning("Failed to start child span %s: %s", name, err)
+        span = None
+
+    try:
+        yield span
+    finally:
+        if span:
+            try:
+                span.end()
+            except Exception as err:
+                logger.warning("Failed to end child span %s: %s", name, err)
 
 # Singleton pattern for agent instance - reused across all invocations for performance
 # The agent is initialized once and reused, reducing initialization overhead
@@ -542,9 +584,13 @@ def _parse_agent_response(response: Any) -> str:
 
 
 @tool
-def metadata_agent_tool(question: str, instructions_type: str = "default") -> str:
+def metadata_agent_tool(
+    question: str,
+    instructions_type: str = "default",
+    parent_span: Optional[Any] = None
+) -> str:
     """
-    Convert natural language question to structured grounding payload.
+    Convert natural language question to structured grounding payload with detailed Langfuse tracing.
     
     This is the main entry point for the Metadata Agent tool. It orchestrates the
     complete grounding payload generation process:
@@ -584,6 +630,8 @@ def metadata_agent_tool(question: str, instructions_type: str = "default") -> st
                  Example: "Show me top 10 vendors by revenue last month"
         instructions_type: Type of instructions to load from DynamoDB (default: "default")
                          Future: Will support role-based types (e.g., "admin", "user")
+        trace_id: Langfuse trace ID for distributed tracing (optional)
+        parent_obs_id: Parent observation ID for span hierarchy (optional)
         
     Returns:
         JSON string with grounding payload structure:
@@ -614,18 +662,48 @@ def metadata_agent_tool(question: str, instructions_type: str = "default") -> st
         This function is decorated with @tool to make it callable as a Strands tool.
         It is called directly by the Supervisor Agent in the non-FAQ path.
     """
+    
+    # Use parent span from supervisor to create child spans for detailed flowchart
+    obs = parent_span  # Parent span created by supervisor
+    
     try:
-        logger.info("Metadata agent tool invoked: question_length=%d, instructions_type=%s", 
-                   len(question) if question else 0, instructions_type)
+        # Step 1: metadata_agent_thinking - validate inputs
+        with _child_span(obs, "metadata_agent_thinking", span_type="chain") as thinking_span:
+            logger.info("Metadata agent tool invoked: question_length=%d, instructions_type=%s", 
+                       len(question) if question else 0, instructions_type)
+            
+            # Validate inputs
+            if not question:
+                raise ValueError("Missing required parameter: question")
+            if not isinstance(question, str):
+                raise ValueError("question must be a string")
+            
+            if thinking_span:
+                thinking_span.update(
+                    input={
+                        "question": question[:200],
+                        "question_length": len(question),
+                        "instructions_type": instructions_type
+                    },
+                    output={"validated": True}
+                )
         
-        # Validate inputs
-        if not question:
-            raise ValueError("Missing required parameter: question")
-        if not isinstance(question, str):
-            raise ValueError("question must be a string")
-        
-        # Load instructions from DynamoDB (will cache)
-        db_instructions = _load_metadata_instructions(instructions_type)
+        # Step 2: metadata_load_instructions - load from DynamoDB
+        with _child_span(obs, "metadata_load_instructions", span_type="event") as load_span:
+            if load_span:
+                load_span.update(input={"instructions_type": instructions_type})
+            
+            # Load instructions from DynamoDB (will cache)
+            db_instructions = _load_metadata_instructions(instructions_type)
+            
+            if load_span:
+                load_span.update(
+                    output={
+                        "instructions_length": len(db_instructions) if db_instructions else 0,
+                        "cached": instructions_type in _instructions_cache if '_instructions_cache' in globals() else False,
+                        "found": bool(db_instructions)
+                    }
+                )
         
         # If instructions not found, return error payload
         if not db_instructions:
@@ -636,38 +714,84 @@ def metadata_agent_tool(question: str, instructions_type: str = "default") -> st
             }
             return json.dumps(error_payload, default=str, indent=2)
         
-        # Get or create the metadata agent (will reload if instructions changed)
-        # For MVP: singleton is fine, but note that instructions are loaded dynamically per call
-        agent = _create_metadata_agent(instructions_type)
-        
-        # Build message for agent
-        enhanced_message = f"""Convert the following natural language question into a structured grounding payload.
+        # Step 3: metadata_prepare_payload - prepare agent message
+        with _child_span(obs, "metadata_prepare_payload", span_type="event") as prepare_span:
+            # Get or create the metadata agent (will reload if instructions changed)
+            agent = _create_metadata_agent(instructions_type)
+            
+            # Build message for agent
+            enhanced_message = f"""Convert the following natural language question into a structured grounding payload.
 
 Question: {question}
 
 Extract all required information and return ONLY valid JSON matching the grounding payload structure. Use relative date objects for relative dates (e.g., "last month" → {{"relative": "last", "unit": "month", "count": 1}}), NOT hardcoded dates. Include ALL columns needed for business logic. Include order_by, limit, and having when user intent requires them.
 
 Return ONLY valid JSON - no explanations or text outside the JSON."""
+            
+            if prepare_span:
+                prepare_span.update(
+                    input={
+                        "question_length": len(question),
+                        "instructions_length": len(db_instructions) if db_instructions else 0
+                    },
+                    output={
+                        "message_length": len(enhanced_message),
+                        "message_preview": enhanced_message[:300]
+                    }
+                )
         
-        # Invoke the agent
-        logger.info("Invoking metadata agent with question (length=%d)", len(question))
-        response = agent(enhanced_message)
+        # Step 4: metadata_agent_executing - invoke agent
+        with _child_span(obs, "metadata_agent_executing", span_type="chain") as executing_span:
+            with _child_span(executing_span, "invoke_agent", span_type="event") as invoke_span:
+                # Invoke the agent
+                logger.info("Invoking metadata agent with question (length=%d)", len(question))
+                
+                if invoke_span:
+                    invoke_span.update(input={"message_length": len(enhanced_message)})
+                
+                response = agent(enhanced_message)
+                
+                # Log response type for debugging
+                logger.info(f"Agent response type: {type(response)}")
+                
+                if invoke_span:
+                    invoke_span.update(
+                        output={
+                            "response_type": type(response).__name__,
+                            "response_length": len(str(response))
+                        }
+                    )
+            
+            if executing_span:
+                executing_span.update(output={"response_length": len(str(response))})
         
-        # Log response type for debugging
-        logger.info(f"Agent response type: {type(response)}")
-        
-        # Parse and format the response
-        result = _parse_agent_response(response)
-        
-        # Ensure question is included in payload
-        try:
-            parsed_result = json.loads(result)
-            if "question" not in parsed_result or not parsed_result["question"]:
-                parsed_result["question"] = question
-                result = json.dumps(parsed_result, default=str, indent=2)
-        except json.JSONDecodeError:
-            # If result is not valid JSON, it's already an error payload
-            pass
+        # Step 5: metadata_parse_response - parse grounding payload
+        with _child_span(obs, "metadata_parse_response", span_type="event") as parse_span:
+            if parse_span:
+                parse_span.update(input={"response_length": len(str(response))})
+            
+            # Parse and format the response
+            result = _parse_agent_response(response)
+            
+            # Ensure question is included in payload
+            try:
+                parsed_result = json.loads(result)
+                if "question" not in parsed_result or not parsed_result["question"]:
+                    parsed_result["question"] = question
+                    result = json.dumps(parsed_result, default=str, indent=2)
+                
+                if parse_span:
+                    parse_span.update(
+                        output={
+                            "payload_tables": len(parsed_result.get("tables", [])),
+                            "payload_columns": len(parsed_result.get("columns", [])),
+                            "has_error": "error" in parsed_result
+                        }
+                    )
+            except json.JSONDecodeError:
+                # If result is not valid JSON, it's already an error payload
+                if parse_span:
+                    parse_span.update(output={"parse_error": "Invalid JSON"})
         
         logger.info("Metadata grounding complete")
         return result
