@@ -106,6 +106,13 @@ export default function App() {
         // Initialize MSAL (must be awaited)
         await initializeMsal();
         
+        // Load session ID from sessionStorage if it exists (persists across page refreshes)
+        const storedSessionId = sessionStorage.getItem('quinsight-session-id');
+        if (storedSessionId) {
+          setSessionId(storedSessionId);
+          console.log('Loaded existing session ID from sessionStorage:', storedSessionId);
+        }
+        
         // Handle redirect response from Azure AD
         const response = await handleRedirectPromise();
         
@@ -125,6 +132,27 @@ export default function App() {
             if (fullRole) {
               setSelectedRoleState(fullRole);
               setShowRoleSelection(false);
+              
+              // Create session ID if it doesn't exist (when role is already selected on page load)
+              const existingSessionId = sessionStorage.getItem('quinsight-session-id');
+              if (!existingSessionId) {
+                try {
+                  const sessionResponse = await createSession();
+                  const newSessionId = sessionResponse.sessionId;
+                  setSessionId(newSessionId);
+                  sessionStorage.setItem('quinsight-session-id', newSessionId);
+                  console.log('Session ID created after loading stored role:', newSessionId);
+                } catch (error) {
+                  console.error('Failed to create session after loading stored role, generating local session ID:', error);
+                  const newSessionId = generateSessionId();
+                  setSessionId(newSessionId);
+                  sessionStorage.setItem('quinsight-session-id', newSessionId);
+                  console.log('Local session ID generated after loading stored role:', newSessionId);
+                }
+              } else {
+                setSessionId(existingSessionId);
+                console.log('Using existing session ID after loading stored role:', existingSessionId);
+              }
             } else {
               // Role ID not found, show selection screen
               setShowRoleSelection(true);
@@ -151,6 +179,27 @@ export default function App() {
               if (fullRole) {
                 setSelectedRoleState(fullRole);
                 setShowRoleSelection(false);
+                
+                // Create session ID if it doesn't exist (when role is already selected on page load)
+                const existingSessionId = sessionStorage.getItem('quinsight-session-id');
+                if (!existingSessionId) {
+                  try {
+                    const sessionResponse = await createSession();
+                    const newSessionId = sessionResponse.sessionId;
+                    setSessionId(newSessionId);
+                    sessionStorage.setItem('quinsight-session-id', newSessionId);
+                    console.log('Session ID created after loading stored role (cached auth):', newSessionId);
+                  } catch (error) {
+                    console.error('Failed to create session after loading stored role, generating local session ID:', error);
+                    const newSessionId = generateSessionId();
+                    setSessionId(newSessionId);
+                    sessionStorage.setItem('quinsight-session-id', newSessionId);
+                    console.log('Local session ID generated after loading stored role (cached auth):', newSessionId);
+                  }
+                } else {
+                  setSessionId(existingSessionId);
+                  console.log('Using existing session ID after loading stored role (cached auth):', existingSessionId);
+                }
               } else {
                 // Role ID not found, show selection screen
                 setShowRoleSelection(true);
@@ -163,6 +212,8 @@ export default function App() {
             console.log('User not authenticated');
             setIsAuthenticated(false);
             setShowRoleSelection(false);
+            // Clear session ID if user is not authenticated
+            sessionStorage.removeItem('quinsight-session-id');
           }
         }
       } catch (error) {
@@ -190,13 +241,35 @@ export default function App() {
   };
 
   // Handle role selection
-  const handleRoleSelected = (role: ApplicationRole) => {
+  const handleRoleSelected = async (role: ApplicationRole) => {
     // Save role to session storage
     setSelectedRole(role);
     setSelectedRoleState(role);
     setShowRoleSelection(false);
     console.log('Role selected:', role);
-    // Optionally reload or refresh data based on role
+    
+    // Create session ID immediately when role is selected
+    // Check if session ID already exists, if not create one
+    const existingSessionId = sessionStorage.getItem('quinsight-session-id');
+    if (!existingSessionId) {
+      try {
+        const sessionResponse = await createSession();
+        const newSessionId = sessionResponse.sessionId;
+        setSessionId(newSessionId);
+        sessionStorage.setItem('quinsight-session-id', newSessionId);
+        console.log('Session ID created after role selection:', newSessionId);
+      } catch (error) {
+        console.error('Failed to create session after role selection, generating local session ID:', error);
+        const newSessionId = generateSessionId();
+        setSessionId(newSessionId);
+        sessionStorage.setItem('quinsight-session-id', newSessionId);
+        console.log('Local session ID generated after role selection:', newSessionId);
+      }
+    } else {
+      // Use existing session ID
+      setSessionId(existingSessionId);
+      console.log('Using existing session ID after role selection:', existingSessionId);
+    }
   };
 
   // Handle sign out - clears Azure AD session
@@ -206,6 +279,10 @@ export default function App() {
       clearSelectedRole();
       setSelectedRoleState(null);
       setShowRoleSelection(false);
+      
+      // Clear session ID from sessionStorage
+      sessionStorage.removeItem('quinsight-session-id');
+      setSessionId(null);
       
       await azureLogout();
       // azureLogout will redirect, but clear local state just in case
@@ -218,6 +295,9 @@ export default function App() {
       clearSelectedRole();
       setSelectedRoleState(null);
       setShowRoleSelection(false);
+      // Clear session ID from sessionStorage
+      sessionStorage.removeItem('quinsight-session-id');
+      setSessionId(null);
       setIsAuthenticated(false);
       setUserInfo(null);
       localStorage.removeItem('isAuthenticated');
@@ -576,17 +656,23 @@ export default function App() {
       setApiError(null);
       
       // Ensure we have a session ID before making the query
-      let currentSessionId = sessionId;
+      // Check sessionStorage first, then state, then create new one
+      let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
       if (!currentSessionId) {
         try {
           const sessionResponse = await createSession();
           currentSessionId = sessionResponse.sessionId;
           setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
         } catch (error) {
           console.error('Failed to create session, generating local session ID:', error);
           currentSessionId = generateSessionId();
           setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
         }
+      } else if (currentSessionId !== sessionId) {
+        // If we got it from sessionStorage but state is different, update state
+        setSessionId(currentSessionId);
       }
       
       const response = await apiExecuteQuery({ 
@@ -818,18 +904,24 @@ export default function App() {
     }
 
     // Create or get session ID - ensure we have one before making query
-    let currentSessionId = sessionId;
+    // Check sessionStorage first, then state, then create new one
+    let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
     if (!currentSessionId) {
       try {
         const sessionResponse = await createSession();
         currentSessionId = sessionResponse.sessionId;
         setSessionId(currentSessionId);
+        sessionStorage.setItem('quinsight-session-id', currentSessionId);
       } catch (error) {
         console.error('Failed to create session, generating local session ID:', error);
         // Generate a local session ID if createSession fails
         currentSessionId = generateSessionId();
         setSessionId(currentSessionId);
+        sessionStorage.setItem('quinsight-session-id', currentSessionId);
       }
+    } else if (currentSessionId !== sessionId) {
+      // If we got it from sessionStorage but state is different, update state
+      setSessionId(currentSessionId);
     }
 
     // Start pipeline animation
@@ -882,17 +974,23 @@ export default function App() {
       });
       
       // Create or get session ID - ensure we have one before making query
-      let currentSessionId = sessionId;
+      // Check sessionStorage first, then state, then create new one
+      let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
       if (!currentSessionId) {
         try {
           const sessionResponse = await createSession();
           currentSessionId = sessionResponse.sessionId;
           setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
         } catch (error) {
           console.error('Failed to create session, generating local session ID:', error);
           currentSessionId = generateSessionId();
           setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
         }
+      } else if (currentSessionId !== sessionId) {
+        // If we got it from sessionStorage but state is different, update state
+        setSessionId(currentSessionId);
       }
       
       // Simulate processing delay before starting pipeline
@@ -957,17 +1055,23 @@ export default function App() {
     setQuestionsAsked(prev => prev + 1);
 
     // Create or get session ID - ensure we have one (FAQ queries don't require session ID, but we'll maintain consistency)
-    let currentSessionId = sessionId;
+    // Check sessionStorage first, then state, then create new one
+    let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
     if (!currentSessionId) {
       try {
         const sessionResponse = await createSession();
         currentSessionId = sessionResponse.sessionId;
         setSessionId(currentSessionId);
+        sessionStorage.setItem('quinsight-session-id', currentSessionId);
       } catch (error) {
         console.error('Failed to create session, generating local session ID:', error);
         currentSessionId = generateSessionId();
         setSessionId(currentSessionId);
+        sessionStorage.setItem('quinsight-session-id', currentSessionId);
       }
+    } else if (currentSessionId !== sessionId) {
+      // If we got it from sessionStorage but state is different, update state
+      setSessionId(currentSessionId);
     }
 
     // Start pipeline animation
@@ -1005,17 +1109,23 @@ export default function App() {
       setApiError(null);
       
       // Ensure we have a session ID for FAQ query in conversation mode
-      let currentSessionId = sessionId;
+      // Check sessionStorage first, then state, then create new one
+      let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
       if (!currentSessionId) {
         try {
           const sessionResponse = await createSession();
           currentSessionId = sessionResponse.sessionId;
           setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
         } catch (error) {
           console.error('Failed to create session, generating local session ID:', error);
           currentSessionId = generateSessionId();
           setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
         }
+      } else if (currentSessionId !== sessionId) {
+        // If we got it from sessionStorage but state is different, update state
+        setSessionId(currentSessionId);
       }
       
       console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);

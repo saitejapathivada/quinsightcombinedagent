@@ -27,7 +27,7 @@ console.log('API Configuration:', {
 const API_TIMEOUT = 120000; // 120 seconds - Bedrock queries can take longer
 
 // Helper function to get headers with Azure AD bearer token
-async function getAuthHeaders(includeAcceptHeader: boolean = false, includeRoleHeader: boolean = false): Promise<Record<string, string>> {
+async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -38,8 +38,8 @@ async function getAuthHeaders(includeAcceptHeader: boolean = false, includeRoleH
   }
   
   try {
-    // Import getAccessToken and getSelectedRole from auth service
-    const { getAccessToken, getSelectedRole } = await import('./auth');
+    // Import getAccessToken from auth service
+    const { getAccessToken } = await import('./auth');
     const token = await getAccessToken();
     
     if (token) {
@@ -47,20 +47,39 @@ async function getAuthHeaders(includeAcceptHeader: boolean = false, includeRoleH
     } else {
       console.warn('No access token available for API request');
     }
-    
-    // Add active role header only if explicitly requested (for endpoints that need it, like Bedrock)
-    // FAQ questions endpoint uses query parameter instead, so we don't send this header there
-    if (includeRoleHeader) {
-      const selectedRole = getSelectedRole();
-      if (selectedRole) {
-        headers['X-Active-Role'] = selectedRole.id;
-        console.log('Including active role in API request:', selectedRole.id);
-      }
-    }
   } catch (error) {
     console.error('Error getting access token:', error);
     // Continue without token - backend will return 401 if auth is required
   }
+  
+  return headers;
+}
+
+// Helper function to get active role ID from session storage
+// This function is called synchronously, so we use dynamic import to avoid circular dependencies
+async function getActiveRoleId(): Promise<string | null> {
+  try {
+    const { getSelectedRole } = await import('./auth');
+    const selectedRole = getSelectedRole();
+    return selectedRole ? selectedRole.id : null;
+  } catch (error) {
+    console.error('Error getting active role:', error);
+    return null;
+  }
+}
+
+// Helper function to add Bedrock-specific headers (Session ID and Trace ID)
+function addBedrockHeaders(headers: Record<string, string>, sessionId: string, traceId: string): Record<string, string> {
+  // Add Bedrock AgentCore Runtime Session ID header (uses existing sessionId)
+  headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id'] = sessionId;
+  
+  // Add Bedrock Trace ID header (unique per request)
+  headers['X-Amzn-Trace-Id'] = traceId;
+  
+  console.log('Added Bedrock headers:', {
+    sessionId: sessionId.substring(0, 20) + '...',
+    traceId: traceId.substring(0, 20) + '...',
+  });
   
   return headers;
 }
@@ -333,6 +352,17 @@ export function generateSessionId(): string {
   return `session-${timestamp}-${random}-${extra}`.substring(0, 40); // Ensure at least 33 chars
 }
 
+// Generate unique trace ID (33+ characters with timestamp + random combo)
+export function generateTraceId(): string {
+  // Generate trace ID with timestamp and random combination
+  const timestamp = Date.now().toString(36); // Base36 timestamp
+  const random1 = Math.random().toString(36).substring(2, 15);
+  const random2 = Math.random().toString(36).substring(2, 15);
+  const random3 = Math.random().toString(36).substring(2, 15);
+  // Format: trace-timestamp-random1-random2-random3 (ensures 33+ chars)
+  return `trace-${timestamp}-${random1}-${random2}-${random3}`.substring(0, 50); // Ensure at least 33 chars
+}
+
 // Types for API requests and responses
 export interface QueryRequest {
   query: string;
@@ -455,25 +485,38 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
   const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
   const RETRY_DELAY = 2000; // Wait 2 seconds before retry
   
-  // Payload for user query: question_id is null, question is user input
+  // Generate unique trace ID for this request (new for each query)
+  const traceId = generateTraceId();
+  
+  // Get active role ID to include in request body
+  const activeRole = await getActiveRoleId();
+  
+  // Payload for user query: question_id is null, question is user input, activeRole in body
   const requestBody = JSON.stringify({
     question_id: null,
     question: request.query,
+    ...(activeRole && { activeRole }), // Include activeRole only if it exists
   }, null, 0);
   
     try {
       // Get headers with Azure AD bearer token and Accept header for SSE
-      // Include role header for Bedrock endpoints
-      const headers = await getAuthHeaders(true, true);
+      let headers = await getAuthHeaders(true);
+      
+      // Add Bedrock-specific headers (Session ID and Trace ID)
+      headers = addBedrockHeaders(headers, sessionId, traceId);
       
       console.log('Executing user query to Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
       console.log('Session ID:', sessionId);
+      console.log('Trace ID:', traceId);
+      console.log('Active Role:', activeRole || 'None');
       console.log('Request payload:', requestBody);
       console.log('Request headers:', { 
         ...headers, 
         Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
         'Content-Type': headers['Content-Type'],
         'Accept': headers['Accept'],
+        'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
+        'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
       });
       
       // Verify token is actually present
@@ -978,7 +1021,7 @@ export async function getFaqQueries(activeRole?: string): Promise<FaqQuestion[]>
   
   try {
     // Don't include X-Active-Role header for FAQ questions - role is passed as query parameter
-    const headers = await getAuthHeaders(false, false);
+    const headers = await getAuthHeaders(false);
     const response = await fetch(url, {
       method: 'GET',
       headers,
@@ -1097,26 +1140,39 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
   const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
   const RETRY_DELAY = 2000; // Wait 2 seconds before retry
   
-  // Payload for FAQ query: question_id is the FAQ ID, question is null
+  // Generate unique trace ID for this request (new for each query)
+  const traceId = generateTraceId();
+  
+  // Get active role ID to include in request body
+  const activeRole = await getActiveRoleId();
+  
+  // Payload for FAQ query: question_id is the FAQ ID, question is null, activeRole in body
   const requestBody = JSON.stringify({
     question_id: questionId,
     question: null,
+    ...(activeRole && { activeRole }), // Include activeRole only if it exists
   }, null, 0);
   
   try {
     // Get headers with Azure AD bearer token and Accept header for SSE
-    // Include role header for Bedrock endpoints
-    const headers = await getAuthHeaders(true, true);
+    let headers = await getAuthHeaders(true);
+    
+    // Add Bedrock-specific headers (Session ID and Trace ID)
+    headers = addBedrockHeaders(headers, currentSessionId, traceId);
     
     console.log('Executing FAQ query:', questionId);
     console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
     console.log('Session ID:', currentSessionId);
+    console.log('Trace ID:', traceId);
+    console.log('Active Role:', activeRole || 'None');
     console.log('Request payload:', requestBody);
     console.log('Request headers:', { 
       ...headers, 
       Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
       'Content-Type': headers['Content-Type'],
       'Accept': headers['Accept'],
+      'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
+      'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
     });
     
     // Verify token is actually present
