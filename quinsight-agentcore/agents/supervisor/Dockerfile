@@ -26,6 +26,7 @@ RUN useradd -m -u 1000 bedrock_agentcore
 COPY agents/ ./agents/
 COPY prompts/ ./prompts/
 COPY shared/ ./shared/
+COPY observability/ ./observability/
 
 # Switch to non-root user
 USER bedrock_agentcore

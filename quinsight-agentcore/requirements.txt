@@ -2,7 +2,8 @@
 # OpenTelemetry will be installed via Dockerfile: aws-opentelemetry-distro>=0.10.1
 
 # Core Strands Agent Framework
-strands-agents
+# strands-agents[otel] includes OpenTelemetry dependencies for Langfuse integration
+strands-agents[otel]
 strands-agents-tools
 
 # AWS Bedrock AgentCore
@@ -23,6 +24,10 @@ pydantic>=2.0.0
 pandas>=2.0.0
 numpy>=1.24.0
 scipy>=1.10.0
+
+# Langfuse observability (Python SDK v3 is OTEL-based)
+langfuse>=3.0.0
+opentelemetry-exporter-otlp-proto-http>=1.20.0
 
 # Database connectivity (required by FAQ Lambda for Redshift connection)
 redshift-connector>=2.0.0
