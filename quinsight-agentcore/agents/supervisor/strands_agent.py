@@ -65,14 +65,43 @@ Version: 1.3.0 - Complete Non-FAQ Path Implementation
 
 from strands import Agent, tool
 from strands.models import BedrockModel
-from typing import Dict, Any, Optional
+import strands.telemetry.tracer as strands_tracer
+from typing import Dict, Any, Optional, List
 from pathlib import Path
+from contextlib import contextmanager
 import json
 import boto3
 import os
 import logging
 import time
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
+
+# Disable Strands' internal OTEL exporter to prevent duplicate traces
+# Langfuse will be the single source of truth for observability
+class _NoOpTracer:
+    """Disable Strands' internal OTEL exporter so Langfuse stays single-trace."""
+
+    def __getattr__(self, _name):  # type: ignore[override]
+        def _noop(*_args, **_kwargs):
+            return None
+
+        return _noop
+
+
+if os.environ.get("DISABLE_STRANDS_OTEL", "true").lower() in {"1", "true", "yes"}:
+    _noop_tracer = _NoOpTracer()
+
+    def _get_noop_tracer():
+        return _noop_tracer
+
+    strands_tracer._tracer_instance = _noop_tracer  # type: ignore[attr-defined]
+    strands_tracer.get_tracer = _get_noop_tracer  # type: ignore[assignment]
+
+# Import observability helpers for Langfuse integration
+from observability.langfuse_config import (
+    get_langfuse_client,
+    configure_otel_for_langfuse,
+)
 
 # Import specialized agent tools using "Agents as Tools" pattern
 # Each agent is implemented as a callable tool function that can be invoked directly
@@ -115,6 +144,10 @@ logger = logging.getLogger(__name__)
 # Log startup for deployment verification
 logger.info("Supervisor Agent initializing")
 
+# Configure OTEL exporter for Langfuse and initialize client
+configure_otel_for_langfuse()
+langfuse_client = get_langfuse_client()
+
 # Initialize BedrockAgentCoreApp - required entry point for AgentCore Runtime
 # This app handles HTTP request/response conversion and async streaming support
 app = BedrockAgentCoreApp()
@@ -145,6 +178,88 @@ def get_lambda_client():
         region = os.environ.get('AWS_REGION', os.environ.get('AWS_DEFAULT_REGION', 'us-west-2'))
         _lambda_client = boto3.client('lambda', region_name=region)
     return _lambda_client
+
+
+@contextmanager
+def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
+    """
+    Safely create a Langfuse child span so we can build a hierarchy even if
+    Langfuse is disabled or throws errors.
+    """
+    if not parent_span:
+        yield None
+        return
+
+    try:
+        if hasattr(parent_span, "start_observation"):
+            span = parent_span.start_observation(
+                name=name,
+                as_type=span_type,
+                **span_kwargs,
+            )
+        else:
+            span = parent_span.start_span(name=name, **span_kwargs)
+    except Exception as err:  # pragma: no cover - defensive
+        logger.warning("Failed to start child span %s: %s", name, err)
+        span = None
+
+    try:
+        yield span
+    finally:
+        if span:
+            try:
+                span.end()
+            except Exception as err:  # pragma: no cover - defensive
+                logger.warning("Failed to end child span %s: %s", name, err)
+
+
+def _record_reasoning_step(
+    parent_span,
+    name: str,
+    *,
+    reason: Optional[str] = None,
+    inputs: Optional[Dict[str, Any]] = None,
+    outputs: Optional[Dict[str, Any]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    span_type: str = "event",
+) -> None:
+    """Lightweight helper to document what the supervisor is thinking."""
+
+    if not parent_span:
+        return
+
+    payload_input: Dict[str, Any] = {}
+    if reason:
+        payload_input["reason"] = reason
+    if inputs:
+        payload_input.update(inputs)
+
+    with _child_span(
+        parent_span,
+        name,
+        span_type=span_type,
+        input=payload_input,
+        metadata=metadata,
+    ) as thinking_span:
+        if thinking_span and outputs:
+            try:
+                thinking_span.update(output=outputs)
+            except Exception as err:  # pragma: no cover - defensive
+                logger.warning("Failed to update reasoning span %s: %s", name, err)
+
+
+def _summarize_results(rows: List[Dict[str, Any]], max_rows: int = 3) -> Dict[str, Any]:
+    """Return lightweight preview metadata for Langfuse spans."""
+    if not rows:
+        return {"row_count": 0, "columns": [], "preview": []}
+
+    columns = list(rows[0].keys())
+    preview = rows[:max_rows]
+    return {
+        "row_count": len(rows),
+        "columns": columns,
+        "preview": preview,
+    }
 
 
 @tool
@@ -378,6 +493,46 @@ supervisor_agent = Agent(
 logger.info("Supervisor Agent initialization complete")
 
 
+@contextmanager
+def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str):
+    """
+    Context manager for Langfuse observation tracing.
+    
+    Creates a Langfuse observation if trace context is provided, otherwise no-op.
+    This enables distributed tracing across agent invocations.
+    
+    Args:
+        trace_id: Trace ID from caller (optional)
+        parent_obs_id: Parent observation ID from caller (optional)
+        name: Name for this observation
+        
+    Yields:
+        None - context is established for duration of the block
+    """
+    if langfuse_client and trace_id:
+        try:
+            # Use Langfuse context manager as per official docs
+            with langfuse_client.start_as_current_observation(
+                name=name,
+                trace_context={
+                    "trace_id": trace_id,
+                    "parent_observation_id": parent_obs_id
+                }
+            ):
+                logger.info(f"Started Langfuse observation: {name}, trace_id={trace_id}")
+                yield
+        except Exception as e:
+            logger.warning(f"Failed to create Langfuse observation: {e}, continuing without tracing")
+            yield
+    else:
+        # No trace context or client not available - proceed without tracing
+        if not langfuse_client:
+            logger.debug("Langfuse client not available, skipping observation")
+        elif not trace_id:
+            logger.debug("No trace_id provided, skipping observation")
+        yield
+
+
 @app.entrypoint
 async def handler(payload: Dict[str, Any]):
     """
@@ -391,9 +546,9 @@ async def handler(payload: Dict[str, Any]):
     REQUEST FORMATS SUPPORTED:
     --------------------------
     The handler supports multiple payload formats for compatibility:
-    1. Direct format: {"question_id": "...", "question": "..."}
-    2. AWS SDK wrapper: {"input": {"question_id": "...", "question": "..."}}
-    3. String JSON: '{"question_id": "...", "question": "..."}'
+    1. Direct format: {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "..."}
+    2. AWS SDK wrapper: {"input": {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "..."}}
+    3. String JSON: '{"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "..."}'
     
     ROUTING LOGIC:
     --------------
@@ -409,6 +564,12 @@ async def handler(payload: Dict[str, Any]):
     - Calls visualization_agent_tool with query results
     - Returns: {query, data, visualization}
     
+    LANGFUSE TRACING:
+    -----------------
+    The handler supports distributed tracing via Langfuse by accepting:
+    - trace_id: Trace identifier from caller for distributed tracing
+    - parent_obs_id: Parent observation ID to link this execution in trace hierarchy
+    
     ERROR HANDLING:
     --------------
     All errors are caught and returned as structured error responses with request_id
@@ -418,6 +579,8 @@ async def handler(payload: Dict[str, Any]):
         payload: Request payload dictionary or string containing:
             - question_id (optional): FAQ question identifier
             - question (optional): Natural language question
+            - trace_id (optional): Langfuse trace ID for distributed tracing
+            - parent_obs_id (optional): Langfuse parent observation ID
     
     Yields:
         Dict[str, Any]: Response dictionary with structure:
@@ -429,6 +592,15 @@ async def handler(payload: Dict[str, Any]):
     request_start = time.time()
     # Generate unique request ID for traceability across all log entries
     request_id = f"req-{int(request_start * 1000)}"
+    
+    # Initialize Strands telemetry and setup OTLP exporter (per official Langfuse docs)
+    try:
+        from strands.telemetry import StrandsTelemetry
+        strands_telemetry = StrandsTelemetry()
+        strands_telemetry.setup_otlp_exporter()
+        logger.info("Strands OTLP exporter initialized successfully")
+    except Exception as telemetry_err:
+        logger.warning(f"Failed to initialize Strands telemetry: {telemetry_err}")
     
     try:
         logger.info(f"Request received: id={request_id}")
@@ -449,7 +621,11 @@ async def handler(payload: Dict[str, Any]):
         question_id = payload.get('question_id')
         question = payload.get('question')
         
-        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}")
+        # Extract trace context for Langfuse distributed tracing
+        trace_id = payload.get('trace_id')
+        parent_obs_id = payload.get('parent_obs_id')
+        
+        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, has_trace_context={bool(trace_id)}")
         
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
@@ -459,119 +635,131 @@ async def handler(payload: Dict[str, Any]):
             # Flow: Supervisor → FAQ Lambda → DynamoDB (SQL template) → Redshift → Viz Agent → Response
             logger.info(f"Routing decision: FAQ path selected for question_id={question_id}, id={request_id}")
             
-            # Step 1: Fetch FAQ data by invoking FAQ Lambda
-            # The Lambda retrieves SQL template from DynamoDB and executes on Redshift
-            faq_start = time.time()
-            logger.info("[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
-            faq_result = fetch_faq_data(question_id)
-            faq_time = time.time() - faq_start
-            
-            # Check for errors in FAQ Lambda response
-            if "error" in faq_result:
-                total_time = time.time() - request_start
-                logger.error(
-                    "[PERF] FAQ processing failed - id=%s, faq_lambda_time=%.3fs, total_time=%.3fs, error=%s",
-                    request_id, faq_time, total_time, faq_result['error']
-                )
-                result = {
-                    "query": None,
-                    "data": [],
-                    "error": faq_result["error"]
-                }
-            else:
-                # Extract SQL query and results from FAQ Lambda response
-                sql_query = faq_result.get("sql_query", "")
-                results = faq_result.get("results", [])
-                row_count = len(results)
-                query_length = len(sql_query)
-                logger.info(
-                    "[PERF] FAQ Lambda complete - id=%s, rows=%d, query_length=%d, faq_lambda_time=%.3fs",
-                    request_id, row_count, query_length, faq_time
-                )
+            # Wrap execution in Langfuse observation context for distributed tracing
+            with _langfuse_observation_context(trace_id, parent_obs_id, "supervisor-faq-path"):
                 
-                # Step 2: Generate visualization if we have data and visualization tool is available
-                # Visualization agent generates Recharts-compatible charts, KPIs, and insights
-                if results and visualization_agent_tool:
-                    try:
-                        viz_start = time.time()
-                        logger.info("[PERF] FAQ path - Generating visualization - id=%s, rows=%d", request_id, row_count)
-                        
-                        # Call visualization agent tool with SQL query and results
-                        # The viz agent analyzes the data and generates Recharts-compatible visualizations
-                        # Metadata includes question_id and source path for context
-                        metadata = {"question_id": question_id, "source": "faq_path"}
-                        viz_response_str = visualization_agent_tool(
-                            sql_query=sql_query,
-                            results=results,
-                            metadata=metadata
-                        )
-                        
-                        viz_duration = time.time() - viz_start
-                        logger.info("[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
-                        
-                        # Validate visualization agent response before parsing
-                        # Response must be a JSON string for parsing
-                        if not viz_response_str or not isinstance(viz_response_str, str):
-                            logger.error(f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
-                            raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
-                        
-                        # Parse visualization response JSON
+                # Step 1: Fetch FAQ data by invoking FAQ Lambda
+                # The Lambda retrieves SQL template from DynamoDB and executes on Redshift
+                faq_start = time.time()
+                logger.info("[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
+                faq_result = fetch_faq_data(question_id)
+                faq_time = time.time() - faq_start
+                
+                # Check for errors in FAQ Lambda response
+                if "error" in faq_result:
+                    total_time = time.time() - request_start
+                    logger.error(
+                        "[PERF] FAQ processing failed - id=%s, faq_lambda_time=%.3fs, total_time=%.3fs, error=%s",
+                        request_id, faq_time, total_time, faq_result['error']
+                    )
+                    result = {
+                        "query": None,
+                        "data": [],
+                        "error": faq_result["error"]
+                    }
+                else:
+                    # Extract SQL query and results from FAQ Lambda response
+                    sql_query = faq_result.get("sql_query", "")
+                    results = faq_result.get("results", [])
+                    row_count = len(results)
+                    query_length = len(sql_query)
+                    logger.info(
+                        "[PERF] FAQ Lambda complete - id=%s, rows=%d, query_length=%d, faq_lambda_time=%.3fs",
+                        request_id, row_count, query_length, faq_time
+                    )
+                    
+                    # Step 2: Generate visualization if we have data and visualization tool is available
+                    # Visualization agent generates Recharts-compatible charts, KPIs, and insights
+                    if results and visualization_agent_tool:
                         try:
-                            viz_response = json.loads(viz_response_str)
+                            viz_start = time.time()
+                            logger.info("[PERF] FAQ path - Generating visualization - id=%s, rows=%d", request_id, row_count)
                             
-                            # Extract visualization object from response
-                            # The viz agent returns: {query, result, visualization}
-                            viz_obj = viz_response.get("visualization", {}) or {}
+                            # Call visualization agent tool with SQL query and results
+                            # The viz agent analyzes the data and generates Recharts-compatible visualizations
+                            # Metadata includes question_id and source path for context
+                            metadata = {"question_id": question_id, "source": "faq_path"}
+                            viz_response_str = visualization_agent_tool(
+                                sql_query=sql_query,
+                                results=results,
+                                metadata=metadata
+                            )
                             
-                            # Enrich visualization metadata with row counts
-                            if isinstance(viz_obj, dict):
-                                viz_metadata = viz_obj.setdefault("metadata", {})
-                                viz_metadata.setdefault("total_rows", row_count)
-                                viz_metadata.setdefault("visualization_rows", len(results))
+                            viz_duration = time.time() - viz_start
+                            logger.info("[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
                             
-                            # Build final response
-                            # Client receives: {query, data, visualization}
-                            result = {
-                                "query": viz_response.get("query", sql_query),
-                                "data": results,
-                                "visualization": viz_obj
-                            }
-                        except (json.JSONDecodeError, ValueError, TypeError) as e:
-                            logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
-                            # Fallback to basic response
+                            # Validate visualization agent response before parsing
+                            # Response must be a JSON string for parsing
+                            if not viz_response_str or not isinstance(viz_response_str, str):
+                                logger.error(f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
+                                raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
+                            
+                            # Parse visualization response JSON
+                            try:
+                                viz_response = json.loads(viz_response_str)
+                                
+                                # Extract visualization object from response
+                                # The viz agent returns: {query, result, visualization}
+                                viz_obj = viz_response.get("visualization", {}) or {}
+                                
+                                # Enrich visualization metadata with row counts
+                                if isinstance(viz_obj, dict):
+                                    viz_metadata = viz_obj.setdefault("metadata", {})
+                                    viz_metadata.setdefault("total_rows", row_count)
+                                    viz_metadata.setdefault("visualization_rows", len(results))
+                                
+                                # Build final response
+                                # Client receives: {query, data, visualization}
+                                result = {
+                                    "query": viz_response.get("query", sql_query),
+                                    "data": results,
+                                    "visualization": viz_obj
+                                }
+                            except (json.JSONDecodeError, ValueError, TypeError) as e:
+                                logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                # Fallback to basic response
+                                result = {
+                                    "query": sql_query,
+                                    "data": results
+                                }
+                        except Exception as e:
+                            logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
+                            # Fallback to basic response without visualization
                             result = {
                                 "query": sql_query,
                                 "data": results
                             }
-                    except Exception as e:
-                        logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
-                        # Fallback to basic response without visualization
+                    else:
+                        # No data or visualization tool not available - return basic response
+                        if not results:
+                            logger.warning(f"No results returned from FAQ query: id={request_id}")
+                        if not visualization_agent_tool:
+                            logger.warning(f"Visualization tool not available: id={request_id}")
+                        
                         result = {
                             "query": sql_query,
                             "data": results
                         }
-                else:
-                    # No data or visualization tool not available - return basic response
-                    if not results:
-                        logger.warning(f"No results returned from FAQ query: id={request_id}")
-                    if not visualization_agent_tool:
-                        logger.warning(f"Visualization tool not available: id={request_id}")
-                    
-                    result = {
-                        "query": sql_query,
-                        "data": results
-                    }
             
-            # Return as dict (BedrockAgentCoreApp will handle JSON encoding)
-            response_size = len(json.dumps(result))
-            total_duration = time.time() - request_start
-            logger.info(
-                "[PERF] FAQ path complete - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
-                "viz_time=%.3fs, response_size=%d bytes",
-                request_id, total_duration, faq_time, 
-                viz_duration if 'viz_duration' in locals() else 0, response_size
-            )
-            yield result
+                # Return as dict (BedrockAgentCoreApp will handle JSON encoding)
+                response_size = len(json.dumps(result))
+                total_duration = time.time() - request_start
+                logger.info(
+                    "[PERF] FAQ path complete - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
+                    "viz_time=%.3fs, response_size=%d bytes",
+                    request_id, total_duration, faq_time, 
+                    viz_duration if 'viz_duration' in locals() else 0, response_size
+                )
+                
+                # Flush Langfuse traces before returning (critical for serverless/container environments)
+                if langfuse_client:
+                    try:
+                        langfuse_client.flush()
+                        logger.info("Langfuse traces flushed successfully")
+                    except Exception as flush_err:
+                        logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+                
+                yield result
             
         elif question:
             # Non-FAQ Path - Natural language query with complete execution flow
@@ -579,264 +767,276 @@ async def handler(payload: Dict[str, Any]):
             # Flow: Supervisor → Metadata Agent → Grounding Payload → QueryExec Agent → Lambda → Redshift → Viz Agent → Response
             logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
             
-            try:
-                # Step 1: Validate metadata agent tool availability
-                # Metadata agent is required for non-FAQ path to convert NL question to grounding payload
-                if not metadata_agent_tool:
-                    logger.error(f"Metadata agent tool not available: id={request_id}")
-                    result = {
-                        "query": None,
-                        "data": [],
-                        "grounding_payload": None,
-                        "error": "Metadata agent tool not available"
-                    }
-                    total_duration = time.time() - request_start
-                    logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
-                    yield result
-                    return
+            # Wrap execution in Langfuse observation context for distributed tracing
+            with _langfuse_observation_context(trace_id, parent_obs_id, "supervisor-non-faq-path"):
                 
-                # Step 1: Call metadata agent to convert natural language question to grounding payload
-                # The metadata agent analyzes the question and discovers relevant tables/columns from schema
-                # It loads metadata instructions from DynamoDB and combines with system prompt
-                metadata_start = time.time()
-                logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
-                
-                # For MVP: use default instructions_type
-                # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
-                instructions_type = "default"
-                grounding_payload_json = metadata_agent_tool(question, instructions_type=instructions_type)
-                
-                metadata_duration = time.time() - metadata_start
-                logger.info(
-                    "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
-                    request_id, metadata_duration, len(grounding_payload_json)
-                )
-                
-                # Parse grounding payload JSON response from metadata agent
-                # Grounding payload structure: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
                 try:
-                    grounding_payload = json.loads(grounding_payload_json)
-                    
-                    # Check for errors in metadata agent response
-                    # Metadata agent may return error if instructions not found or parsing fails
-                    if "error" in grounding_payload:
-                        logger.error(f"Metadata agent returned error: id={request_id}, error={grounding_payload['error']}")
+                    # Step 1: Validate metadata agent tool availability
+                    # Metadata agent is required for non-FAQ path to convert NL question to grounding payload
+                    if not metadata_agent_tool:
+                        logger.error(f"Metadata agent tool not available: id={request_id}")
                         result = {
                             "query": None,
                             "data": [],
-                            "grounding_payload": grounding_payload,
-                            "error": grounding_payload.get("error", "Unknown error from metadata agent")
+                            "grounding_payload": None,
+                            "error": "Metadata agent tool not available"
                         }
-                    else:
-                        # Grounding payload generated successfully - proceed to QueryExec agent
-                        logger.info(f"Grounding payload generated successfully: id={request_id}, tables={len(grounding_payload.get('tables', []))}, columns={len(grounding_payload.get('columns', []))}")
+                        total_duration = time.time() - request_start
+                        logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
+                        yield result
+                        return
+                    
+                    # Step 1: Call metadata agent to convert natural language question to grounding payload
+                    # The metadata agent analyzes the question and discovers relevant tables/columns from schema
+                    # It loads metadata instructions from DynamoDB and combines with system prompt
+                    metadata_start = time.time()
+                    logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
+                    
+                    # For MVP: use default instructions_type
+                    # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
+                    instructions_type = "default"
+                    grounding_payload_json = metadata_agent_tool(question, instructions_type=instructions_type)
+                    
+                    metadata_duration = time.time() - metadata_start
+                    logger.info(
+                        "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
+                        request_id, metadata_duration, len(grounding_payload_json)
+                    )
+                    
+                    # Parse grounding payload JSON response from metadata agent
+                    # Grounding payload structure: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
+                    try:
+                        grounding_payload = json.loads(grounding_payload_json)
                         
-                        # Step 2: Call QueryExec agent with grounding payload for SQL generation and execution
-                        # QueryExec agent normalizes the grounding payload, generates SQL, validates, and executes
-                        if query_exec_agent_tool:
-                            try:
-                                query_exec_start = time.time()
-                                logger.info(
-                                    "[PERF] Non-FAQ path - Calling QueryExec agent - id=%s, grounding_tables=%d",
-                                    request_id, len(grounding_payload.get('tables', []))
-                                )
-                                
-                                # Call QueryExec agent with grounding payload
-                                # The QueryExec agent handles:
-                                # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
-                                # 2. SQL generation from natural language using Claude 3 Sonnet
-                                # 3. Hybrid authorization (Python rules + LLM semantic validation)
-                                # 4. Query execution via shared Lambda function on Redshift
-                                # Grounding payload is passed as dict - tool handles all parsing/normalization internally
-                                query_exec_result_json = query_exec_agent_tool(
-                                    user_question=question,
-                                    grounding=grounding_payload  # Pass as dict - tool handles normalization internally
-                                )
-                                
-                                query_exec_duration = time.time() - query_exec_start
-                                logger.info(
-                                    "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
-                                    request_id, query_exec_duration, len(query_exec_result_json)
-                                )
-                                
-                                # Parse QueryExec agent response JSON
-                                # Response structure: {user_question, query, status, authorized, rows_returned, columns, data, visualization_data, ...}
+                        # Check for errors in metadata agent response
+                        # Metadata agent may return error if instructions not found or parsing fails
+                        if "error" in grounding_payload:
+                            logger.error(f"Metadata agent returned error: id={request_id}, error={grounding_payload['error']}")
+                            result = {
+                                "query": None,
+                                "data": [],
+                                "grounding_payload": grounding_payload,
+                                "error": grounding_payload.get("error", "Unknown error from metadata agent")
+                            }
+                        else:
+                            # Grounding payload generated successfully - proceed to QueryExec agent
+                            logger.info(f"Grounding payload generated successfully: id={request_id}, tables={len(grounding_payload.get('tables', []))}, columns={len(grounding_payload.get('columns', []))}")
+                            
+                            # Step 2: Call QueryExec agent with grounding payload for SQL generation and execution
+                            # QueryExec agent normalizes the grounding payload, generates SQL, validates, and executes
+                            if query_exec_agent_tool:
                                 try:
-                                    query_exec_result = json.loads(query_exec_result_json)
+                                    query_exec_start = time.time()
+                                    logger.info(
+                                        "[PERF] Non-FAQ path - Calling QueryExec agent - id=%s, grounding_tables=%d",
+                                        request_id, len(grounding_payload.get('tables', []))
+                                    )
                                     
-                                    # Check query execution status
-                                    # Status can be: SUCCESS, UNAUTHORIZED, FAILED, ERROR
-                                    status = query_exec_result.get("status", "UNKNOWN")
-                                    if status != "SUCCESS":
-                                        # Query execution failed or was unauthorized
-                                        # Extract error message: prefer error field, fallback to authorization_message only for UNAUTHORIZED
-                                        if status == "UNAUTHORIZED":
-                                            # For unauthorized queries, use authorization_message
-                                            error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query not authorized")
+                                    # Call QueryExec agent with grounding payload
+                                    # The QueryExec agent handles:
+                                    # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
+                                    # 2. SQL generation from natural language using Claude 3 Sonnet
+                                    # 3. Hybrid authorization (Python rules + LLM semantic validation)
+                                    # 4. Query execution via shared Lambda function on Redshift
+                                    # Grounding payload is passed as dict - tool handles all parsing/normalization internally
+                                    query_exec_result_json = query_exec_agent_tool(
+                                        user_question=question,
+                                        grounding=grounding_payload  # Pass as dict - tool handles normalization internally
+                                    )
+                                    
+                                    query_exec_duration = time.time() - query_exec_start
+                                    logger.info(
+                                        "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
+                                        request_id, query_exec_duration, len(query_exec_result_json)
+                                    )
+                                    
+                                    # Parse QueryExec agent response JSON
+                                    # Response structure: {user_question, query, status, authorized, rows_returned, columns, data, visualization_data, ...}
+                                    try:
+                                        query_exec_result = json.loads(query_exec_result_json)
+                                        
+                                        # Check query execution status
+                                        # Status can be: SUCCESS, UNAUTHORIZED, FAILED, ERROR
+                                        status = query_exec_result.get("status", "UNKNOWN")
+                                        if status != "SUCCESS":
+                                            # Query execution failed or was unauthorized
+                                            # Extract error message: prefer error field, fallback to authorization_message only for UNAUTHORIZED
+                                            if status == "UNAUTHORIZED":
+                                                # For unauthorized queries, use authorization_message
+                                                error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query not authorized")
+                                            else:
+                                                # For execution failures, use error field (should be present)
+                                                error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query execution failed")
+                                            
+                                            logger.error(f"QueryExec agent returned error: id={request_id}, status={status}, error={error_msg}")
+                                            result = {
+                                                "query": query_exec_result.get("query"),
+                                                "data": [],
+                                                "grounding_payload": grounding_payload,
+                                                "error": error_msg,
+                                                "status": status
+                                            }
                                         else:
-                                            # For execution failures, use error field (should be present)
-                                            error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query execution failed")
-                                        
-                                        logger.error(f"QueryExec agent returned error: id={request_id}, status={status}, error={error_msg}")
-                                        result = {
-                                            "query": query_exec_result.get("query"),
-                                            "data": [],
-                                            "grounding_payload": grounding_payload,
-                                            "error": error_msg,
-                                            "status": status
-                                        }
-                                    else:
-                                        # QueryExec succeeded - extract SQL query and results
-                                        sql_query = query_exec_result.get("query", "")
-                                        
-                                        # Extract complete data arrays for visualization and response
-                                        full_data = query_exec_result.get("data", [])
-                                        visualization_data = query_exec_result.get("visualization_data", full_data)
-                                        columns = query_exec_result.get("columns", [])
-                                        row_count = len(full_data)
-                                        
-                                        logger.info(
-                                            "[PERF] QueryExec succeeded - id=%s, rows=%d, query_length=%d, viz_data_rows=%d",
-                                            request_id, row_count, len(sql_query), len(visualization_data)
-                                        )
-                                        
-                                        # Step 3: Call Viz agent with query results for visualization generation
-                                        # Viz agent generates Recharts-compatible charts, KPIs, and insights
-                                        # Only proceed if we have data and visualization tool is available
-                                        if visualization_agent_tool and visualization_data:
-                                            try:
-                                                viz_start = time.time()
-                                                logger.info(
-                                                    "[PERF] Non-FAQ path - Generating visualization - id=%s, viz_rows=%d, total_rows=%d",
-                                                    request_id, len(visualization_data), row_count
-                                                )
-                                                
-                                                # Call visualization agent with complete query results
-                                                metadata = {"source": "non_faq_path", "request_id": request_id}
-                                                viz_response_str = visualization_agent_tool(
-                                                    sql_query=sql_query,
-                                                    results=visualization_data,  # Complete dataset
-                                                    metadata=metadata
-                                                )
-                                                
-                                                viz_duration = time.time() - viz_start
-                                                logger.info(
-                                                    "[PERF] Visualization generated - id=%s, duration=%.3fs",
-                                                    request_id, viz_duration
-                                                )
-                                                
-                                                # Validate visualization agent response before parsing
-                                                # Response must be a valid JSON string
-                                                if not viz_response_str or not isinstance(viz_response_str, str):
-                                                    logger.error(f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
-                                                    raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
-                                                
-                                                # Parse visualization response JSON
+                                            # QueryExec succeeded - extract SQL query and results
+                                            sql_query = query_exec_result.get("query", "")
+                                            
+                                            # Extract complete data arrays for visualization and response
+                                            full_data = query_exec_result.get("data", [])
+                                            visualization_data = query_exec_result.get("visualization_data", full_data)
+                                            columns = query_exec_result.get("columns", [])
+                                            row_count = len(full_data)
+                                            
+                                            logger.info(
+                                                "[PERF] QueryExec succeeded - id=%s, rows=%d, query_length=%d, viz_data_rows=%d",
+                                                request_id, row_count, len(sql_query), len(visualization_data)
+                                            )
+                                            
+                                            # Step 3: Call Viz agent with query results for visualization generation
+                                            # Viz agent generates Recharts-compatible charts, KPIs, and insights
+                                            # Only proceed if we have data and visualization tool is available
+                                            if visualization_agent_tool and visualization_data:
                                                 try:
-                                                    viz_response = json.loads(viz_response_str)
+                                                    viz_start = time.time()
+                                                    logger.info(
+                                                        "[PERF] Non-FAQ path - Generating visualization - id=%s, viz_rows=%d, total_rows=%d",
+                                                        request_id, len(visualization_data), row_count
+                                                    )
                                                     
-                                                    # Extract visualization object from response
-                                                    # Viz agent returns: {query, result, visualization}
-                                                    viz_obj = viz_response.get("visualization", {})
+                                                    # Call visualization agent with complete query results
+                                                    metadata = {"source": "non_faq_path", "request_id": request_id}
+                                                    viz_response_str = visualization_agent_tool(
+                                                        sql_query=sql_query,
+                                                        results=visualization_data,  # Complete dataset
+                                                        metadata=metadata
+                                                    )
                                                     
-                                                    # Build final response with complete data
-                                                    result = {
-                                                        "query": viz_response.get("query", sql_query),
-                                                        "data": full_data,
-                                                        "visualization": viz_obj
-                                                    }
+                                                    viz_duration = time.time() - viz_start
+                                                    logger.info(
+                                                        "[PERF] Visualization generated - id=%s, duration=%.3fs",
+                                                        request_id, viz_duration
+                                                    )
+                                                    
+                                                    # Validate visualization agent response before parsing
+                                                    # Response must be a valid JSON string
+                                                    if not viz_response_str or not isinstance(viz_response_str, str):
+                                                        logger.error(f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
+                                                        raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
+                                                    
+                                                    # Parse visualization response JSON
+                                                    try:
+                                                        viz_response = json.loads(viz_response_str)
                                                         
-                                                except (json.JSONDecodeError, ValueError, TypeError) as e:
-                                                    logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                                        # Extract visualization object from response
+                                                        # Viz agent returns: {query, result, visualization}
+                                                        viz_obj = viz_response.get("visualization", {})
+                                                        
+                                                        # Build final response with complete data
+                                                        result = {
+                                                            "query": viz_response.get("query", sql_query),
+                                                            "data": full_data,
+                                                            "visualization": viz_obj
+                                                        }
+                                                            
+                                                    except (json.JSONDecodeError, ValueError, TypeError) as e:
+                                                        logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                                        # Fallback to basic response without visualization
+                                                        result = {
+                                                            "query": sql_query,
+                                                            "data": full_data  # Use full data in fallback response
+                                                        }
+                                                        
+                                                except Exception as e:
+                                                    logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
                                                     # Fallback to basic response without visualization
                                                     result = {
                                                         "query": sql_query,
                                                         "data": full_data  # Use full data in fallback response
                                                     }
-                                                    
-                                            except Exception as e:
-                                                logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
-                                                # Fallback to basic response without visualization
+                                            else:
+                                                # No data or visualization tool not available - return query results only
+                                                if not full_data:
+                                                    logger.warning(f"No results returned from query: id={request_id}")
+                                                if not visualization_agent_tool:
+                                                    logger.warning(f"Visualization tool not available: id={request_id}")
+                                                
                                                 result = {
                                                     "query": sql_query,
-                                                    "data": full_data  # Use full data in fallback response
+                                                    "data": full_data,  # Use full data in response
+                                                    "columns": columns
                                                 }
-                                        else:
-                                            # No data or visualization tool not available - return query results only
-                                            if not full_data:
-                                                logger.warning(f"No results returned from query: id={request_id}")
-                                            if not visualization_agent_tool:
-                                                logger.warning(f"Visualization tool not available: id={request_id}")
-                                            
-                                            result = {
-                                                "query": sql_query,
-                                                "data": full_data,  # Use full data in response
-                                                "columns": columns
-                                            }
+                                    
+                                    except json.JSONDecodeError as e:
+                                        logger.error(f"Failed to parse QueryExec response JSON: id={request_id}, error={str(e)}")
+                                        result = {
+                                            "query": None,
+                                            "data": [],
+                                            "grounding_payload": grounding_payload,
+                                            "error": f"Failed to parse QueryExec response: {str(e)}",
+                                            "raw_response": query_exec_result_json
+                                        }
                                 
-                                except json.JSONDecodeError as e:
-                                    logger.error(f"Failed to parse QueryExec response JSON: id={request_id}, error={str(e)}")
+                                except Exception as e:
+                                    # QueryExec agent invocation failed (exception during tool call)
+                                    # Fallback: return grounding payload only for backward compatibility
+                                    # This matches Harsha's original behavior where only grounding payload was returned
+                                    logger.error(f"QueryExec agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
                                     result = {
                                         "query": None,
                                         "data": [],
                                         "grounding_payload": grounding_payload,
-                                        "error": f"Failed to parse QueryExec response: {str(e)}",
-                                        "raw_response": query_exec_result_json
+                                        "message": "Grounding payload generated successfully. Query execution failed - returning grounding payload only.",
+                                        "error": f"QueryExec agent failed: {str(e)}"
                                     }
-                            
-                            except Exception as e:
-                                # QueryExec agent invocation failed (exception during tool call)
-                                # Fallback: return grounding payload only for backward compatibility
-                                # This matches Harsha's original behavior where only grounding payload was returned
-                                logger.error(f"QueryExec agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
+                            else:
+                                # QueryExec agent tool not available (not imported or failed to initialize)
+                                # Fallback: return grounding payload only (Harsha's original behavior)
+                                # This allows the system to work in degraded mode where only metadata grounding is available
+                                logger.warning(f"QueryExec agent tool not available: id={request_id}, returning grounding payload only")
                                 result = {
                                     "query": None,
                                     "data": [],
                                     "grounding_payload": grounding_payload,
-                                    "message": "Grounding payload generated successfully. Query execution failed - returning grounding payload only.",
-                                    "error": f"QueryExec agent failed: {str(e)}"
+                                    "message": "Grounding payload generated successfully. Query execution will be handled separately."
                                 }
-                        else:
-                            # QueryExec agent tool not available (not imported or failed to initialize)
-                            # Fallback: return grounding payload only (Harsha's original behavior)
-                            # This allows the system to work in degraded mode where only metadata grounding is available
-                            logger.warning(f"QueryExec agent tool not available: id={request_id}, returning grounding payload only")
-                            result = {
-                                "query": None,
-                                "data": [],
-                                "grounding_payload": grounding_payload,
-                                "message": "Grounding payload generated successfully. Query execution will be handled separately."
-                            }
-                
-                except json.JSONDecodeError as e:
-                    logger.error(f"Failed to parse grounding payload JSON: id={request_id}, error={str(e)}")
+                    
+                    except json.JSONDecodeError as e:
+                        logger.error(f"Failed to parse grounding payload JSON: id={request_id}, error={str(e)}")
+                        result = {
+                            "query": None,
+                            "data": [],
+                            "grounding_payload": None,
+                            "error": f"Failed to parse grounding payload: {str(e)}",
+                            "raw_payload": grounding_payload_json
+                        }
+                        
+                except Exception as e:
+                    logger.error(f"Metadata agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
                     result = {
                         "query": None,
                         "data": [],
                         "grounding_payload": None,
-                        "error": f"Failed to parse grounding payload: {str(e)}",
-                        "raw_payload": grounding_payload_json
+                        "error": f"Metadata agent failed: {str(e)}"
                     }
-                
-            except Exception as e:
-                logger.error(f"Metadata agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
-                result = {
-                    "query": None,
-                    "data": [],
-                    "grounding_payload": None,
-                    "error": f"Metadata agent failed: {str(e)}"
-                }
             
-            total_duration = time.time() - request_start
-            # Calculate component times for logging
-            viz_time = viz_duration if 'viz_duration' in locals() else 0
-            logger.info(
-                "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, "
-                "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs",
-                request_id, total_duration, metadata_duration, 
-                query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
-            )
-            yield result
+                total_duration = time.time() - request_start
+                # Calculate component times for logging
+                viz_time = viz_duration if 'viz_duration' in locals() else 0
+                logger.info(
+                    "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, "
+                    "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs",
+                    request_id, total_duration, metadata_duration, 
+                    query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
+                )
+                
+                # Flush Langfuse traces before returning (critical for serverless/container environments)
+                if langfuse_client:
+                    try:
+                        langfuse_client.flush()
+                        logger.info("Langfuse traces flushed successfully")
+                    except Exception as flush_err:
+                        logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+                
+                yield result
         else:
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
             result = {
@@ -847,6 +1047,15 @@ async def handler(payload: Dict[str, Any]):
             
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
+            
+            # Flush Langfuse traces before returning (critical for serverless/container environments)
+            if langfuse_client:
+                try:
+                    langfuse_client.flush()
+                    logger.info("Langfuse traces flushed successfully")
+                except Exception as flush_err:
+                    logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+            
             yield result
         
     except Exception as e:
@@ -857,6 +1066,15 @@ async def handler(payload: Dict[str, Any]):
             "data": [],
             "error": f"Supervisor agent error: {str(e)}"
         }
+        
+        # Flush Langfuse traces before returning (critical for serverless/container environments)
+        if langfuse_client:
+            try:
+                langfuse_client.flush()
+                logger.info("Langfuse traces flushed successfully")
+            except Exception as flush_err:
+                logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+        
         yield result
 
 
