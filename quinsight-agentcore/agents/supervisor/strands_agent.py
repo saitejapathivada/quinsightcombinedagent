@@ -596,19 +596,17 @@ async def handler(payload: Dict[str, Any]):
     REQUEST FORMATS SUPPORTED:
     --------------------------
     The handler supports multiple payload formats for compatibility:
-    1. Direct format: {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "...", "session_id": "..."}
-    2. AWS SDK wrapper: {"input": {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "...", "session_id": "..."}}
-    3. String JSON: '{"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "...", "session_id": "..."}'
-    4. Headers in payload: {"headers": {"X-Trace-Id": "...", "X-Session-Id": "..."}, "question_id": "..."}
+    1. Direct format: {"question_id": "...", "question": "...", "headers": {"X-Amzn-Trace-Id": "...", "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": "..."}}
+    2. AWS SDK wrapper: {"input": {"question_id": "...", "question": "...", "headers": {...}}}
+    3. String JSON: '{"question_id": "...", "question": "...", "headers": {...}}'
+    
+    Note: trace_id and session_id are extracted from headers, not from payload fields.
     
     TRACE_ID and SESSION_ID EXTRACTION:
     -----------------------------------
-    The handler extracts trace_id and session_id with the following priority:
-    1. Environment variables: X_AMZN_TRACE_ID, X_AMZN_BEDROCK_AGENTCORE_RUNTIME_SESSION_ID
-    2. HTTP Headers in payload: X-Amzn-Trace-Id, X-Amzn-Bedrock-AgentCore-Runtime-Session-Id
-    3. Generic headers in payload: X-Trace-Id, X-Session-Id
-    4. Payload fields: trace_id, session_id
-    5. Auto-generation: trace_id is auto-generated if not found (session_id is optional)
+    The handler extracts trace_id and session_id from AWS Bedrock AgentCore headers:
+    - X-Amzn-Trace-Id: Trace identifier (auto-generated if header not found)
+    - X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: Session identifier (optional, None if header not found)
     
     ROUTING LOGIC:
     --------------
@@ -627,9 +625,9 @@ async def handler(payload: Dict[str, Any]):
     LANGFUSE TRACING:
     -----------------
     The handler supports distributed tracing via Langfuse by accepting:
-    - trace_id: Trace identifier from AWS X-Amzn-Trace-Id header or payload (auto-generated if not provided)
+    - trace_id: Trace identifier from AWS X-Amzn-Trace-Id header (auto-generated if header not found)
     - parent_obs_id: Parent observation ID to link this execution in trace hierarchy
-    - session_id: Session identifier from X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header or payload (enables session view in Langfuse)
+    - session_id: Session identifier from X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header (optional, enables session view in Langfuse)
     
     ERROR HANDLING:
     --------------
@@ -640,9 +638,8 @@ async def handler(payload: Dict[str, Any]):
         payload: Request payload dictionary or string containing:
             - question_id (optional): FAQ question identifier
             - question (optional): Natural language question
-            - trace_id (optional): Langfuse trace ID for distributed tracing (auto-generated if not provided)
-            - parent_obs_id (optional): Langfuse parent observation ID
-            - session_id (optional): Session ID for grouping traces in Langfuse dashboard
+            - headers (optional): Dictionary with X-Amzn-Trace-Id and X-Amzn-Bedrock-AgentCore-Runtime-Session-Id
+            - parent_obs_id (optional): Langfuse parent observation ID (legacy support)
     
     Yields:
         Dict[str, Any]: Response dictionary with structure:
@@ -674,22 +671,12 @@ async def handler(payload: Dict[str, Any]):
         question_id = payload.get('question_id')
         question = payload.get('question')
         
-        # Extract trace_id and session_id from AWS Bedrock AgentCore headers or payload
+        # Extract trace_id and session_id from AWS Bedrock AgentCore headers
         # AWS Bedrock AgentCore provides these headers:
         # - X-Amzn-Trace-Id: AWS trace ID
         # - X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: Session ID
-        # These may be available via environment variables or in payload headers
         
-        # Check environment variables first (AWS services often expose headers via env vars)
-        trace_id = os.environ.get('X_AMZN_TRACE_ID') or os.environ.get('_X_AMZN_TRACE_ID')
-        session_id = os.environ.get('X_AMZN_BEDROCK_AGENTCORE_RUNTIME_SESSION_ID') or os.environ.get('_X_AMZN_BEDROCK_AGENTCORE_RUNTIME_SESSION_ID')
-        
-        if trace_id:
-            logger.debug(f"Found trace_id from environment: {trace_id[:20]}...")
-        if session_id:
-            logger.debug(f"Found session_id from environment: {session_id[:20]}...")
-        
-        # Check headers in payload (if BedrockAgentCoreApp includes them)
+        # Check headers in payload (BedrockAgentCoreApp includes them)
         headers = payload.get('headers', {})
         if isinstance(headers, str):
             try:
@@ -697,41 +684,22 @@ async def handler(payload: Dict[str, Any]):
             except:
                 headers = {}
         
-        # Log payload keys for debugging
-        if headers:
-            logger.debug(f"Headers found in payload: {list(headers.keys())}")
-        
-        # Extract trace_id: check AWS headers, then generic headers, then payload, then auto-generate
-        if not trace_id:
-            trace_id = (
-                headers.get('X-Amzn-Trace-Id') or
-                headers.get('x-amzn-trace-id') or
-                headers.get('X-Trace-Id') or 
-                headers.get('x-trace-id') or 
-                headers.get('trace-id') or
-                payload.get('trace_id')
-            )
-            if trace_id:
-                logger.debug(f"Found trace_id from headers/payload: {trace_id[:20]}...")
-        
+        # Extract trace_id from AWS header (required - auto-generate if not found)
+        trace_id = headers.get('X-Amzn-Trace-Id') or headers.get('x-amzn-trace-id')
         if not trace_id:
             # Auto-generate trace ID as 32-char hex string (UUID4 without dashes)
             import uuid
             trace_id = uuid.uuid4().hex
-            logger.info(f"Auto-generated trace_id: {trace_id}")
+            logger.info(f"X-Amzn-Trace-Id header not found, auto-generated trace_id: {trace_id}")
+        else:
+            logger.debug(f"Found trace_id from X-Amzn-Trace-Id header: {trace_id[:20]}...")
         
-        # Extract session_id: check AWS headers, then generic headers, then payload
-        if not session_id:
-            session_id = (
-                headers.get('X-Amzn-Bedrock-AgentCore-Runtime-Session-Id') or
-                headers.get('x-amzn-bedrock-agentcore-runtime-session-id') or
-                headers.get('X-Session-Id') or 
-                headers.get('x-session-id') or 
-                headers.get('session-id') or
-                payload.get('session_id')
-            )
-            if session_id:
-                logger.debug(f"Found session_id from headers/payload: {session_id[:20]}...")
+        # Extract session_id from AWS header (optional)
+        session_id = headers.get('X-Amzn-Bedrock-AgentCore-Runtime-Session-Id') or headers.get('x-amzn-bedrock-agentcore-runtime-session-id')
+        if session_id:
+            logger.debug(f"Found session_id from X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header: {session_id[:20]}...")
+        else:
+            logger.debug("X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header not found, session_id will be None")
         
         parent_obs_id = payload.get('parent_obs_id')
         
