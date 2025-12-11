@@ -1,0 +1,4 @@
+# Ignore log files and temporary status files
+*.log
+*.pid
+*.txt

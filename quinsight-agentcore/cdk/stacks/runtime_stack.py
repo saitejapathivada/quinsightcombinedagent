@@ -71,6 +71,8 @@ class AgentCoreRuntimeStack(Stack):
         # ========================================
         # Get environment from CDK context or default to 'dev'
         environment = self.node.try_get_context("env") or "dev"
+        # Get prompt version from CDK context or default to 'v4'
+        prompt_version = self.node.try_get_context("prompt_version") or "v4"
         config_path = Path(__file__).parent.parent.parent / "env" / f"{environment}.json"
         
         if not config_path.exists():
@@ -826,9 +828,8 @@ def handler(event, context):
                 "QUERY_EXEC_LAMBDA_ARN": query_exec_lambda.function_arn,
                 "LOG_LEVEL": "INFO",
                 "IMAGE_VERSION": f"v{source_hash}",
-                # Model configuration loaded from model_config.json
-                "USE_EXTENDED_THINKING_API": "false",
-                "PROMPT_VERSION": "v1",
+                # Model configuration loaded from model_config.py
+                "PROMPT_VERSION": prompt_version,
                 # Langfuse observability configuration
                 "LANGFUSE_PUBLIC_KEY": langfuse_public_key,
                 "LANGFUSE_SECRET_KEY": langfuse_secret_key,

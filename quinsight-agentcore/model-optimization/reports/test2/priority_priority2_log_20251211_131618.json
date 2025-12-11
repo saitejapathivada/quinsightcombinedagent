@@ -1,0 +1,3682 @@
+{
+  "priority": "priority2",
+  "model_config": {
+    "supervisor": "qwen.qwen3-32b-v1:0",
+    "metadata": "qwen.qwen3-32b-v1:0",
+    "sql_generation": "qwen.qwen3-coder-30b-a3b-v1:0",
+    "sql_authorization": "mistral.mixtral-8x7b-instruct-v0:1",
+    "visualization": "mistral.mixtral-8x7b-instruct-v0:1"
+  },
+  "test_timestamp": "2025-12-11T13:16:18.815055",
+  "faq_results": [
+    {
+      "success": true,
+      "faq_id": "faq_001",
+      "duration": 7.630913734436035,
+      "request_timestamp": 1765487496.0419042,
+      "component_timings": {
+        "total": 6.904,
+        "faq_lambda_time": 1.613,
+        "viz_time": 5.29,
+        "overhead": 0.001000000000000334
+      },
+      "actual_timings_used": true,
+      "row_count": 3,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 4034,
+      "response_data": {
+        "query": "WITH recent_month AS (SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month FROM quinsight.bt_pl_summary_13mo_ctas) SELECT DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week_start, SUM(COALESCE(revenue, 0)) AS revenue FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = (SELECT max_month FROM recent_month) GROUP BY 1 ORDER BY 1;",
+        "data": [
+          {
+            "week_start": "2025-10-27 00:00:00",
+            "revenue": 168345.9599999986
+          },
+          {
+            "week_start": "2025-11-03 00:00:00",
+            "revenue": 1595098.9700000791
+          },
+          {
+            "week_start": "2025-11-10 00:00:00",
+            "revenue": 0.0
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$1.8M",
+              "icon": "dollar-sign",
+              "trend": "-100.0%",
+              "status": "critical",
+              "subtitle": "3-week total"
+            },
+            {
+              "label": "Weekly Average",
+              "value": "$587.8K",
+              "icon": "calculator",
+              "trend": null
+            },
+            {
+              "label": "Peak Week",
+              "value": "$1.6M",
+              "icon": "trending-up",
+              "trend": "+847%"
+            }
+          ],
+          "data": {
+            "columns": [
+              "week_start",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "week_start": "2025-10-27 00:00:00",
+                "revenue": 168345.9599999986
+              },
+              {
+                "week_start": "2025-11-03 00:00:00",
+                "revenue": 1595098.9700000791
+              },
+              {
+                "week_start": "2025-11-10 00:00:00",
+                "revenue": 0.0
+              }
+            ]
+          },
+          "visualization": {
+            "type": "area_chart",
+            "title": "Weekly Revenue Trend - Critical Anomaly",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Oct 27",
+                  "revenue": 168345.9599999986
+                },
+                {
+                  "name": "Nov 3",
+                  "revenue": 1595098.9700000791
+                },
+                {
+                  "name": "Nov 10",
+                  "revenue": 0.0
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "strokeWidth": 3,
+                  "fill": "url(#colorRevenue)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Week",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "gradients": [
+              {
+                "id": "colorRevenue",
+                "type": "linear",
+                "x1": "0",
+                "y1": "0",
+                "x2": "0",
+                "y2": "1",
+                "stops": [
+                  {
+                    "offset": "0%",
+                    "stopColor": "#3b82f6",
+                    "stopOpacity": 0.8
+                  },
+                  {
+                    "offset": "95%",
+                    "stopColor": "#3b82f6",
+                    "stopOpacity": 0.05
+                  }
+                ]
+              }
+            ],
+            "referenceLines": [
+              {
+                "type": "horizontal",
+                "value": 587814,
+                "label": "Avg: $587K",
+                "stroke": "#f59e0b",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              },
+              {
+                "type": "horizontal",
+                "value": 0,
+                "label": "Zero Revenue",
+                "stroke": "#ef4444",
+                "strokeDasharray": "3 3",
+                "strokeWidth": 2
+              }
+            ],
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as data table"
+              },
+              {
+                "type": "line_chart",
+                "description": "Line chart without fill"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart for comparison"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Revenue dropped 100% from $1.6M to $0 (Nov 10)",
+              "Previous week spiked 847% ($168K\u2192$1.6M)",
+              "High volatility: CV=140%, avg=$587K"
+            ],
+            "recommendations": [
+              {
+                "category": "Data Quality",
+                "text": "URGENT: Verify Nov 10 data. Check ETL logs and source systems.",
+                "color": "orange",
+                "priority": "high",
+                "metrics": {
+                  "impact": "$1.6M/week",
+                  "deviation": "100%"
+                },
+                "actions": [
+                  "Check ETL pipeline logs",
+                  "Verify source connectivity",
+                  "Contact data engineering"
+                ]
+              },
+              {
+                "category": "Revenue Analysis",
+                "text": "Investigate Nov 3 spike (847%). Check for one-time deals or data errors.",
+                "color": "blue",
+                "priority": "medium"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 3,
+            "column_count": 2,
+            "columns": [
+              "week_start",
+              "revenue"
+            ],
+            "chart_reasoning": "Time-series with critical anomaly. Area chart emphasizes drop magnitude.",
+            "question_id": null,
+            "source": null,
+            "total_rows": 3,
+            "visualization_rows": 3
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "faq_id": "faq_002",
+      "duration": 9.712110042572021,
+      "request_timestamp": 1765487505.681213,
+      "component_timings": {
+        "total": 9.712110042572021,
+        "faq_lambda_time": 0,
+        "viz_time": 0,
+        "overhead": 0
+      },
+      "actual_timings_used": false,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 3985,
+      "response_data": {
+        "query": "WITH last_month AS (SELECT DATE_TRUNC('month', DATEADD(month, -1, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as last_month FROM quinsight.bt_pl_summary_13mo_ctas)\nSELECT \n    DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week_start,\n    SUM(COALESCE(revenue,0)) as revenue\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE COALESCE(be_conversion_created_date,traffic_day) >= (SELECT last_month FROM last_month)\nAND COALESCE(be_conversion_created_date,traffic_day) < DATEADD(month, 1, (SELECT last_month FROM last_month))\nGROUP BY 1\nORDER BY 1;",
+        "data": [
+          {
+            "week_start": "2025-09-29 00:00:00",
+            "revenue": 1155059.8499999903
+          },
+          {
+            "week_start": "2025-10-06 00:00:00",
+            "revenue": 1888644.4000000213
+          },
+          {
+            "week_start": "2025-10-13 00:00:00",
+            "revenue": 1710072.440000026
+          },
+          {
+            "week_start": "2025-10-20 00:00:00",
+            "revenue": 1720982.8600000339
+          },
+          {
+            "week_start": "2025-10-27 00:00:00",
+            "revenue": 1542664.4100000416
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$8.0M",
+              "icon": "dollar-sign",
+              "trend": "+33.6%"
+            },
+            {
+              "label": "Average Weekly",
+              "value": "$1.6M",
+              "icon": "calculator"
+            },
+            {
+              "label": "Volatility",
+              "value": "Moderate",
+              "icon": "activity"
+            }
+          ],
+          "data": {
+            "columns": [
+              "week_start",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "week_start": "2025-09-29 00:00:00",
+                "revenue": 1155059.8499999903
+              },
+              {
+                "week_start": "2025-10-06 00:00:00",
+                "revenue": 1888644.4000000213
+              },
+              {
+                "week_start": "2025-10-13 00:00:00",
+                "revenue": 1710072.440000026
+              },
+              {
+                "week_start": "2025-10-20 00:00:00",
+                "revenue": 1720982.8600000339
+              },
+              {
+                "week_start": "2025-10-27 00:00:00",
+                "revenue": 1542664.4100000416
+              }
+            ]
+          },
+          "visualization": {
+            "type": "line_chart",
+            "title": "Monthly Revenue Trend",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Sep 29",
+                  "revenue": 1155059.8499999903
+                },
+                {
+                  "name": "Oct 6",
+                  "revenue": 1888644.4000000213
+                },
+                {
+                  "name": "Oct 13",
+                  "revenue": 1710072.440000026
+                },
+                {
+                  "name": "Oct 20",
+                  "revenue": 1720982.8600000339
+                },
+                {
+                  "name": "Oct 27",
+                  "revenue": 1542664.4100000416
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "rgba(59, 130, 246, 0.2)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Week",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "referenceLines": [
+                {
+                  "type": "horizontal",
+                  "value": 1600000,
+                  "label": "Avg: $1.6M",
+                  "stroke": "#f59e0b",
+                  "strokeDasharray": "5 5",
+                  "strokeWidth": 2
+                }
+              ],
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as detailed data table"
+              },
+              {
+                "type": "area_chart",
+                "description": "Area chart to emphasize volume"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart for week comparison"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Revenue increased from $1.16M to $1.89M in early October",
+              "Average weekly revenue is $1.6M, showing consistent performance",
+              "Revenue declined slightly to $1.54M by the last week of the period"
+            ],
+            "recommendations": [
+              {
+                "category": "Revenue Analysis",
+                "text": "Analyze drivers behind early October growth to sustain performance.",
+                "color": "blue"
+              },
+              {
+                "category": "Performance Analysis",
+                "text": "Investigate cause of revenue dip in October 27 week for any potential risks.",
+                "color": "orange"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 5,
+            "column_count": 2,
+            "columns": [
+              "week_start",
+              "revenue"
+            ],
+            "chart_reasoning": "Time series data - line chart best shows revenue trend",
+            "question_id": null,
+            "source": null,
+            "total_rows": 5,
+            "visualization_rows": 5
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "faq_id": "faq_003",
+      "duration": 6.001216173171997,
+      "request_timestamp": 1765487517.4003189,
+      "component_timings": {
+        "total": 5.222,
+        "faq_lambda_time": 1.529,
+        "viz_time": 3.692,
+        "overhead": 0.001000000000000334
+      },
+      "actual_timings_used": true,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 2910,
+      "response_data": {
+        "query": "WITH recent_date AS (SELECT DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_week FROM quinsight.bt_pl_summary_13mo_ctas) SELECT DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week, SUM(COALESCE(revenue,0)) as revenue FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) = (SELECT max_week FROM recent_date) GROUP BY 1 ORDER BY 1;",
+        "data": [
+          {
+            "week": "2025-11-10 00:00:00",
+            "revenue": 0.0
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Revenue",
+              "value": "$0",
+              "icon": "dollar-sign",
+              "trend": "0%",
+              "status": "critical",
+              "subtitle": "Last completed week"
+            }
+          ],
+          "data": {
+            "columns": [
+              "week",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "week": "2025-11-10 00:00:00",
+                "revenue": 0.0
+              }
+            ]
+          },
+          "visualization": {
+            "type": "line_chart",
+            "title": "Weekly Revenue for Latest Week",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Nov 10",
+                  "revenue": 0.0
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#ef4444",
+                  "fill": "rgba(239, 68, 68, 0.2)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Week",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as data table"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart for single week comparison"
+              },
+              {
+                "type": "area_chart",
+                "description": "Emphasize revenue volume with area chart"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "No revenue recorded for the most recent completed week (Nov 10)",
+              "This could indicate potential issues with data collection or an actual revenue outage"
+            ],
+            "recommendations": [
+              {
+                "category": "Data Quality",
+                "text": "Investigate the revenue zero in the latest week. Confirm if this is an actual anomaly or data collection issue.",
+                "color": "orange",
+                "priority": "high",
+                "metrics": {
+                  "impact": "$0 recorded",
+                  "deviation": "100%"
+                },
+                "actions": [
+                  "Verify source systems for the latest week (Nov 10)",
+                  "Confirm ETL job completed for this period",
+                  "Check for any known sales disruptions"
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 1,
+            "column_count": 2,
+            "columns": [
+              "week",
+              "revenue"
+            ],
+            "chart_reasoning": "Single data point for revenue requires clear visualization of the critical finding",
+            "question_id": null,
+            "source": null,
+            "total_rows": 1,
+            "visualization_rows": 1
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "faq_id": "faq_004",
+      "duration": 8.605400800704956,
+      "request_timestamp": 1765487525.4096901,
+      "component_timings": {
+        "total": 7.862,
+        "faq_lambda_time": 1.53,
+        "viz_time": 6.331,
+        "overhead": 0.0009999999999994458
+      },
+      "actual_timings_used": true,
+      "row_count": 4,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 4209,
+      "response_data": {
+        "query": "WITH date_range AS (SELECT DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_week, DATE_TRUNC('week', DATEADD(week, -3, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_week FROM quinsight.bt_pl_summary_13mo_ctas)\nSELECT DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week, SUM(COALESCE(revenue,0)) as revenue FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN \n    (SELECT min_week FROM date_range) AND \n    (SELECT max_week FROM date_range)\nGROUP BY 1\nORDER BY 1;",
+        "data": [
+          {
+            "week": "2025-10-20 00:00:00",
+            "revenue": 1720982.860000033
+          },
+          {
+            "week": "2025-10-27 00:00:00",
+            "revenue": 1711010.3700000723
+          },
+          {
+            "week": "2025-11-03 00:00:00",
+            "revenue": 1595098.9700000836
+          },
+          {
+            "week": "2025-11-10 00:00:00",
+            "revenue": 0.0
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$5.0M",
+              "icon": "dollar-sign",
+              "trend": "-100.0%",
+              "status": "critical",
+              "subtitle": "4-week total"
+            },
+            {
+              "label": "Average Weekly",
+              "value": "$1.3M",
+              "icon": "calculator",
+              "trend": "-35.8%"
+            },
+            {
+              "label": "Final Week",
+              "value": "$0.00",
+              "icon": "trending-down",
+              "trend": "-100.0%"
+            }
+          ],
+          "data": {
+            "columns": [
+              "week",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "week": "2025-10-20T00:00:00",
+                "revenue": 1720982.860000033
+              },
+              {
+                "week": "2025-10-27T00:00:00",
+                "revenue": 1711010.3700000723
+              },
+              {
+                "week": "2025-11-03T00:00:00",
+                "revenue": 1595098.9700000836
+              },
+              {
+                "week": "2025-11-10T00:00:00",
+                "revenue": 0.0
+              }
+            ]
+          },
+          "visualization": {
+            "type": "line_chart",
+            "title": "Weekly Revenue Trend - Sharp Decline",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Oct 20",
+                  "revenue": 1720982.86
+                },
+                {
+                  "name": "Oct 27",
+                  "revenue": 1711010.37
+                },
+                {
+                  "name": "Nov 3",
+                  "revenue": 1595098.97
+                },
+                {
+                  "name": "Nov 10",
+                  "revenue": 0.0
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "rgba(59, 130, 246, 0.2)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Week",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "referenceLines": [
+              {
+                "type": "horizontal",
+                "value": 1256495.71,
+                "label": "Avg: $1.3M",
+                "stroke": "#f59e0b",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              },
+              {
+                "type": "horizontal",
+                "value": 0,
+                "label": "Zero Revenue",
+                "stroke": "#ef4444",
+                "strokeDasharray": "3 3",
+                "strokeWidth": 2
+              }
+            ],
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "area_chart",
+                "description": "Area chart to emphasize volume"
+              },
+              {
+                "type": "table",
+                "description": "View as detailed data table"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart for week-by-week comparison"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Revenue dropped to $0 in final week (Nov 10), 100% decrease from previous week",
+              "Week of Nov 3 shows $71.9K decline compared to prior week ($1.72M\u2192$1.6M)",
+              "High volatility: CV=142%, weekly average=$1.3M"
+            ],
+            "recommendations": [
+              {
+                "category": "Data Quality",
+                "text": "URGENT: Investigate Nov 10 zero revenue. Verify ETL pipeline for data loss or system issues.",
+                "color": "orange",
+                "priority": "high",
+                "metrics": {
+                  "impact": "$1.6M/week",
+                  "deviation": "100%"
+                },
+                "actions": [
+                  "Check ETL logs for Nov 10",
+                  "Verify source system connectivity",
+                  "Review pipeline error notifications"
+                ]
+              },
+              {
+                "category": "Trend Analysis",
+                "text": "Monitor the downward trend (36% decline in average) for sustained pattern.",
+                "color": "blue",
+                "priority": "medium"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 4,
+            "column_count": 2,
+            "columns": [
+              "week",
+              "revenue"
+            ],
+            "chart_reasoning": "Time series with anomaly. Line chart shows decreasing pattern and critical drop.",
+            "question_id": null,
+            "source": null,
+            "total_rows": 4,
+            "visualization_rows": 4
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "faq_id": "faq_005",
+      "duration": 7.48062801361084,
+      "request_timestamp": 1765487536.019639,
+      "component_timings": {
+        "total": 6.798,
+        "faq_lambda_time": 1.578,
+        "viz_time": 5.219,
+        "overhead": 0.0009999999999994458
+      },
+      "actual_timings_used": true,
+      "row_count": 3,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 3776,
+      "response_data": {
+        "query": "WITH last_3_months AS (SELECT DATE_TRUNC('month', DATEADD(month, -3, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as start_date FROM quinsight.bt_pl_summary_13mo_ctas)\nSELECT \n    DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) as month,\n    SUM(COALESCE(revenue,0)) as revenue\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE COALESCE(be_conversion_created_date,traffic_day) >= (SELECT start_date FROM last_3_months)\nAND COALESCE(be_conversion_created_date,traffic_day) < DATEADD(month, 3, (SELECT start_date FROM last_3_months))\nGROUP BY 1\nORDER BY 1;",
+        "data": [
+          {
+            "month": "2025-08-01 00:00:00",
+            "revenue": 8617292.089998845
+          },
+          {
+            "month": "2025-09-01 00:00:00",
+            "revenue": 7778920.269999882
+          },
+          {
+            "month": "2025-10-01 00:00:00",
+            "revenue": 8017423.959999856
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$24.4M",
+              "icon": "dollar-sign",
+              "trend": "-7.0%",
+              "subtitle": "3-month total"
+            },
+            {
+              "label": "Monthly Average",
+              "value": "$8.1M",
+              "icon": "calculator",
+              "trend": null
+            },
+            {
+              "label": "Revenue Trend",
+              "value": "Decreasing",
+              "icon": "trending-down",
+              "trend": "-3.3%"
+            }
+          ],
+          "data": {
+            "columns": [
+              "month",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "month": "2025-08-01T00:00:00",
+                "revenue": 8617292.089998845
+              },
+              {
+                "month": "2025-09-01T00:00:00",
+                "revenue": 7778920.269999882
+              },
+              {
+                "month": "2025-10-01T00:00:00",
+                "revenue": 8017423.959999856
+              }
+            ]
+          },
+          "visualization": {
+            "type": "line_chart",
+            "title": "3-Month Revenue Trend",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Aug",
+                  "revenue": 8617292.089998845
+                },
+                {
+                  "name": "Sep",
+                  "revenue": 7778920.269999882
+                },
+                {
+                  "name": "Oct",
+                  "revenue": 8017423.959999856
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "rgba(59, 130, 246, 0.2)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Month",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "referenceLines": [
+              {
+                "type": "horizontal",
+                "value": 8131211,
+                "label": "Avg: $8.1M",
+                "stroke": "#f59e0b",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              }
+            ],
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as detailed data table"
+              },
+              {
+                "type": "area_chart",
+                "description": "Area chart to emphasize volume"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart for month-over-month comparison"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Total revenue of $24.4M across 3 months shows 7.0% decrease from peak to trough",
+              "Revenue dipped 9.7% from August to September ($861K \u2192 $778K), but partially recovered in October",
+              "Low volatility observed - standard deviation of $377K (3.8% of total)"
+            ],
+            "recommendations": [
+              {
+                "category": "Revenue Analysis",
+                "text": "Investigate causes for September decline ($978K drop from August). Check seasonal factors or operational changes.",
+                "color": "blue"
+              },
+              {
+                "category": "Trend Monitoring",
+                "text": "Monitor October's $8.0M to confirm if recovery is consistent with historical patterns.",
+                "color": "blue"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 3,
+            "column_count": 2,
+            "columns": [
+              "month",
+              "revenue"
+            ],
+            "chart_reasoning": "Time series with clear trend pattern - line chart best shows monthly changes",
+            "question_id": null,
+            "source": null,
+            "total_rows": 3,
+            "visualization_rows": 3
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "faq_id": "faq_006",
+      "duration": 27.42507529258728,
+      "request_timestamp": 1765487545.5072918,
+      "component_timings": {
+        "total": 26.666,
+        "faq_lambda_time": 1.492,
+        "viz_time": 25.173,
+        "overhead": 0.0010000000000012221
+      },
+      "actual_timings_used": true,
+      "row_count": 13,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 8565,
+      "response_data": {
+        "query": "WITH date_range AS (SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month, DATE_TRUNC('month', DATEADD(month, -12, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month FROM quinsight.bt_pl_summary_13mo_ctas)\nSELECT DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) as month, SUM(COALESCE(true_inquiry,0)) as inquiries, SUM(COALESCE(revenue,0)) as revenue, SUM(COALESCE(revenue,0)) / NULLIF(SUM(COALESCE(true_inquiry,0)), 0) as rpi FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN (SELECT min_month FROM date_range) AND (SELECT max_month FROM date_range) GROUP BY 1 ORDER BY 1;",
+        "data": [
+          {
+            "month": "2024-11-01 00:00:00",
+            "inquiries": 736714,
+            "revenue": 6833259.91000035,
+            "rpi": 9.275322458919405
+          },
+          {
+            "month": "2024-12-01 00:00:00",
+            "inquiries": 801909,
+            "revenue": 8508996.32000119,
+            "rpi": 10.610925080029268
+          },
+          {
+            "month": "2025-01-01 00:00:00",
+            "inquiries": 791523,
+            "revenue": 8953911.220000692,
+            "rpi": 11.31225652318466
+          },
+          {
+            "month": "2025-02-01 00:00:00",
+            "inquiries": 671814,
+            "revenue": 7683618.009999608,
+            "rpi": 11.437121003729615
+          },
+          {
+            "month": "2025-03-01 00:00:00",
+            "inquiries": 723992,
+            "revenue": 8402706.140001122,
+            "rpi": 11.606075951117031
+          },
+          {
+            "month": "2025-04-01 00:00:00",
+            "inquiries": 773215,
+            "revenue": 8409828.560000956,
+            "rpi": 10.876442593587756
+          },
+          {
+            "month": "2025-05-01 00:00:00",
+            "inquiries": 860254,
+            "revenue": 8160728.000000432,
+            "rpi": 9.48641680247977
+          },
+          {
+            "month": "2025-06-01 00:00:00",
+            "inquiries": 880115,
+            "revenue": 8734339.680000383,
+            "rpi": 9.92408910199279
+          },
+          {
+            "month": "2025-07-01 00:00:00",
+            "inquiries": 960957,
+            "revenue": 9239565.41999989,
+            "rpi": 9.614962396860514
+          },
+          {
+            "month": "2025-08-01 00:00:00",
+            "inquiries": 996940,
+            "revenue": 8617292.089998849,
+            "rpi": 8.643741940336279
+          },
+          {
+            "month": "2025-09-01 00:00:00",
+            "inquiries": 969196,
+            "revenue": 7778920.269999868,
+            "rpi": 8.026158042335986
+          },
+          {
+            "month": "2025-10-01 00:00:00",
+            "inquiries": 1088525,
+            "revenue": 8017423.95999982,
+            "rpi": 7.365401768447964
+          },
+          {
+            "month": "2025-11-01 00:00:00",
+            "inquiries": 343218,
+            "revenue": 1763444.93000012,
+            "rpi": 5.137973328905011
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$101.1M",
+              "icon": "dollar-sign",
+              "trend": "-74.2%"
+            },
+            {
+              "label": "Total Inquiries",
+              "value": "10.6M",
+              "icon": "chart-bar",
+              "trend": "-53.4%"
+            },
+            {
+              "label": "Total Rpi",
+              "value": "123",
+              "icon": "chart-bar",
+              "trend": "-44.6%"
+            },
+            {
+              "label": "Avg Rpi",
+              "value": "9",
+              "icon": "calculator",
+              "trend": "-44.6%"
+            }
+          ],
+          "data": {
+            "columns": [
+              "month",
+              "inquiries",
+              "revenue",
+              "rpi"
+            ],
+            "rows": [
+              {
+                "month": "2024-11-01 00:00:00",
+                "inquiries": 736714,
+                "revenue": 6833259.91000035,
+                "rpi": 9.275322458919405
+              },
+              {
+                "month": "2024-12-01 00:00:00",
+                "inquiries": 801909,
+                "revenue": 8508996.32000119,
+                "rpi": 10.610925080029268
+              },
+              {
+                "month": "2025-01-01 00:00:00",
+                "inquiries": 791523,
+                "revenue": 8953911.220000692,
+                "rpi": 11.31225652318466
+              },
+              {
+                "month": "2025-02-01 00:00:00",
+                "inquiries": 671814,
+                "revenue": 7683618.009999608,
+                "rpi": 11.437121003729615
+              },
+              {
+                "month": "2025-03-01 00:00:00",
+                "inquiries": 723992,
+                "revenue": 8402706.140001122,
+                "rpi": 11.606075951117031
+              },
+              {
+                "month": "2025-04-01 00:00:00",
+                "inquiries": 773215,
+                "revenue": 8409828.560000956,
+                "rpi": 10.876442593587756
+              },
+              {
+                "month": "2025-05-01 00:00:00",
+                "inquiries": 860254,
+                "revenue": 8160728.000000432,
+                "rpi": 9.48641680247977
+              },
+              {
+                "month": "2025-06-01 00:00:00",
+                "inquiries": 880115,
+                "revenue": 8734339.680000383,
+                "rpi": 9.92408910199279
+              },
+              {
+                "month": "2025-07-01 00:00:00",
+                "inquiries": 960957,
+                "revenue": 9239565.41999989,
+                "rpi": 9.614962396860514
+              },
+              {
+                "month": "2025-08-01 00:00:00",
+                "inquiries": 996940,
+                "revenue": 8617292.089998849,
+                "rpi": 8.643741940336279
+              },
+              {
+                "month": "2025-09-01 00:00:00",
+                "inquiries": 969196,
+                "revenue": 7778920.269999868,
+                "rpi": 8.026158042335986
+              },
+              {
+                "month": "2025-10-01 00:00:00",
+                "inquiries": 1088525,
+                "revenue": 8017423.95999982,
+                "rpi": 7.365401768447964
+              },
+              {
+                "month": "2025-11-01 00:00:00",
+                "inquiries": 343218,
+                "revenue": 1763444.93000012,
+                "rpi": 5.137973328905011
+              }
+            ]
+          },
+          "visualization": {
+            "type": "line_chart",
+            "title": "Monthly Trends: Inquiries, Revenue, and RPI",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Nov 2024",
+                  "inquiries": 736714,
+                  "revenue": 6833259.91000035,
+                  "rpi": 9.275322458919405
+                },
+                {
+                  "name": "Dec 2024",
+                  "inquiries": 801909,
+                  "revenue": 8508996.32000119,
+                  "rpi": 10.610925080029268
+                },
+                {
+                  "name": "Jan 2025",
+                  "inquiries": 791523,
+                  "revenue": 8953911.220000692,
+                  "rpi": 11.31225652318466
+                },
+                {
+                  "name": "Feb 2025",
+                  "inquiries": 671814,
+                  "revenue": 7683618.009999608,
+                  "rpi": 11.437121003729615
+                },
+                {
+                  "name": "Mar 2025",
+                  "inquiries": 723992,
+                  "revenue": 8402706.140001122,
+                  "rpi": 11.606075951117031
+                },
+                {
+                  "name": "Apr 2025",
+                  "inquiries": 773215,
+                  "revenue": 8409828.560000956,
+                  "rpi": 10.876442593587756
+                },
+                {
+                  "name": "May 2025",
+                  "inquiries": 860254,
+                  "revenue": 8160728.000000432,
+                  "rpi": 9.48641680247977
+                },
+                {
+                  "name": "Jun 2025",
+                  "inquiries": 880115,
+                  "revenue": 8734339.680000383,
+                  "rpi": 9.92408910199279
+                },
+                {
+                  "name": "Jul 2025",
+                  "inquiries": 960957,
+                  "revenue": 9239565.41999989,
+                  "rpi": 9.614962396860514
+                },
+                {
+                  "name": "Aug 2025",
+                  "inquiries": 996940,
+                  "revenue": 8617292.089998849,
+                  "rpi": 8.643741940336279
+                },
+                {
+                  "name": "Sep 2025",
+                  "inquiries": 969196,
+                  "revenue": 7778920.269999868,
+                  "rpi": 8.026158042335986
+                },
+                {
+                  "name": "Oct 2025",
+                  "inquiries": 1088525,
+                  "revenue": 8017423.95999982,
+                  "rpi": 7.365401768447964
+                },
+                {
+                  "name": "Nov 2025",
+                  "inquiries": 343218,
+                  "revenue": 1763444.93000012,
+                  "rpi": 5.137973328905011
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "inquiries",
+                  "name": "Inquiries",
+                  "stroke": "#3b82f6",
+                  "fill": "rgba(59, 130, 246, 0.2)"
+                },
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#22c55e",
+                  "fill": "rgba(34, 197, 94, 0.2)"
+                },
+                {
+                  "key": "rpi",
+                  "name": "RPI",
+                  "stroke": "#ef4444",
+                  "fill": "rgba(239, 68, 68, 0.2)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Month",
+              "yAxisLabel": "Value (Inquiries, Revenue ($), RPI)"
+            },
+            "referenceLines": [
+              {
+                "type": "horizontal",
+                "value": 815307.69,
+                "label": "Avg Inquiries",
+                "stroke": "#f59e0b",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              },
+              {
+                "type": "horizontal",
+                "value": 7776938.46,
+                "label": "Avg Revenue",
+                "stroke": "#22c55e",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              },
+              {
+                "type": "horizontal",
+                "value": 9.0,
+                "label": "Avg RPI",
+                "stroke": "#ef4444",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              },
+              {
+                "type": "horizontal",
+                "value": 0,
+                "stroke": "#888888",
+                "strokeDasharray": "1 1",
+                "strokeWidth": 1
+              }
+            ],
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "line_chart",
+                "description": "Show as a multi-series line chart"
+              },
+              {
+                "type": "area_chart",
+                "description": "Overlay area chart for trend volume emphasis"
+              },
+              {
+                "type": "grouped_bar_chart",
+                "description": "Compare metrics side-by-side with grouped bars"
+              },
+              {
+                "type": "table",
+                "description": "View as a data table"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Nov 2025 saw a 68.8% drop in inquiries (1.1M to 343K) and 79.5% in revenue ($8.0M to $1.8M)",
+              "RPI dropped 40% in final period despite inquiries peaking at 1.1M in October",
+              "Revenue trends down -$12.4M (from $89.5M to $5.1M) over 12 months, with sharp fall in final period"
+            ],
+            "recommendations": [
+              {
+                "category": "Data Quality",
+                "text": "URGENT: Investigate Nov 2025 drop - verify data completeness for both inquiries and revenue.",
+                "color": "orange",
+                "priority": "high",
+                "metrics": {
+                  "impact": "$632.6K/week",
+                  "deviation": "79.5%"
+                },
+                "actions": [
+                  "Validate ETL logs for November records",
+                  "Check source system data availability",
+                  "Contact upstream teams for clarification"
+                ]
+              },
+              {
+                "category": "Trend Analysis",
+                "text": "Analyze RPI drop in Sep-2025 and below-average performance in Sep-Nov 2025.",
+                "color": "blue",
+                "priority": "medium"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 13,
+            "column_count": 4,
+            "columns": [
+              "month",
+              "inquiries",
+              "revenue",
+              "rpi"
+            ],
+            "chart_reasoning": "Time series data (13 months) with 3 metrics - line chart effectively shows trends over time",
+            "question_id": null,
+            "source": null,
+            "total_rows": 13,
+            "visualization_rows": 13
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "faq_id": "faq_007",
+      "duration": 7.892874002456665,
+      "request_timestamp": 1765487574.9421089,
+      "component_timings": {
+        "total": 7.142,
+        "faq_lambda_time": 1.544,
+        "viz_time": 5.598,
+        "overhead": 8.881784197001252e-16
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 4481,
+      "response_data": {
+        "query": "WITH date_range AS (    SELECT         DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month,         DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month    FROM quinsight.bt_pl_summary_13mo_ctas)\nSELECT     CASE         WHEN ld_vendor_name = 'AmOne' THEN be_lead_buyer_name        WHEN ld_vendor_name ILIKE '%Guide%' THEN be_lead_buyer_name        WHEN ld_vendor_name IS NULL OR ld_vendor_key IS NULL THEN be_lead_buyer_name        ELSE ld_vendor_name     END AS vendor_derived,    SUM(COALESCE(revenue,0)) as revenue\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN     (SELECT min_month FROM date_range) AND     (SELECT max_month FROM date_range)\nGROUP BY 1\nHAVING SUM(COALESCE(revenue,0)) > 0\nORDER BY 2 DESC\nLIMIT 5;",
+        "data": [
+          {
+            "vendor_derived": "JG Wentworth",
+            "revenue": 4232569.410000001
+          },
+          {
+            "vendor_derived": "National Debt Relief",
+            "revenue": 3546250.1499999976
+          },
+          {
+            "vendor_derived": "Century",
+            "revenue": 1160465.6100000003
+          },
+          {
+            "vendor_derived": "SpringLeaf",
+            "revenue": 904785.979999999
+          },
+          {
+            "vendor_derived": "Search ROI_PL2",
+            "revenue": 726790.1100000994
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$10.6M",
+              "icon": "dollar-sign",
+              "trend": "-82.8%",
+              "status": "critical"
+            },
+            {
+              "label": "Top Vendor",
+              "value": "JG Wentworth",
+              "icon": "chart-bar",
+              "trend": "+18.6%"
+            },
+            {
+              "label": "Average per Vendor",
+              "value": "$2.1M",
+              "icon": "calculator"
+            }
+          ],
+          "data": {
+            "columns": [
+              "vendor_derived",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "vendor_derived": "JG Wentworth",
+                "revenue": 4232569.410000001
+              },
+              {
+                "vendor_derived": "National Debt Relief",
+                "revenue": 3546250.1499999976
+              },
+              {
+                "vendor_derived": "Century",
+                "revenue": 1160465.6100000003
+              },
+              {
+                "vendor_derived": "SpringLeaf",
+                "revenue": 904785.979999999
+              },
+              {
+                "vendor_derived": "Search ROI_PL2",
+                "revenue": 726790.1100000994
+              }
+            ]
+          },
+          "visualization": {
+            "type": "bar_chart",
+            "title": "Top Revenue Vendors (Last 3 Months)",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "JG Wentworth",
+                  "revenue": 4232569.41
+                },
+                {
+                  "name": "National Debt Relief",
+                  "revenue": 3546250.15
+                },
+                {
+                  "name": "Century",
+                  "revenue": 1160465.61
+                },
+                {
+                  "name": "SpringLeaf",
+                  "revenue": 904785.98
+                },
+                {
+                  "name": "Search ROI_PL2",
+                  "revenue": 726790.11
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "#3b82f6"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Vendor",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as detailed data table"
+              },
+              {
+                "type": "horizontal_bar_chart",
+                "description": "Horizontal bar chart for better readability"
+              },
+              {
+                "type": "pie_chart",
+                "description": "Pie chart showing revenue distribution"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "JG Wentworth outperforms others with $4.2M revenue (39.9% share)",
+              "Top 2 vendors account for 73.6% of total revenue ($7.8M)",
+              "High volatility in vendor performance suggests potential for strategic shifts"
+            ],
+            "recommendations": [
+              {
+                "category": "Performance Analysis",
+                "text": "Focus resources on top performer JG Wentworth while auditing lower-performing vendors.",
+                "color": "blue"
+              },
+              {
+                "category": "Data Quality",
+                "text": "URGENT: Investigate -82.8% period change in total revenue. Check for pipeline issues or data errors.",
+                "color": "orange",
+                "priority": "high",
+                "metrics": {
+                  "impact": "$10.6M revenue drop",
+                  "deviation": "-82.8%"
+                },
+                "actions": [
+                  "Verify revenue calculation rules",
+                  "Check ETL pipeline logs",
+                  "Validate source system connectivity"
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 5,
+            "column_count": 2,
+            "columns": [
+              "vendor_derived",
+              "revenue"
+            ],
+            "chart_reasoning": "Categorical revenue comparison - bar chart effectively compares values across vendors",
+            "question_id": null,
+            "source": null,
+            "total_rows": 5,
+            "visualization_rows": 5
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "faq_id": "faq_008",
+      "duration": 10.250651836395264,
+      "request_timestamp": 1765487584.844554,
+      "component_timings": {
+        "total": 9.503,
+        "faq_lambda_time": 1.628,
+        "viz_time": 7.874,
+        "overhead": 0.001000000000000334
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 5756,
+      "response_data": {
+        "query": "WITH date_range AS (\n    SELECT \n        DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month,\n        DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month\n    FROM quinsight.bt_pl_summary_13mo_ctas\n)\nSELECT \n    ld_publisher,\n    SUM(COALESCE(revenue,0)) as revenue,\n    SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) as media_cost,\n    SUM(COALESCE(revenue,0)) - SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) as media_margin\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN \n    (SELECT min_month FROM date_range) AND \n    (SELECT max_month FROM date_range)\nGROUP BY 1\nHAVING SUM(COALESCE(revenue,0)) - SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) > 0\nORDER BY 4 DESC\nLIMIT 5;",
+        "data": [
+          {
+            "ld_publisher": "prosper_post_AM1_PL",
+            "revenue": 2250860.3899999997,
+            "media_cost": 1343832.5,
+            "media_margin": 907027.8899999997
+          },
+          {
+            "ld_publisher": "Upgrade_AM1_PL",
+            "revenue": 901463.4000000046,
+            "media_cost": 447023.31,
+            "media_margin": 454440.09000000457
+          },
+          {
+            "ld_publisher": "Upstart_AM1_PL",
+            "revenue": 1038004.7900000012,
+            "media_cost": 715694.9300000491,
+            "media_margin": 322309.85999995214
+          },
+          {
+            "ld_publisher": "Leadgroup_PLDP",
+            "revenue": 1863313.0100000007,
+            "media_cost": 1575444.1,
+            "media_margin": 287868.9100000006
+          },
+          {
+            "ld_publisher": "qsppc",
+            "revenue": 283235.5799999982,
+            "media_cost": 0.0,
+            "media_margin": 283235.5799999982
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$6.3M",
+              "icon": "dollar-sign",
+              "trend": "-87.4%",
+              "status": "critical"
+            },
+            {
+              "label": "Total Media Cost",
+              "value": "$4.1M",
+              "icon": "dollar-sign",
+              "trend": "-100.0%",
+              "status": "critical"
+            },
+            {
+              "label": "Total Media Margin",
+              "value": "$2.3M",
+              "icon": "chart-bar",
+              "trend": "-68.8%",
+              "status": "critical"
+            }
+          ],
+          "data": {
+            "columns": [
+              "ld_publisher",
+              "revenue",
+              "media_cost",
+              "media_margin"
+            ],
+            "rows": [
+              {
+                "ld_publisher": "prosper_post_AM1_PL",
+                "revenue": 2250860.3899999997,
+                "media_cost": 1343832.5,
+                "media_margin": 907027.8899999997
+              },
+              {
+                "ld_publisher": "Upgrade_AM1_PL",
+                "revenue": 901463.4000000046,
+                "media_cost": 447023.31,
+                "media_margin": 454440.09000000457
+              },
+              {
+                "ld_publisher": "Upstart_AM1_PL",
+                "revenue": 1038004.7900000012,
+                "media_cost": 715694.9300000491,
+                "media_margin": 322309.85999995214
+              },
+              {
+                "ld_publisher": "Leadgroup_PLDP",
+                "revenue": 1863313.0100000007,
+                "media_cost": 1575444.1,
+                "media_margin": 287868.9100000006
+              },
+              {
+                "ld_publisher": "qsppc",
+                "revenue": 283235.5799999982,
+                "media_cost": 0.0,
+                "media_margin": 283235.5799999982
+              }
+            ]
+          },
+          "visualization": {
+            "type": "grouped_bar_chart",
+            "title": "Publisher Revenue, Cost, and Margin",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "prosper_post_AM1_PL",
+                  "revenue": 2250860.4,
+                  "media_cost": 1343832.5,
+                  "media_margin": 907027.89
+                },
+                {
+                  "name": "Upgrade_AM1_PL",
+                  "revenue": 901463.4,
+                  "media_cost": 447023.31,
+                  "media_margin": 454440.09
+                },
+                {
+                  "name": "Upstart_AM1_PL",
+                  "revenue": 1038004.8,
+                  "media_cost": 715694.93,
+                  "media_margin": 322309.86
+                },
+                {
+                  "name": "Leadgroup_PLDP",
+                  "revenue": 1863313.01,
+                  "media_cost": 1575444.1,
+                  "media_margin": 287868.91
+                },
+                {
+                  "name": "qsppc",
+                  "revenue": 283235.58,
+                  "media_cost": 0.0,
+                  "media_margin": 283235.58
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "#3b82f6"
+                },
+                {
+                  "key": "media_cost",
+                  "name": "Media Cost",
+                  "stroke": "#ef4444",
+                  "fill": "#ef4444"
+                },
+                {
+                  "key": "media_margin",
+                  "name": "Media Margin",
+                  "stroke": "#22c55e",
+                  "fill": "#22c55e"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Publisher",
+              "yAxisLabel": "Amount ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "line_chart",
+                "description": "Line chart showing trends per publisher"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart per metric stacked"
+              },
+              {
+                "type": "table",
+                "description": "Detailed data table with publisher breakdowns"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "prosper_post_AM1_PL generates highest revenue and media margin ($907K)",
+              "qsppc has $0 media cost but generates media margin of $283K",
+              "All metrics show decreasing trends (-87.4% revenue, -68.8% margin)"
+            ],
+            "recommendations": [
+              {
+                "category": "Revenue Analysis",
+                "text": "Investigate high-performing publisher prosper_post_AM1_PL and replicate successful strategies.",
+                "color": "blue"
+              },
+              {
+                "category": "Data Quality",
+                "text": "Verify data consistency for decreasing trends as high volatility is present in all metrics.",
+                "color": "orange",
+                "priority": "high",
+                "metrics": {
+                  "impact": "$87K avg margin decline/quarter",
+                  "deviation": "68.8%"
+                },
+                "actions": [
+                  "Audit source system data completeness",
+                  "Check ETL pipelines for data quality issues",
+                  "Re-evaluate cost allocation logic"
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 5,
+            "column_count": 4,
+            "columns": [
+              "ld_publisher",
+              "revenue",
+              "media_cost",
+              "media_margin"
+            ],
+            "chart_reasoning": "Categorical comparison of 3 metrics - grouped bar chart enables easy side-by-side analysis",
+            "question_id": null,
+            "source": null,
+            "total_rows": 5,
+            "visualization_rows": 5
+          }
+        }
+      }
+    }
+  ],
+  "non_faq_results": [
+    {
+      "success": true,
+      "question": "Revenue this month",
+      "duration": 6.812175035476685,
+      "request_timestamp": 1765487597.101614,
+      "component_timings": {
+        "total": 6.001,
+        "metadata_time": 0.988,
+        "queryexec_time": 2.771,
+        "viz_time": 2.241,
+        "overhead": 0.001000000000000334
+      },
+      "actual_timings_used": true,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 1531,
+      "response_data": {
+        "query": "WITH current_month AS (SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month FROM quinsight.bt_pl_summary_13mo_ctas) SELECT SUM(COALESCE(revenue, 0)) AS revenue FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = (SELECT max_month FROM current_month)",
+        "data": [
+          {
+            "revenue": 1763444.9300001217
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Revenue",
+              "value": "$1.8M",
+              "icon": "dollar-sign"
+            }
+          ],
+          "data": {
+            "columns": [
+              "revenue"
+            ],
+            "rows": [
+              {
+                "revenue": 1763444.9300001217
+              }
+            ]
+          },
+          "visualization": {
+            "type": "table",
+            "title": "Monthly Revenue Summary",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Current Month",
+                  "revenue": 1763444.9300001217
+                }
+              ],
+              "columns": [
+                {
+                  "title": "Month",
+                  "dataIndex": "name"
+                },
+                {
+                  "title": "Revenue ($)",
+                  "dataIndex": "revenue"
+                }
+              ]
+            },
+            "config": {
+              "width": "100%",
+              "border": true,
+              "borderColor": "#3b82f6",
+              "borders": {
+                "head": true,
+                "borderColor": "#3b82f6"
+              },
+              "tableStyle": {
+                "border": "1px solid #3b82f6"
+              },
+              "striped": true
+            },
+            "alternative_views": []
+          },
+          "insights": {
+            "key_findings": [
+              "Current month revenue is $1.8M"
+            ],
+            "recommendations": [
+              {
+                "category": "Revenue Analysis",
+                "text": "Analyze the factors contributing to the monthly revenue to optimize for future months.",
+                "color": "blue"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 1,
+            "column_count": 1,
+            "columns": [
+              "revenue"
+            ],
+            "chart_reasoning": "One metric with a single data point. Displayed in a simple table format for clarity.",
+            "question_id": null,
+            "source": null
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "question": "Revenue last month",
+      "duration": 7.920312166213989,
+      "request_timestamp": 1765487605.9203079,
+      "component_timings": {
+        "total": 7.048,
+        "metadata_time": 1.009,
+        "queryexec_time": 3.108,
+        "viz_time": 2.93,
+        "overhead": 0.0009999999999994458
+      },
+      "actual_timings_used": true,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 2202,
+      "response_data": {
+        "query": "WITH date_range AS (    SELECT         DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month,         DATE_TRUNC('month', DATEADD(month, -1, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_month    FROM quinsight.bt_pl_summary_13mo_ctas)\nSELECT    SUM(COALESCE(revenue, 0)) AS revenue\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN     (SELECT min_month FROM date_range) AND     (SELECT max_month FROM date_range)",
+        "data": [
+          {
+            "revenue": 9780868.889998363
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Revenue",
+              "value": "$9.8M",
+              "icon": "dollar-sign",
+              "trend": null
+            }
+          ],
+          "data": {
+            "columns": [
+              "revenue"
+            ],
+            "rows": [
+              {
+                "revenue": 9780868.889998363
+              }
+            ]
+          },
+          "visualization": {
+            "type": "table",
+            "title": "Revenue Summary",
+            "chart_data": {
+              "data": [
+                {
+                  "revenue": "$9.8M"
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "value": true
+                }
+              ],
+              "xAxisKey": null,
+              "xAxisLabel": null,
+              "yAxisLabel": null
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "kpi",
+                "description": "Show as KPI"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Revenue amounts to $9.8M for most recent month and prior"
+            ],
+            "recommendations": [
+              {
+                "category": "Revenue Analysis",
+                "text": "Maintain current strategies to sustain reported $9.8M revenue.",
+                "color": "blue"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 1,
+            "column_count": 1,
+            "columns": [
+              "revenue"
+            ],
+            "chart_reasoning": "Single metric with one data point. Table format provides clear numeric display.",
+            "question_id": null,
+            "source": null
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "question": "Revenue this week",
+      "duration": 8.947484970092773,
+      "request_timestamp": 1765487615.849198,
+      "component_timings": {
+        "total": 8.14,
+        "metadata_time": 0.983,
+        "queryexec_time": 3.357,
+        "viz_time": 3.798,
+        "overhead": 0.002000000000000668
+      },
+      "actual_timings_used": true,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 2816,
+      "response_data": {
+        "query": "WITH date_range AS (    SELECT        DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_week,        DATE_TRUNC('week', DATEADD(week, -0, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_week    FROM quinsight.bt_pl_summary_13mo_ctas)\nSELECT \n    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS trx_Date,\n    SUM(COALESCE(revenue, 0)) AS revenue\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN \n    (SELECT min_week FROM date_range) AND \n    (SELECT max_week FROM date_range)\nGROUP BY 1\nORDER BY 1",
+        "data": [
+          {
+            "trx_date": "2025-11-10 00:00:00",
+            "revenue": 0.0
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$0",
+              "icon": "dollar-sign",
+              "trend": "0.0%",
+              "status": "critical"
+            }
+          ],
+          "data": {
+            "columns": [
+              "trx_date",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "trx_date": "2025-11-10 00:00:00",
+                "revenue": 0.0
+              }
+            ]
+          },
+          "visualization": {
+            "type": "line_chart",
+            "title": "Weekly Revenue Trend",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Nov 10",
+                  "revenue": 0.0
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "rgba(59, 130, 246, 0.2)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Week",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as detailed data table"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart for simple visualization"
+              },
+              {
+                "type": "area_chart",
+                "description": "Area chart to emphasize volume"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Revenue is zero for the week of November 10, 2025.",
+              "This indicates potential data issues, lack of activity, or system outages."
+            ],
+            "recommendations": [
+              {
+                "category": "Data Quality",
+                "text": "Verify if the week of November 10 is complete and investigate data pipeline for errors.",
+                "color": "orange",
+                "priority": "high"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 1,
+            "column_count": 2,
+            "columns": [
+              "trx_date",
+              "revenue"
+            ],
+            "chart_reasoning": "Time series data but only one point available. Line chart selected but limited usefulness with single point.",
+            "question_id": null,
+            "source": null
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "question": "Revenue past 4 weeks",
+      "duration": 10.857255935668945,
+      "request_timestamp": 1765487626.80402,
+      "component_timings": {
+        "total": 10.083,
+        "metadata_time": 1.164,
+        "queryexec_time": 3.141,
+        "viz_time": 5.777,
+        "overhead": 0.0009999999999994458
+      },
+      "actual_timings_used": true,
+      "row_count": 4,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 4418,
+      "response_data": {
+        "query": "WITH date_range AS (SELECT DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_week, DATE_TRUNC('week', DATEADD(week, -3, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_week FROM quinsight.bt_pl_summary_13mo_ctas) SELECT DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week, SUM(COALESCE(revenue, 0)) AS revenue FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN (SELECT min_week FROM date_range) AND (SELECT max_week FROM date_range) GROUP BY 1 ORDER BY 1",
+        "data": [
+          {
+            "week": "2025-10-20 00:00:00",
+            "revenue": 1720982.860000033
+          },
+          {
+            "week": "2025-10-27 00:00:00",
+            "revenue": 1711010.3700000723
+          },
+          {
+            "week": "2025-11-03 00:00:00",
+            "revenue": 1595098.9700000836
+          },
+          {
+            "week": "2025-11-10 00:00:00",
+            "revenue": 0.0
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$5.0M",
+              "icon": "dollar-sign",
+              "trend": "-100.0%",
+              "status": "critical",
+              "subtitle": "4-week total"
+            },
+            {
+              "label": "Average Weekly Revenue",
+              "value": "$1.3M",
+              "icon": "calculator",
+              "trend": "-35.8%"
+            },
+            {
+              "label": "Volatility",
+              "value": "HIGH",
+              "icon": "activity",
+              "trend": null
+            }
+          ],
+          "data": {
+            "columns": [
+              "week",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "week": "2025-10-20T00:00:00",
+                "revenue": 1720982.860000033
+              },
+              {
+                "week": "2025-10-27T00:00:00",
+                "revenue": 1711010.3700000723
+              },
+              {
+                "week": "2025-11-03T00:00:00",
+                "revenue": 1595098.9700000836
+              },
+              {
+                "week": "2025-11-10T00:00:00",
+                "revenue": 0.0
+              }
+            ]
+          },
+          "visualization": {
+            "type": "area_chart",
+            "title": "Weekly Revenue Trend - Sharp Decline to Zero",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Oct 20",
+                  "revenue": 1720982.860000033
+                },
+                {
+                  "name": "Oct 27",
+                  "revenue": 1711010.3700000723
+                },
+                {
+                  "name": "Nov 3",
+                  "revenue": 1595098.9700000836
+                },
+                {
+                  "name": "Nov 10",
+                  "revenue": 0.0
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "strokeWidth": 3,
+                  "fill": "url(#colorRevenue)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Week",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "gradients": [
+              {
+                "id": "colorRevenue",
+                "type": "linear",
+                "x1": "0",
+                "y1": "0",
+                "x2": "0",
+                "y2": "1",
+                "stops": [
+                  {
+                    "offset": "0%",
+                    "stopColor": "#3b82f6",
+                    "stopOpacity": 0.8
+                  },
+                  {
+                    "offset": "95%",
+                    "stopColor": "#3b82f6",
+                    "stopOpacity": 0.05
+                  }
+                ]
+              }
+            ],
+            "referenceLines": [
+              {
+                "type": "horizontal",
+                "value": 1250000,
+                "label": "Avg: $1.3M",
+                "stroke": "#f59e0b",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              },
+              {
+                "type": "horizontal",
+                "value": 0,
+                "label": "Zero Revenue",
+                "stroke": "#ef4444",
+                "strokeDasharray": "3 3",
+                "strokeWidth": 2
+              }
+            ],
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as data table"
+              },
+              {
+                "type": "line_chart",
+                "description": "Line chart"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Revenue dropped to zero in Nov 10 ($1.6M in Nov 3 vs. $0 in Nov 10)",
+              "Volatility: Revenue decreased by 100% in one week",
+              "Average weekly revenue of $1.3M was dropped to zero"
+            ],
+            "recommendations": [
+              {
+                "category": "Data Quality",
+                "text": "URGENT: Investigate reasons behind zero revenue in Nov 10. Examine source data and ETL processes.",
+                "color": "orange",
+                "priority": "high",
+                "metrics": {
+                  "impact": "$1.6M/week",
+                  "deviation": "100%"
+                },
+                "actions": [
+                  "Verify source system data for Nov 10",
+                  "Review ETL job logs for data loading",
+                  "Investigate marketing attribution issues if relevant"
+                ]
+              },
+              {
+                "category": "Strategic Planning",
+                "text": "Consider proactive monitoring for early signs of revenue volatility and implement contingency plans.",
+                "color": "blue",
+                "priority": "medium"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 4,
+            "column_count": 2,
+            "columns": [
+              "week",
+              "revenue"
+            ],
+            "chart_reasoning": "Time series with high volatility and zero revenue. Area chart highlights decline magnitude.",
+            "question_id": null,
+            "source": null
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "question": "Revenue past 3 months",
+      "duration": 10.927213191986084,
+      "request_timestamp": 1765487639.6695528,
+      "component_timings": {
+        "total": 10.201,
+        "metadata_time": 1.268,
+        "queryexec_time": 3.036,
+        "viz_time": 5.896,
+        "overhead": 0.0010000000000012221
+      },
+      "actual_timings_used": true,
+      "row_count": 3,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 3754,
+      "response_data": {
+        "query": "WITH data_range AS (\n    SELECT \n        DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month,\n        DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_month\n    FROM quinsight.bt_pl_summary_13mo_ctas\n)\nSELECT \n    DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS trx_Date,\n    SUM(COALESCE(revenue, 0)) AS revenue\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN \n    (SELECT min_month FROM data_range) AND \n    (SELECT max_month FROM data_range)\nGROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))\nORDER BY trx_Date ASC",
+        "data": [
+          {
+            "trx_date": "2025-09-01 00:00:00",
+            "revenue": 7778920.269999828
+          },
+          {
+            "trx_date": "2025-10-01 00:00:00",
+            "revenue": 8017423.959999822
+          },
+          {
+            "trx_date": "2025-11-01 00:00:00",
+            "revenue": 1763444.9300001
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$17.6M",
+              "icon": "dollar-sign",
+              "trend": "-77.3%",
+              "status": "critical",
+              "subtitle": "3-month total"
+            },
+            {
+              "label": "Avg Monthly",
+              "value": "$5.9M",
+              "icon": "calculator",
+              "trend": "-37.5%"
+            },
+            {
+              "label": "Volatility",
+              "value": "HIGH",
+              "icon": "activity",
+              "trend": null
+            }
+          ],
+          "data": {
+            "columns": [
+              "trx_date",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "trx_date": "2025-09-01T00:00:00.000Z",
+                "revenue": 7778920.269999828
+              },
+              {
+                "trx_date": "2025-10-01T00:00:00.000Z",
+                "revenue": 8017423.959999822
+              },
+              {
+                "trx_date": "2025-11-01T00:00:00.000Z",
+                "revenue": 1763444.9300001
+              }
+            ]
+          },
+          "visualization": {
+            "type": "line_chart",
+            "title": "3-Month Revenue Trend",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Sep",
+                  "revenue": 7778920.269999828
+                },
+                {
+                  "name": "Oct",
+                  "revenue": 8017423.959999822
+                },
+                {
+                  "name": "Nov",
+                  "revenue": 1763444.9300001
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "rgba(59, 130, 246, 0.2)"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Month",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "referenceLines": [
+              {
+                "type": "horizontal",
+                "value": 587814,
+                "label": "Avg: $5.88M",
+                "stroke": "#f59e0b",
+                "strokeDasharray": "5 5",
+                "strokeWidth": 2
+              }
+            ],
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as detailed data table"
+              },
+              {
+                "type": "area_chart",
+                "description": "Area chart to emphasize volume"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Bar chart for comparison"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Revenue dropped 77% from $8.0M to $1.8M (Nov)",
+              "Average monthly revenue fell from $7.9M to $1.8M",
+              "High volatility: 86% change from peak in October"
+            ],
+            "recommendations": [
+              {
+                "category": "Revenue Analysis",
+                "text": "Investigate November's significant revenue drop and assess root cause of volatility.",
+                "color": "blue"
+              },
+              {
+                "category": "Data Quality",
+                "text": "Verify October revenue accuracy as it appears abnormally high compared to trend.",
+                "color": "orange"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 3,
+            "column_count": 2,
+            "columns": [
+              "trx_date",
+              "revenue"
+            ],
+            "chart_reasoning": "Time series data - line chart best shows trend over time",
+            "question_id": null,
+            "source": null
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "question": "Show inquiries, revenue and RPI for past 13 months",
+      "duration": 5.141430854797363,
+      "request_timestamp": 1765487652.606295,
+      "component_timings": {
+        "total": 4.333,
+        "metadata_time": 1.246,
+        "queryexec_time": 3.086,
+        "viz_time": 0.0,
+        "overhead": 0.001000000000000334
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1426,
+      "response_data": {
+        "query": "WITH data_range AS (\n    SELECT \n        DATE_TRUNC('month', MAX(trx_Date)) AS max_month,\n        DATE_TRUNC('month', DATEADD(month, -12, MAX(trx_Date))) AS min_month\n    FROM quinsight.bt_pl_summary_13mo_ctas\n)\nSELECT \n    DATE_TRUNC('month', trx_Date) AS month,\n    SUM(COALESCE(true_inquiry, 0)) AS inquiries,\n    SUM(COALESCE(revenue, 0)) AS revenue,\n    SUM(COALESCE(revenue, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS rpi\nFROM quinsight.bt_pl_summary_13mo_ctas\nWHERE DATE_TRUNC('month', trx_Date) BETWEEN \n    (SELECT min_month FROM data_range) AND \n    (SELECT max_month FROM data_range)\nGROUP BY DATE_TRUNC('month', trx_Date)\nORDER BY month ASC\nLIMIT 5000",
+        "data": [],
+        "grounding_payload": {
+          "tables": [
+            "bt_pl_summary_13mo_ctas"
+          ],
+          "columns": [
+            "trx_Date",
+            "true_inquiry",
+            "revenue"
+          ],
+          "joins": [],
+          "filters": [
+            {
+              "column": "trx_Date",
+              "operator": ">=",
+              "value": {
+                "relative": "last",
+                "unit": "months",
+                "count": 13
+              }
+            }
+          ],
+          "group_by": [
+            "DATE_TRUNC('month', trx_Date)"
+          ],
+          "aggregations": [
+            {
+              "function": "SUM",
+              "column": "true_inquiry"
+            },
+            {
+              "function": "SUM",
+              "column": "revenue"
+            }
+          ],
+          "formulas": [
+            {
+              "name": "RPI",
+              "expression": "SUM(revenue) / NULLIF(SUM(true_inquiry), 0)"
+            }
+          ],
+          "order_by": [
+            {
+              "column": "DATE_TRUNC('month', trx_Date)",
+              "direction": "ASC"
+            }
+          ],
+          "limit": null,
+          "having": [],
+          "question": "Show inquiries, revenue and RPI for past 13 months"
+        },
+        "error": "Query authorized",
+        "status": "FAILED"
+      }
+    },
+    {
+      "success": true,
+      "question": "Top 5 clients by Revenue last 3 months",
+      "duration": 9.63575792312622,
+      "request_timestamp": 1765487659.755506,
+      "component_timings": {
+        "total": 8.937,
+        "metadata_time": 1.106,
+        "queryexec_time": 3.188,
+        "viz_time": 4.642,
+        "overhead": 0.0009999999999994458
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 3923,
+      "response_data": {
+        "query": "WITH date_range AS (SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month, DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_month FROM quinsight.bt_pl_summary_13mo_ctas) SELECT be_lead_buyer_name, SUM(COALESCE(revenue, 0)) AS revenue FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN (SELECT min_month FROM date_range) AND (SELECT max_month FROM date_range) GROUP BY be_lead_buyer_name ORDER BY SUM(COALESCE(revenue, 0)) DESC LIMIT 5",
+        "data": [
+          {
+            "be_lead_buyer_name": "JG Wentworth",
+            "revenue": 4237955.420000001
+          },
+          {
+            "be_lead_buyer_name": "National Debt Relief",
+            "revenue": 3559760.4899999937
+          },
+          {
+            "be_lead_buyer_name": "Century",
+            "revenue": 1161053.4200000002
+          },
+          {
+            "be_lead_buyer_name": "SearchROI",
+            "revenue": 943641.5500001155
+          },
+          {
+            "be_lead_buyer_name": "SpringLeaf",
+            "revenue": 904785.9799999993
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$10.8M",
+              "icon": "dollar-sign",
+              "trend": "-78.7%"
+            },
+            {
+              "label": "Top Buyer",
+              "value": "JG Wentworth",
+              "icon": "calculator"
+            },
+            {
+              "label": "Buyers",
+              "value": "5",
+              "icon": "users"
+            }
+          ],
+          "data": {
+            "columns": [
+              "be_lead_buyer_name",
+              "revenue"
+            ],
+            "rows": [
+              {
+                "be_lead_buyer_name": "JG Wentworth",
+                "revenue": 4237955.420000001
+              },
+              {
+                "be_lead_buyer_name": "National Debt Relief",
+                "revenue": 3559760.4899999937
+              },
+              {
+                "be_lead_buyer_name": "Century",
+                "revenue": 1161053.4200000002
+              },
+              {
+                "be_lead_buyer_name": "SearchROI",
+                "revenue": 943641.5500001155
+              },
+              {
+                "be_lead_buyer_name": "SpringLeaf",
+                "revenue": 904785.9799999993
+              }
+            ]
+          },
+          "visualization": {
+            "type": "bar_chart",
+            "title": "Top 5 Lead Buyers by Revenue",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "JG Wentworth",
+                  "revenue": 4237955.42
+                },
+                {
+                  "name": "National Debt Relief",
+                  "revenue": 3559760.49
+                },
+                {
+                  "name": "Century",
+                  "revenue": 1161053.42
+                },
+                {
+                  "name": "SearchROI",
+                  "revenue": 943641.55
+                },
+                {
+                  "name": "SpringLeaf",
+                  "revenue": 904786
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "#3b82f6"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Lead Buyer",
+              "yAxisLabel": "Revenue ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "horizontal_bar_chart",
+                "description": "Horizontal bar chart for better readability"
+              },
+              {
+                "type": "pie_chart",
+                "description": "Pie chart for revenue distribution by buyer"
+              },
+              {
+                "type": "table",
+                "description": "View as data table"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "JG Wentworth leads in revenue ($4.24M, 39% of total)",
+              "Top 2 buyers account for 74% of total revenue ($7.8M out of $10.8M)",
+              "High volatility and significant 78.7% decline in total revenue"
+            ],
+            "recommendations": [
+              {
+                "category": "Revenue Analysis",
+                "text": "Focus on retention and growth strategies for JG Wentworth and National Debt Relief, the top contributors.",
+                "color": "blue"
+              },
+              {
+                "category": "Performance Analysis",
+                "text": "Investigate the 78.7% decline in total revenue and its causes, especially as it involves high volatility.",
+                "color": "orange",
+                "priority": "high"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 5,
+            "column_count": 2,
+            "columns": [
+              "be_lead_buyer_name",
+              "revenue"
+            ],
+            "chart_reasoning": "Top-5 ranked buyers by revenue - bar chart compares values directly",
+            "question_id": null,
+            "source": null
+          }
+        }
+      }
+    },
+    {
+      "success": true,
+      "question": "Top 5 publishers by Media Margin",
+      "duration": 40.14752197265625,
+      "request_timestamp": 1765487671.400167,
+      "component_timings": {
+        "total": 40.14752197265625,
+        "metadata_time": 0,
+        "queryexec_time": 0,
+        "viz_time": 0,
+        "overhead": 0
+      },
+      "actual_timings_used": false,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 6662,
+      "response_data": {
+        "query": "WITH date_range AS (SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month, DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_month FROM quinsight.bt_pl_summary_13mo_ctas) SELECT ld_publisher, publisher_company_name, SUM(COALESCE(revenue, 0)) AS revenue, SUM(COALESCE(ld_commission, 0)) AS ld_commission, SUM(COALESCE(quad_cpc_commission, 0)) AS quad_cpc_commission, SUM(COALESCE(revenue, 0)) - (SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0))) AS \"Media Margin $\" FROM quinsight.bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN (SELECT min_month FROM date_range) AND (SELECT max_month FROM date_range) GROUP BY ld_publisher, publisher_company_name ORDER BY 6 DESC LIMIT 5",
+        "data": [
+          {
+            "ld_publisher": "prosper_post_AM1_PL",
+            "publisher_company_name": "Prosper Marketplace Inc",
+            "revenue": 2250860.3900000034,
+            "ld_commission": 1343832.5,
+            "quad_cpc_commission": 0.0,
+            "media margin $": 907027.8900000034
+          },
+          {
+            "ld_publisher": "Upgrade_AM1_PL",
+            "publisher_company_name": "Upgrade Inc",
+            "revenue": 901463.4000000083,
+            "ld_commission": 447023.31,
+            "quad_cpc_commission": 0.0,
+            "media margin $": 454440.0900000083
+          },
+          {
+            "ld_publisher": "Upstart_AM1_PL",
+            "publisher_company_name": "Upstart Network Inc",
+            "revenue": 1038004.79,
+            "ld_commission": 715694.9300000536,
+            "quad_cpc_commission": 0.0,
+            "media margin $": 322309.85999994643
+          },
+          {
+            "ld_publisher": "Leadgroup_PLDP",
+            "publisher_company_name": "Search Roi, Llc",
+            "revenue": 1863313.0100000016,
+            "ld_commission": 1575444.0999999996,
+            "quad_cpc_commission": 0.0,
+            "media margin $": 287868.910000002
+          },
+          {
+            "ld_publisher": "qsppc",
+            "publisher_company_name": "QuinStreet SEM",
+            "revenue": 283235.5799999978,
+            "ld_commission": 0.0,
+            "quad_cpc_commission": 0.0,
+            "media margin $": 283235.5799999978
+          }
+        ],
+        "visualization": {
+          "status": "complete",
+          "kpis": [
+            {
+              "label": "Total Revenue",
+              "value": "$6.3M",
+              "icon": "dollar-sign",
+              "trend": "-87.4%",
+              "status": "critical"
+            },
+            {
+              "label": "Total Commission",
+              "value": "$4.1M",
+              "icon": "chart-bar",
+              "trend": "-100.0%",
+              "status": "critical"
+            },
+            {
+              "label": "Media Margin Total",
+              "value": "$2.3M",
+              "icon": "chart-bar",
+              "trend": "-68.8%"
+            },
+            {
+              "label": "Top Publisher",
+              "value": "Prosper",
+              "icon": "chart-bar",
+              "trend": "2.5% of top 5"
+            }
+          ],
+          "data": {
+            "columns": [
+              "ld_publisher",
+              "publisher_company_name",
+              "revenue",
+              "ld_commission",
+              "quad_cpc_commission",
+              "media margin $"
+            ],
+            "rows": [
+              {
+                "ld_publisher": "prosper_post_AM1_PL",
+                "publisher_company_name": "Prosper Marketplace Inc",
+                "revenue": 2250860.3900000034,
+                "ld_commission": 1343832.5,
+                "quad_cpc_commission": 0.0,
+                "media margin $": 907027.8900000034
+              },
+              {
+                "ld_publisher": "Upgrade_AM1_PL",
+                "publisher_company_name": "Upgrade Inc",
+                "revenue": 901463.4000000083,
+                "ld_commission": 447023.31,
+                "quad_cpc_commission": 0.0,
+                "media margin $": 454440.0900000083
+              },
+              {
+                "ld_publisher": "Upstart_AM1_PL",
+                "publisher_company_name": "Upstart Network Inc",
+                "revenue": 1038004.79,
+                "ld_commission": 715694.9300000536,
+                "quad_cpc_commission": 0.0,
+                "media margin $": 322309.85999994643
+              },
+              {
+                "ld_publisher": "Leadgroup_PLDP",
+                "publisher_company_name": "Search Roi, Llc",
+                "revenue": 1863313.0100000016,
+                "ld_commission": 1575444.0999999996,
+                "quad_cpc_commission": 0.0,
+                "media margin $": 287868.910000002
+              },
+              {
+                "ld_publisher": "qsppc",
+                "publisher_company_name": "QuinStreet SEM",
+                "revenue": 283235.5799999978,
+                "ld_commission": 0.0,
+                "quad_cpc_commission": 0.0,
+                "media margin $": 283235.5799999978
+              }
+            ]
+          },
+          "visualization": {
+            "type": "grouped_bar_chart",
+            "title": "Revenue, Commission, and Margin by Publisher",
+            "chart_data": {
+              "data": [
+                {
+                  "name": "Prosp.",
+                  "revenue": 2250860.3900000034,
+                  "ld_commission": 1343832.5,
+                  "quad_cpc_commission": 0.0,
+                  "media margin $": 907027.8900000034
+                },
+                {
+                  "name": "Upgrad.",
+                  "revenue": 901463.4000000083,
+                  "ld_commission": 447023.31,
+                  "quad_cpc_commission": 0.0,
+                  "media margin $": 454440.0900000083
+                },
+                {
+                  "name": "Upstar.",
+                  "revenue": 1038004.79,
+                  "ld_commission": 715694.9300000536,
+                  "quad_cpc_commission": 0.0,
+                  "media margin $": 322309.85999994643
+                },
+                {
+                  "name": "Leadgr.",
+                  "revenue": 1863313.0100000016,
+                  "ld_commission": 1575444.0999999996,
+                  "quad_cpc_commission": 0.0,
+                  "media margin $": 287868.910000002
+                },
+                {
+                  "name": "QuinSt",
+                  "revenue": 283235.5799999978,
+                  "ld_commission": 0.0,
+                  "quad_cpc_commission": 0.0,
+                  "media margin $": 283235.5799999978
+                }
+              ],
+              "dataKeys": [
+                {
+                  "key": "revenue",
+                  "name": "Revenue",
+                  "stroke": "#3b82f6",
+                  "fill": "#3b82f6"
+                },
+                {
+                  "key": "ld_commission",
+                  "name": "LD Commission",
+                  "stroke": "#22c55e",
+                  "fill": "#22c55e"
+                },
+                {
+                  "key": "media margin $",
+                  "name": "Media Margin $",
+                  "stroke": "#ef4444",
+                  "fill": "#ef4444"
+                }
+              ],
+              "xAxisKey": "name",
+              "xAxisLabel": "Publisher",
+              "yAxisLabel": "Dollars ($)"
+            },
+            "config": {
+              "width": "100%",
+              "height": 400,
+              "margin": {
+                "top": 20,
+                "right": 30,
+                "left": 20,
+                "bottom": 5
+              },
+              "cartesianGrid": {
+                "strokeDasharray": "3 3",
+                "stroke": "rgba(75, 85, 99, 0.3)",
+                "vertical": false
+              },
+              "xAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                }
+              },
+              "yAxis": {
+                "tick": {
+                  "fill": "#9CA3AF",
+                  "fontSize": 12
+                },
+                "axisLine": {
+                  "stroke": "#9CA3AF"
+                },
+                "domain": [
+                  0,
+                  "auto"
+                ]
+              },
+              "tooltip": {
+                "contentStyle": {
+                  "backgroundColor": "rgba(17, 24, 39, 0.95)",
+                  "border": "1px solid rgba(59, 130, 246, 0.3)",
+                  "borderRadius": "8px",
+                  "padding": "12px",
+                  "color": "#fff"
+                }
+              },
+              "legend": {
+                "wrapperStyle": {
+                  "paddingTop": "20px"
+                }
+              },
+              "responsive": true
+            },
+            "alternative_views": [
+              {
+                "type": "table",
+                "description": "View as data table"
+              },
+              {
+                "type": "line_chart",
+                "description": "Line chart for trends comparison"
+              },
+              {
+                "type": "bar_chart",
+                "description": "Single bars per publisher"
+              }
+            ]
+          },
+          "insights": {
+            "key_findings": [
+              "Prosper Marketplace has highest margin at $907K (31.4% of top 5 total)",
+              "QuinStreet SEM shows no commission but 100% margin on $283K revenue",
+              "Upstart and Leadgroup both have ~17% margin but very different revenue profiles"
+            ],
+            "recommendations": [
+              {
+                "category": "Commission Analysis",
+                "text": "Review Prosper's commission rates to identify potential optimization opportunities given their high revenue/margin balance.",
+                "color": "blue"
+              },
+              {
+                "category": "Data Quality",
+                "text": "Investigate zero quad_cpc_commission values across all publishers for 2-month period. Confirm data source completeness.",
+                "color": "orange",
+                "priority": "medium"
+              }
+            ]
+          },
+          "metadata": {
+            "row_count": 5,
+            "column_count": 6,
+            "columns": [
+              "ld_publisher",
+              "publisher_company_name",
+              "revenue",
+              "ld_commission",
+              "quad_cpc_commission",
+              "media margin $"
+            ],
+            "chart_reasoning": "Multiple metrics per publisher - grouped bar chart allows direct comparisons. Shows revenue vs commission vs margin relationships",
+            "question_id": null,
+            "source": null
+          }
+        }
+      }
+    }
+  ]
+}

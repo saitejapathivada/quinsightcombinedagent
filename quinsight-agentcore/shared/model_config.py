@@ -33,6 +33,14 @@ ALTERNATIVES = {
 }
 
 # =============================================================================
+# FEATURE FLAGS - Edit this to enable/disable features
+# =============================================================================
+
+FEATURES = {
+    "viz_heuristics": False,  # Enable/disable heuristics layer in visualization agent
+}
+
+# =============================================================================
 # Helper Functions (don't need to edit below)
 # =============================================================================
 
@@ -92,3 +100,13 @@ def get_model_arns(region="us-west-2"):
         f"arn:aws:bedrock:{region}::foundation-model/{model_id}"
         for model_id in get_all_model_ids()
     ]
+
+
+def get_viz_heuristics_enabled():
+    """Get whether visualization heuristics layer is enabled."""
+    # Check environment variable first (allows runtime override)
+    env_value = os.getenv("ENABLE_VIZ_HEURISTICS")
+    if env_value is not None:
+        return env_value.lower() in ('true', '1', 'yes', 'on')
+    # Return from config
+    return FEATURES.get("viz_heuristics", True)
