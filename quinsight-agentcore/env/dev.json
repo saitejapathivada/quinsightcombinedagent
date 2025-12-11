@@ -27,5 +27,10 @@
     "Personal Loans": [
       "aaf1fb91-2ec7-486a-b1c9-7d87840c908b"
     ]
+  },
+  "langfuse": {
+    "secret_key": "sk-lf-b0a6ca24-200b-4d6a-aa60-5823a4735e7c",
+    "public_key": "pk-lf-5d517429-7850-45d8-bfdf-a9b989d61fbb",
+    "base_url": "https://us.cloud.langfuse.com"
   }
 }
