@@ -7,6 +7,8 @@ WORKDIR /app
 
 # Environment variables
 ENV PYTHONUNBUFFERED=1
+# Ensure project root is on PYTHONPATH so 'observability' package is importable
+ENV PYTHONPATH=/app
 
 # Install system dependencies and AWS OpenTelemetry
 RUN apt-get update && \
@@ -38,6 +40,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/ping', timeout=3)" || exit 1
 
-# Run agent WITHOUT OpenTelemetry (for debugging)
-CMD ["opentelemetry-instrument", "python", "agents/supervisor/strands_agent.py"]
+# Run agent without OTEL wrapper so only Langfuse spans are emitted (single trace)
+CMD ["python", "agents/supervisor/strands_agent.py"]
 

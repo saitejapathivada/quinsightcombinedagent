@@ -20,37 +20,39 @@ logger = logging.getLogger(__name__)
 
 def get_langfuse_client() -> Optional[Any]:
     """
-    Initialize and return a Langfuse client instance if available.
-
-    The client is configured via standard environment variables:
-    - LANGFUSE_PUBLIC_KEY
-    - LANGFUSE_SECRET_KEY
-    - LANGFUSE_BASE_URL
+    Initialize and return a Langfuse client instance.
 
     Returns:
-        Langfuse client instance, or None if Langfuse is not available.
+        Langfuse client instance, or None if not available.
     """
     try:
-        from langfuse import get_client  # type: ignore[import]
-    except Exception as import_err:  # pragma: no cover - optional dependency
-        logger.info(
-            "Langfuse SDK not installed or failed to import, "
-            "observability is disabled: %s",
-            import_err,
-        )
+        from langfuse import Langfuse
+    except ImportError as err:
+        logger.warning(f"Langfuse SDK not installed: {err}")
         return None
 
     try:
-        # Initialize Langfuse client with environment variables
-        client = get_client()
-        logger.info("Langfuse client initialized successfully")
-        return client
-    except Exception as init_err:  # pragma: no cover - defensive
-        logger.warning(
-            "Langfuse client could not be initialized, "
-            "observability is disabled: %s",
-            init_err,
+        # Get environment variables
+        public_key = os.environ.get("LANGFUSE_PUBLIC_KEY", "")
+        secret_key = os.environ.get("LANGFUSE_SECRET_KEY", "")
+        base_url = os.environ.get("LANGFUSE_BASE_URL", "https://cloud.langfuse.com")
+        
+        if not public_key or not secret_key:
+            logger.warning("Langfuse credentials not configured")
+            return None
+        
+        # Initialize Langfuse client
+        client = Langfuse(
+            public_key=public_key,
+            secret_key=secret_key,
+            host=base_url
         )
+        
+        logger.info(f"✅ Langfuse client initialized: {base_url}")
+        return client
+        
+    except Exception as err:
+        logger.error(f"Failed to initialize Langfuse client: {err}", exc_info=True)
         return None
 
 
@@ -88,8 +90,8 @@ def configure_otel_for_langfuse() -> None:
         ).decode()
         
         # Configure OpenTelemetry endpoint & headers
-        # According to Langfuse docs: endpoint should be /api/public/otel (not /v1/traces)
-        otel_endpoint = f"{base_url}/api/public/otel"
+        # Langfuse OTLP endpoint for traces (v1/traces is automatically appended by OTLP exporter)
+        otel_endpoint = f"{base_url}/api/public/ingestion"
         otel_headers = f"Authorization=Basic {langfuse_auth}"
         
         os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = otel_endpoint

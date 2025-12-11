@@ -188,7 +188,6 @@ class AgentCoreRuntimeStack(Stack):
         
         # Compute a hash from the source directory mtime to detect changes
         import hashlib
-        import os
         
         def compute_source_hash(directory: str) -> str:
             """Compute hash of directory based on file modification times"""
@@ -835,6 +834,7 @@ def handler(event, context):
                 "LANGFUSE_SECRET_KEY": langfuse_secret_key,
                 "LANGFUSE_BASE_URL": langfuse_base_url,
                 "DISABLE_STRANDS_OTEL": "true",  # Prevent duplicate traces
+                "DISABLE_ADOT_OBSERVABILITY": "true",  # Disable AWS ADOT to use only Langfuse OTEL
             } | (
                 # Load model IDs from config file
                 {

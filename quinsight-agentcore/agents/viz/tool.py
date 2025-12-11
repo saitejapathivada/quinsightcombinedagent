@@ -16,6 +16,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from contextlib import contextmanager
 
 try:
     from strands import Agent, tool
@@ -36,11 +37,52 @@ try:
 except ImportError:
     from .heuristics import analyze_data
 
+# Import Langfuse for observability
+try:
+    from observability.langfuse_config import get_langfuse_client
+    langfuse_client = get_langfuse_client()
+except ImportError:
+    logger.warning("Failed to import Langfuse, tracing will be disabled")
+    langfuse_client = None
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
+    """
+    Safely create a Langfuse child span so we can build a hierarchy even if
+    Langfuse is disabled or throws errors.
+    """
+    if not parent_span:
+        yield None
+        return
+
+    try:
+        if hasattr(parent_span, "start_observation"):
+            span = parent_span.start_observation(
+                name=name,
+                as_type=span_type,
+                **span_kwargs,
+            )
+        else:
+            span = parent_span.start_span(name=name, **span_kwargs)
+    except Exception as err:
+        logger.warning("Failed to start child span %s: %s", name, err)
+        span = None
+
+    try:
+        yield span
+    finally:
+        if span:
+            try:
+                span.end()
+            except Exception as err:
+                logger.warning("Failed to end child span %s: %s", name, err)
 
 # Configuration: Model settings
 # Load visualization model from config file (shared/model_config.json)
@@ -797,10 +839,11 @@ def _parse_agent_response(
 def visualization_agent_tool(
     sql_query: str,
     results: Any,  # Can be List[Dict[str, Any]] or JSON string
-    metadata: Optional[Dict[str, Any]] = None
+    metadata: Optional[Dict[str, Any]] = None,
+    parent_span: Optional[Any] = None
 ) -> str:
     """
-    Generate data visualizations from SQL query results.
+    Generate data visualizations from SQL query results with detailed Langfuse tracing.
     
     Analyzes query results and generates Recharts-compatible visualizations with
     KPIs, insights, and recommendations using Claude 3 Sonnet.
@@ -810,6 +853,8 @@ def visualization_agent_tool(
         results: List of dictionaries representing query results, OR a JSON string that will be parsed.
             The tool handles both formats automatically.
         metadata: Optional metadata dictionary (can be Dict or JSON string - will be parsed)
+        trace_id: Langfuse trace ID for distributed tracing (optional)
+        parent_obs_id: Parent observation ID for span hierarchy (optional)
         
     Returns:
         JSON string with format:
@@ -822,31 +867,50 @@ def visualization_agent_tool(
     Raises:
         ValueError: If required parameters are missing
     """
-    # Parse results if it's a JSON string (from supervisor agent)
-    parsed_results = results
-    if isinstance(results, str):
-        try:
-            parsed_results = json.loads(results)
-            logger.info("Parsed results from JSON string (length=%d)", len(results))
-        except json.JSONDecodeError as e:
-            logger.error("Failed to parse results JSON string: %s", str(e))
-            raise ValueError(f"results must be a valid JSON string or list: {str(e)}")
     
-    # Parse metadata if it's a JSON string
-    parsed_metadata = metadata
-    if metadata is not None and isinstance(metadata, str):
-        try:
-            parsed_metadata = json.loads(metadata)
-            logger.info("Parsed metadata from JSON string")
-        except json.JSONDecodeError as e:
-            logger.warning("Failed to parse metadata JSON string, using as-is: %s", str(e))
-            parsed_metadata = metadata
-    
-    # Initialize variables for error handling
-    truncated_results = parsed_results if parsed_results else []
-    original_result_count = len(parsed_results) if parsed_results else 0
+    # Use parent span from supervisor to create child spans for detailed flowchart
+    obs = parent_span  # Parent span created by supervisor
     
     try:
+        # Step 1: Parse inputs - viz_agent_thinking
+        with _child_span(obs, "viz_agent_thinking", span_type="chain") as thinking_span:
+            # Parse results if it's a JSON string (from supervisor agent)
+            parsed_results = results
+            if isinstance(results, str):
+                try:
+                    parsed_results = json.loads(results)
+                    logger.info("Parsed results from JSON string (length=%d)", len(results))
+                except json.JSONDecodeError as e:
+                    logger.error("Failed to parse results JSON string: %s", str(e))
+                    raise ValueError(f"results must be a valid JSON string or list: {str(e)}")
+            
+            # Parse metadata if it's a JSON string
+            parsed_metadata = metadata
+            if metadata is not None and isinstance(metadata, str):
+                try:
+                    parsed_metadata = json.loads(metadata)
+                    logger.info("Parsed metadata from JSON string")
+                except json.JSONDecodeError as e:
+                    logger.warning("Failed to parse metadata JSON string, using as-is: %s", str(e))
+                    parsed_metadata = metadata
+            
+            # Initialize variables for error handling
+            truncated_results = parsed_results if parsed_results else []
+            original_result_count = len(parsed_results) if parsed_results else 0
+            
+            if thinking_span:
+                thinking_span.update(
+                    input={
+                        "sql_query_length": len(sql_query),
+                        "result_count": original_result_count,
+                        "has_metadata": bool(parsed_metadata)
+                    },
+                    output={
+                        "parsed_result_count": original_result_count,
+                        "parsed_metadata_keys": list(parsed_metadata.keys()) if isinstance(parsed_metadata, dict) else []
+                    }
+                )
+        
         logger.info("Visualization agent tool invoked: query_length=%d, rows=%d", 
                    len(sql_query) if sql_query else 0, 
                    len(parsed_results) if parsed_results else 0)
@@ -877,42 +941,75 @@ def visualization_agent_tool(
         
         # result_json is now set and will be reused below
         
-        # Apply heuristics layer for pre-computed analysis
-        heuristics_context = ""
-        try:
-            if truncated_results and isinstance(truncated_results, list):
-                heuristics_context = analyze_data(truncated_results, sql_query)
-                logger.info("Heuristics applied successfully: added %d characters", len(heuristics_context))
-        except Exception as e:
-            logger.warning("Heuristics layer failed, continuing without: %s", str(e))
+        # Step 2: Apply heuristics layer for pre-computed analysis
+        with _child_span(obs, "viz_heuristics_analysis", span_type="event") as heuristics_span:
+            heuristics_context = ""
+            try:
+                if heuristics_span:
+                    heuristics_span.update(
+                        input={
+                            "result_count": len(truncated_results),
+                            "sql_query": sql_query[:200]
+                        }
+                    )
+                
+                if truncated_results and isinstance(truncated_results, list):
+                    heuristics_context = analyze_data(truncated_results, sql_query)
+                    logger.info("Heuristics applied successfully: added %d characters", len(heuristics_context))
+                    
+                if heuristics_span:
+                    heuristics_span.update(
+                        output={
+                            "heuristics_length": len(heuristics_context),
+                            "heuristics_preview": heuristics_context[:200] if heuristics_context else ""
+                        }
+                    )
+            except Exception as e:
+                logger.warning("Heuristics layer failed, continuing without: %s", str(e))
+                if heuristics_span:
+                    heuristics_span.update(output={"error": str(e)})
         
-        # Get agent for system prompt
-        agent = _create_viz_agent()
-        # Safely get system prompt - Strands Agent may not expose this attribute
-        system_prompt = ""
-        try:
-            if hasattr(agent, 'system_prompt'):
-                system_prompt = getattr(agent, 'system_prompt', "")
-            elif hasattr(agent, '_system_prompt'):
-                system_prompt = getattr(agent, '_system_prompt', "")
-            elif hasattr(agent, 'model') and hasattr(agent.model, 'system_prompt'):
-                system_prompt = getattr(agent.model, 'system_prompt', "")
-        except Exception as e:
-            logger.debug(f"Could not extract system prompt from agent: {str(e)}, using empty string")
+        # Step 3: Prepare payload for agent
+        with _child_span(obs, "viz_prepare_payload", span_type="event") as prepare_span:
+            # Get agent for system prompt
+            agent = _create_viz_agent()
+            # Safely get system prompt - Strands Agent may not expose this attribute
             system_prompt = ""
-        
-        # Build enhanced message for Claude with complete results
-        row_count_note = f" ({original_result_count} total, showing first {len(truncated_results)})" if original_result_count > len(truncated_results) else ""
-        enhanced_message = f"""Analyze the following SQL query results and generate a complete visualization.
+            try:
+                if hasattr(agent, 'system_prompt'):
+                    system_prompt = getattr(agent, 'system_prompt', "")
+                elif hasattr(agent, '_system_prompt'):
+                    system_prompt = getattr(agent, '_system_prompt', "")
+                elif hasattr(agent, 'model') and hasattr(agent.model, 'system_prompt'):
+                    system_prompt = getattr(agent.model, 'system_prompt', "")
+            except Exception as e:
+                logger.debug(f"Could not extract system prompt from agent: {str(e)}, using empty string")
+                system_prompt = ""
+            
+            # Build enhanced message for Claude with complete results
+            row_count_note = f" ({original_result_count} total, showing first {len(truncated_results)})" if original_result_count > len(truncated_results) else ""
+            enhanced_message = f"""Analyze the following SQL query results and generate a complete visualization.
 
 SQL Query:
 {sql_query}
 
 Query Results ({len(truncated_results)} rows{row_count_note}):
 {result_json}"""
-        
-        if heuristics_context:
-            enhanced_message += f"\n\nData Analysis Context:\n{heuristics_context}"
+            
+            if heuristics_context:
+                enhanced_message += f"\n\nData Analysis Context:\n{heuristics_context}"
+            
+            if prepare_span:
+                prepare_span.update(
+                    input={
+                        "result_count": len(truncated_results),
+                        "has_heuristics": bool(heuristics_context)
+                    },
+                    output={
+                        "message_length": len(enhanced_message),
+                        "message_preview": enhanced_message[:300]
+                    }
+                )
         
         # Request JSON response
         enhanced_message += """
@@ -967,24 +1064,54 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         except Exception as log_error:
             logger.warning(f"Failed to log request (non-fatal): {str(log_error)}")
         
-        # Invoke Claude agent
-        try:
-            logger.info("Invoking Claude agent (message length=%d)", len(enhanced_message))
-            text_content, raw_response = _invoke_viz_agent(
-                enhanced_message, system_prompt
-            )
+        # Step 4: Execute agent
+        with _child_span(obs, "viz_agent_executing", span_type="chain") as executing_span:
             
-            # Validate response
-            if not text_content:
-                logger.error("Empty text content from Claude invocation - no response received")
-                logger.error(f"Response details: type={type(raw_response)}, has_content={hasattr(raw_response, 'content') if raw_response else False}")
-                # Raise an error to be caught by outer handler
-                raise ValueError("Empty response from Claude agent - no text content extracted")
-                
-        except Exception as invoke_error:
-            logger.error(f"Error invoking Claude: {str(invoke_error)}", exc_info=True)
-            # Re-raise to be caught by outer exception handler
-            raise
+            # Step 4a: Invoke agent
+            with _child_span(executing_span, "invoke_agent", span_type="event") as invoke_span:
+                try:
+                    if invoke_span:
+                        invoke_span.update(
+                            input={
+                                "message_length": len(enhanced_message),
+                                "model": CLAUDE_MODEL_ID
+                            }
+                        )
+                    
+                    logger.info("Invoking Claude agent (message length=%d)", len(enhanced_message))
+                    text_content, raw_response = _invoke_viz_agent(
+                        enhanced_message, system_prompt
+                    )
+                    
+                    # Validate response
+                    if not text_content:
+                        logger.error("Empty text content from Claude invocation - no response received")
+                        logger.error(f"Response details: type={type(raw_response)}, has_content={hasattr(raw_response, 'content') if raw_response else False}")
+                        # Raise an error to be caught by outer handler
+                        raise ValueError("Empty response from Claude agent - no text content extracted")
+                    
+                    if invoke_span:
+                        invoke_span.update(
+                            output={
+                                "text_content_length": len(text_content),
+                                "response_type": type(raw_response).__name__
+                            }
+                        )
+                        
+                except Exception as invoke_error:
+                    logger.error(f"Error invoking Claude: {str(invoke_error)}", exc_info=True)
+                    if invoke_span:
+                        invoke_span.update(output={"error": str(invoke_error)})
+                    # Re-raise to be caught by outer exception handler
+                    raise
+            
+            if executing_span:
+                executing_span.update(
+                    output={
+                        "text_content_length": len(text_content),
+                        "text_content_preview": text_content[:200]
+                    }
+                )
         
         # Log the full response from Claude (Level 2 logging)
         # Handle large responses safely
@@ -1018,19 +1145,39 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         except Exception as log_error:
             logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
         
-        # Parse and format the response
-        result = _parse_agent_response(
-            text_content,
-            sql_query,
-            parsed_results,
-            parsed_metadata
-        )
+        # Step 5: Parse response
+        with _child_span(obs, "viz_parse_response", span_type="event") as parse_span:
+            if parse_span:
+                parse_span.update(
+                    input={"text_content_length": len(text_content)}
+                )
+            
+            # Parse and format the response
+            result = _parse_agent_response(
+                text_content,
+                sql_query,
+                parsed_results,
+                parsed_metadata
+            )
+            
+            if parse_span:
+                parse_span.update(
+                    output={
+                        "parsed_response_length": len(result),
+                        "has_visualization": "visualization" in result
+                    }
+                )
+        
+        # No need to flush - supervisor handles flushing
         
         logger.info("Visualization generation complete")
         return result
         
     except ValueError as e:
         logger.error("Validation error in visualization agent tool: %s", str(e))
+        
+        # Error will be recorded by supervisor's span
+        
         error_response = {
             "query": sql_query if sql_query else "",
             "result": results if results else [],
@@ -1043,6 +1190,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
     except Exception as e:
         error_message = str(e)
         logger.exception("Error in visualization agent tool: %s", error_message)
+        
+        # Error will be recorded by supervisor's span
         
         # Check for specific error types - MaxTokensReachedException
         is_max_tokens_error = False
