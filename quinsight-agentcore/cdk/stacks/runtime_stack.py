@@ -71,6 +71,8 @@ class AgentCoreRuntimeStack(Stack):
         # ========================================
         # Get environment from CDK context or default to 'dev'
         environment = self.node.try_get_context("env") or "dev"
+        # Get prompt version from CDK context or default to 'v4'
+        prompt_version = self.node.try_get_context("prompt_version") or "v4"
         config_path = Path(__file__).parent.parent.parent / "env" / f"{environment}.json"
         
         if not config_path.exists():
@@ -821,7 +823,7 @@ def handler(event, context):
                 "LOG_LEVEL": "INFO",
                 "IMAGE_VERSION": f"v{source_hash}",
                 # Model configuration loaded from model_config.json
-                "PROMPT_VERSION": "v1",
+                "PROMPT_VERSION": prompt_version,
             } | (
                 # Load model IDs from config file
                 {
