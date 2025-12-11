@@ -1,0 +1,1137 @@
+{
+  "timestamp": "2025-12-10T14:23:05.845925",
+  "region": "us-west-2",
+  "use_cases_tested": [
+    "supervisor"
+  ],
+  "total_tests": 30,
+  "successful_tests": 0,
+  "failed_tests": 30,
+  "results": [
+    {
+      "success": false,
+      "model_id": "nvidia.nemotron-nano-12b-v2",
+      "provider": "NVIDIA",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 1.4070730209350586,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a natural language question asking for the top 10 vendors by revenue for May 2025, without a specific question_id.\"\n}\n```\n",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405337,
+        "id": "chatcmpl-4e7e6197-7b42-4756-a780-caae07b40f54",
+        "model": "nvidia.nemotron-nano-12b-v2",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 51,
+          "prompt_tokens": 89,
+          "total_tokens": 140
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "anthropic.claude-sonnet-4-20250514-v1:0",
+      "provider": "Anthropic",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.04946279525756836,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "Invocation of model ID anthropic.claude-sonnet-4-20250514-v1:0 with on-demand throughput isn\u2019t supported. Retry your request with the ID or ARN of an inference profile that contains this model.",
+      "error_code": "ValidationException",
+      "requires_inference_profile": true,
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "anthropic.claude-haiku-4-5-20251001-v1:0",
+      "provider": "Anthropic",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.05815768241882324,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "Invocation of model ID anthropic.claude-haiku-4-5-20251001-v1:0 with on-demand throughput isn\u2019t supported. Retry your request with the ID or ARN of an inference profile that contains this model.",
+      "error_code": "ValidationException",
+      "requires_inference_profile": true,
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "qwen.qwen3-235b-a22b-2507-v1:0",
+      "provider": "Qwen",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.5329411029815674,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "{\"type\": \"nl_question\", \"reason\": \"The input contains a natural language question and does not include a question_id.\"}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405339,
+        "id": "chatcmpl-a3265f92-1bee-4b24-940c-3e9a70a34a91",
+        "model": "qwen.qwen3-235b-a22b-2507-v1:0",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 28,
+          "prompt_tokens": 80,
+          "total_tokens": 108
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "openai.gpt-oss-120b-1:0",
+      "provider": "OpenAI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 4.207596063613892,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "<reasoning>The user asks: \"You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question). Input: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"} Respond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}\"\n\nWe need to output JSON with type \"nl_question\" because input has \"question\" field, not \"question_id\". Provide brief explanation.</reasoning>{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a 'question' field with a natural language query and lacks a 'question_id', indicating it's a natural language question.\"\n}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405340,
+        "id": "chatcmpl-63103f8b-d7c3-40b5-a7ac-d9e4d838af8f",
+        "model": "openai.gpt-oss-120b-1:0",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 154,
+          "prompt_tokens": 137,
+          "total_tokens": 291
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "qwen.qwen3-next-80b-a3b",
+      "provider": "Qwen",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 8.089678049087524,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "{\"type\": \"nl_question\", \"reason\": \"The input contains a natural language question asking for a specific data analysis without a question_id.\"}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405351,
+        "id": "chatcmpl-793d4f8b-8958-426a-bd24-efaaf5f44838",
+        "model": "qwen.qwen3-next-80b-a3b",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 31,
+          "prompt_tokens": 80,
+          "total_tokens": 111
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "minimax.minimax-m2",
+      "provider": "MiniMax",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 3.278965950012207,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "<reasoning>The user says: \"You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}\"\n\nWe need to output that JSON.\n\nWe need to parse the input: It contains a \"question\" field, no \"question_id\". So it's a natural language question. So type: \"nl_question\". Reason: \"The input includes a 'question' field and lacks a 'question_id', indicating a natural language query.\"\n\nThus produce:\n\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a 'question' field and no 'question_id', indicating it is a natural language question.\"\n}\n\nMake sure JSON format is correct.\n</reasoning>\n\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a 'question' field and lacks a 'question_id', indicating it is a natural language query.\"\n}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405352,
+        "id": "chatcmpl-fcb5487a-59e0-4566-9a11-09444e99fe14",
+        "model": "minimax.minimax-m2",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 227,
+          "prompt_tokens": 90,
+          "total_tokens": 317
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "mistral.voxtral-mini-3b-2507",
+      "provider": "Mistral AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.09609794616699219,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "{\"code\":\"validation_error\",\"message\":\"Failed to deserialize the JSON body into the target type: unknown variant `prompt`, expected one of `audio`, `frequency_penalty`, `function_call`, `functions`, `include_reasoning`, `logit_bias`, `logprobs`, `max_completion_tokens`, `max_tokens`, `messages`, `metadata`, `modalities`, `model`, `n`, `parallel_tool_calls`, `prediction`, `presence_penalty`, `prompt_cache_key`, `reasoning_effort`, `response_format`, `safety_identifier`, `seed`, `service_tier`, `stop`, `store`, `stream`, `stream_options`, `temperature`, `text`, `tool_choice`, `tools`, `top_k`, `top_logprobs`, `top_p`, `user`, `verbosity`, `web_search_options` at line 1 column 9\",\"param\":null,\"type\":\"invalid_request_error\"}",
+      "error_code": "ValidationException",
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "amazon.nova-pro-v1:0",
+      "provider": "Amazon",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.06396889686584473,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "Invocation of model ID amazon.nova-pro-v1:0 with on-demand throughput isn\u2019t supported. Retry your request with the ID or ARN of an inference profile that contains this model.",
+      "error_code": "ValidationException",
+      "requires_inference_profile": true,
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "amazon.nova-2-lite-v1:0",
+      "provider": "Amazon",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.04905891418457031,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "Malformed input request: #: extraneous key [textGenerationConfig] is not permitted, reformat your input and try again.",
+      "error_code": "ValidationException",
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "google.gemma-3-12b-it",
+      "provider": "Google",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.9473388195037842,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\"type\": \"nl_question\", \"reason\": \"The input contains a 'question' field with a natural language query, indicating it's not an FAQ request that would typically use a 'question_id'.\"}\n```\n",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405357,
+        "id": "chatcmpl-869c8071-8a53-4844-8e94-ba51e676e2fb",
+        "model": "google.gemma-3-12b-it",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 52,
+          "prompt_tokens": 86,
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cached_tokens": 80
+          },
+          "total_tokens": 138
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "moonshot.kimi-k2-thinking",
+      "provider": "Moonshot AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 5.3689539432525635,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "<reasoning> The user wants me to determine if the given input is an FAQ request or a natural language question.\n\nThe input is: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nLet me analyze it:\n- It has a \"question\" field, not a \"question_id\" field\n- The content \"Show me top 10 vendors by revenue for May 2025\" is a natural language query, not a reference to a predefined FAQ\n\nAccording to the instructions:\n- FAQ request: has question_id\n- Natural language question: has question\n\nThis input clearly has a \"question\" field and no \"question_id\", so it's a natural language question.\n\nI need to respond with JSON in the format:\n{\"type\": \"nl_question\", \"reason\": \"brief explanation\"}\n\nThe reason should be brief. Something like \"Contains question field with natural language query\" or \"No question_id present, has natural language question\".\n\nLet me formulate the response:\n- type: \"nl_question\"\n- reason: \"Input contains a question field with a natural language query and no question_id\"\n\nThis seems correct and concise.</reasoning> {\"type\": \"nl_question\", \"reason\": \"Input contains a question field with a natural language query and no question_id\"}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405358,
+        "id": "chatcmpl-4db93dc2-3625-4439-abf5-97b74f434f02",
+        "model": "moonshot.kimi-k2-thinking",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 259,
+          "prompt_tokens": 93,
+          "total_tokens": 352
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "mistral.mistral-large-3-675b-instruct",
+      "provider": "Mistral AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 1.0005559921264648,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a 'question' field with a natural language query and no 'question_id' field, indicating it is a natural language question rather than an FAQ request.\"\n}\n```",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405363,
+        "id": "chatcmpl-c50d6cc5-99d2-430b-af02-b2043b1fa678",
+        "model": "mistral.mistral-large-3-675b-instruct",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 54,
+          "prompt_tokens": 77,
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cached_tokens": 64
+          },
+          "total_tokens": 131
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "qwen.qwen3-32b-v1:0",
+      "provider": "Qwen",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.4714691638946533,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\"type\": \"nl_question\", \"reason\": \"The input contains a natural language question asking for data about vendors by revenue for a specific month and year, and does not include a question_id, indicating it is not an FAQ request.\"}\n```",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405365,
+        "id": "chatcmpl-3694a871-ba7a-410c-8b13-ccf354b66afb",
+        "model": "qwen.qwen3-32b-v1:0",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 54,
+          "prompt_tokens": 84,
+          "total_tokens": 138
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "mistral.ministral-3-14b-instruct",
+      "provider": "Mistral AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.6242198944091797,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a **'question'** key with a natural language request ('Show me top 10 vendors by revenue for May 2025') and lacks a structured **question_id** field, indicating it is a free-form natural language query.\"\n}\n```",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405365,
+        "id": "chatcmpl-71632ec9-b566-4968-9396-7816d2770a13",
+        "model": "mistral.ministral-3-14b-instruct",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 72,
+          "prompt_tokens": 77,
+          "total_tokens": 149
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "nvidia.nemotron-nano-9b-v2",
+      "provider": "NVIDIA",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 4.650872230529785,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "Okay, let's see. The user provided an input which is a JSON object with a \"question\" field. The task is to determine if this is an FAQ request or a natural language question. \n\nFirst, I need to recall the criteria. An FAQ request would have a question_id, which isn't present here. The input has a \"question\" key with the text \"Show me top 10 vendors by revenue for May 2025\". \n\nSince there's no question_id mentioned, it's not an FAQ. The presence of the \"question\" key indicates it's a natural language question. The reason would be that the input contains a \"question\" field without a question_id.\n\nSo the response should be a JSON object with type \"nl_question\" and the reason explaining that the input has a question field but no question_id.\n</think>\n\n{\"type\": \"nl_question\", \"reason\": \"The input contains a 'question' field but no 'question_id', indicating it is a natural language question rather than an FAQ request.\"}\n",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405366,
+        "id": "chatcmpl-4ea8e1c0-4675-49d3-a103-e9cfd1a8cb8e",
+        "model": "nvidia.nemotron-nano-9b-v2",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 218,
+          "prompt_tokens": 86,
+          "total_tokens": 304
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "mistral.ministral-3-8b-instruct",
+      "provider": "Mistral AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.5154049396514893,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input lacks a structured `question_id` field and contains a natural language query (`question`: 'Show me top 10 vendors by revenue for May 2025'). No identifiers or predefined question format are present.\"\n}\n```",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405371,
+        "id": "chatcmpl-33790034-b16c-41d5-94be-0c63a074594a",
+        "model": "mistral.ministral-3-8b-instruct",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 66,
+          "prompt_tokens": 77,
+          "total_tokens": 143
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "mistral.voxtral-small-24b-2507",
+      "provider": "Mistral AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.10983514785766602,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "{\"code\":\"validation_error\",\"message\":\"Failed to deserialize the JSON body into the target type: unknown variant `prompt`, expected one of `audio`, `frequency_penalty`, `function_call`, `functions`, `include_reasoning`, `logit_bias`, `logprobs`, `max_completion_tokens`, `max_tokens`, `messages`, `metadata`, `modalities`, `model`, `n`, `parallel_tool_calls`, `prediction`, `presence_penalty`, `prompt_cache_key`, `reasoning_effort`, `response_format`, `safety_identifier`, `seed`, `service_tier`, `stop`, `store`, `stream`, `stream_options`, `temperature`, `text`, `tool_choice`, `tools`, `top_k`, `top_logprobs`, `top_p`, `user`, `verbosity`, `web_search_options` at line 1 column 9\",\"param\":null,\"type\":\"invalid_request_error\"}",
+      "error_code": "ValidationException",
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "openai.gpt-oss-20b-1:0",
+      "provider": "OpenAI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.9975571632385254,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "<reasoning>We need to determine if this input is an FAQ request with question_id or a natural language question. The input JSON: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"} It has \"question\" but no \"question_id\". So it's a natural language question. We should respond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"} So produce that.</reasoning>{\"type\":\"nl_question\",\"reason\":\"The input contains a natural language question in the 'question' field and no 'question_id' field, indicating it is not an FAQ request.\"}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405372,
+        "id": "chatcmpl-d8ad01f6-321f-48f5-a96e-9fa715609e86",
+        "model": "openai.gpt-oss-20b-1:0",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 132,
+          "prompt_tokens": 137,
+          "total_tokens": 269
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "google.gemma-3-4b-it",
+      "provider": "Google",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.48201489448547363,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\"type\": \"nl_question\", \"reason\": \"The input is a natural language question requesting specific data and a timeframe, lacking a question ID.\"}\n```\n",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405373,
+        "id": "chatcmpl-660423c5-67d3-4f2c-bbe7-29e82ccaef87",
+        "model": "google.gemma-3-4b-it",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 39,
+          "prompt_tokens": 86,
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cached_tokens": 80
+          },
+          "total_tokens": 125
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "openai.gpt-oss-safeguard-120b",
+      "provider": "OpenAI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 1.5342729091644287,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "<reasoning>The user says: \"You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question). Input: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"} Respond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}\"\n\nWe need to output JSON with type \"nl_question\" and a brief explanation. It's a natural language question. So answer accordingly. Provide JSON.</reasoning>{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a 'question' field with a natural language query, not a 'question_id', indicating it's a free-form request.\"\n}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405374,
+        "id": "chatcmpl-1054da2e-c383-42b9-b843-7773e6923096",
+        "model": "openai.gpt-oss-safeguard-120b",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 155,
+          "prompt_tokens": 137,
+          "total_tokens": 292
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "google.gemma-3-27b-it",
+      "provider": "Google",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 1.1123669147491455,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\"type\": \"nl_question\", \"reason\": \"The input contains a 'question' field with a natural language query and does not include a 'question_id', indicating it's a natural language question.\"}\n```\n",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405376,
+        "id": "chatcmpl-0308372c-4306-4ead-b3d0-78a5ece2b15f",
+        "model": "google.gemma-3-27b-it",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 52,
+          "prompt_tokens": 86,
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cached_tokens": 80
+          },
+          "total_tokens": 138
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "provider": "Anthropic",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.04916095733642578,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "Invocation of model ID anthropic.claude-sonnet-4-5-20250929-v1:0 with on-demand throughput isn\u2019t supported. Retry your request with the ID or ARN of an inference profile that contains this model.",
+      "error_code": "ValidationException",
+      "requires_inference_profile": true,
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "qwen.qwen3-vl-235b-a22b",
+      "provider": "Qwen",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 1.1235227584838867,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a 'question' field with a natural language query requesting specific data (top 10 vendors by revenue for May 2025), not a structured FAQ identifier like 'question_id'.\"\n}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405377,
+        "id": "chatcmpl-a18b89c2-5e1c-4dca-b507-f0f23d63291f",
+        "model": "qwen.qwen3-vl-235b-a22b",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 59,
+          "prompt_tokens": 80,
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cached_tokens": 64
+          },
+          "total_tokens": 139
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "anthropic.claude-opus-4-1-20250805-v1:0",
+      "provider": "Anthropic",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.0496978759765625,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "Invocation of model ID anthropic.claude-opus-4-1-20250805-v1:0 with on-demand throughput isn\u2019t supported. Retry your request with the ID or ARN of an inference profile that contains this model.",
+      "error_code": "ValidationException",
+      "requires_inference_profile": true,
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    },
+    {
+      "success": false,
+      "model_id": "qwen.qwen3-coder-480b-a35b-v1:0",
+      "provider": "Qwen",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 3.163245916366577,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "{\"type\": \"nl_question\", \"reason\": \"The input contains a natural language question asking to show top 10 vendors by revenue for a specific time period, but does not contain a question_id field which would indicate it's an FAQ request.\"}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405379,
+        "id": "chatcmpl-9be3a498-3464-4487-a10d-5b2ae1fdc666",
+        "model": "qwen.qwen3-coder-480b-a35b-v1:0",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 53,
+          "prompt_tokens": 80,
+          "total_tokens": 133
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "mistral.magistral-small-2509",
+      "provider": "Mistral AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 1.1666209697723389,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "<reasoning>```json\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a 'question' field but no 'question_id', indicating it is a natural language question.\"\n}\n```</reasoning>",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405382,
+        "id": "chatcmpl-fde895eb-18b2-4852-b65c-ab653d1786e1",
+        "model": "mistral.magistral-small-2509",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 42,
+          "prompt_tokens": 77,
+          "total_tokens": 119
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "deepseek.v3-v1:0",
+      "provider": "DeepSeek",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.9914681911468506,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "{\"type\": \"nl_question\", \"reason\": \"The input contains a natural language question ('Show me top 10 vendors by revenue for May 2025') and does not contain a question_id field.\"}",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405383,
+        "id": "chatcmpl-6e243ebf-de71-4748-ba80-73ea73e2c248",
+        "model": "deepseek.v3-v1:0",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 45,
+          "prompt_tokens": 75,
+          "total_tokens": 120
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "mistral.ministral-3-3b-instruct",
+      "provider": "Mistral AI",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.4463381767272949,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "No text extracted from response",
+      "full_response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "```json\n{\n  \"type\": \"nl_question\",\n  \"reason\": \"The input contains a natural language query ('Show me top 10 vendors by revenue for May 2025') without a pre-defined `question_id` identifier, fitting the criteria of an open-ended or context-specific request for specific business data.\"\n}\n```",
+              "refusal": null,
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 1765405385,
+        "id": "chatcmpl-c22af187-ae8b-47bf-8b69-db33d1d02745",
+        "model": "mistral.ministral-3-3b-instruct",
+        "object": "chat.completion",
+        "service_tier": "default",
+        "usage": {
+          "completion_tokens": 71,
+          "prompt_tokens": 77,
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cached_tokens": 64
+          },
+          "total_tokens": 148
+        }
+      },
+      "api_endpoint": "bedrock-runtime.invoke_model",
+      "request_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}"
+          }
+        ],
+        "max_tokens": 500,
+        "temperature": 0.7
+      }
+    },
+    {
+      "success": false,
+      "model_id": "anthropic.claude-opus-4-5-20251101-v1:0",
+      "provider": "Anthropic",
+      "use_case": "supervisor",
+      "use_case_name": "Supervisor Routing",
+      "elapsed_time": 0.050868988037109375,
+      "input_prompt": "You are a supervisor agent. Given this input, determine if it's an FAQ request (has question_id) or a natural language question (has question).\n\nInput: {\"question\": \"Show me top 10 vendors by revenue for May 2025\"}\n\nRespond with JSON: {\"type\": \"nl_question\", \"reason\": \"brief explanation\"}",
+      "error": "Invocation of model ID anthropic.claude-opus-4-5-20251101-v1:0 with on-demand throughput isn\u2019t supported. Retry your request with the ID or ARN of an inference profile that contains this model.",
+      "error_code": "ValidationException",
+      "requires_inference_profile": true,
+      "api_endpoint": "bedrock-runtime.invoke_model"
+    }
+  ],
+  "summary_by_provider": {
+    "NVIDIA": {
+      "success": 0,
+      "failed": 2
+    },
+    "Anthropic": {
+      "success": 0,
+      "failed": 5
+    },
+    "Qwen": {
+      "success": 0,
+      "failed": 5
+    },
+    "OpenAI": {
+      "success": 0,
+      "failed": 3
+    },
+    "MiniMax": {
+      "success": 0,
+      "failed": 1
+    },
+    "Mistral AI": {
+      "success": 0,
+      "failed": 7
+    },
+    "Amazon": {
+      "success": 0,
+      "failed": 2
+    },
+    "Google": {
+      "success": 0,
+      "failed": 3
+    },
+    "Moonshot AI": {
+      "success": 0,
+      "failed": 1
+    },
+    "DeepSeek": {
+      "success": 0,
+      "failed": 1
+    }
+  }
+}

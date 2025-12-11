@@ -1,0 +1,303 @@
+{
+  "priority": "priority2",
+  "model_config": {
+    "supervisor": "qwen.qwen3-32b-v1:0",
+    "metadata": "qwen.qwen3-32b-v1:0",
+    "sql_generation": "qwen.qwen3-coder-30b-a3b-v1:0",
+    "sql_authorization": "mistral.mixtral-8x7b-instruct-v0:1",
+    "visualization": "mistral.mixtral-8x7b-instruct-v0:1"
+  },
+  "test_timestamp": "2025-12-11T11:14:06.621816",
+  "faq_results": [
+    {
+      "success": true,
+      "faq_id": "faq_001",
+      "duration": 9.861407995223999,
+      "request_timestamp": 1765480180.308247,
+      "component_timings": {
+        "total": 9.091,
+        "faq_lambda_time": 3.069,
+        "viz_time": 6.022,
+        "overhead": 0
+      },
+      "actual_timings_used": true,
+      "row_count": 3,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 4302
+    },
+    {
+      "success": true,
+      "faq_id": "faq_002",
+      "duration": 8.22685718536377,
+      "request_timestamp": 1765480192.1762629,
+      "component_timings": {
+        "total": 7.452,
+        "faq_lambda_time": 1.58,
+        "viz_time": 5.872,
+        "overhead": 0.0
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 4065
+    },
+    {
+      "success": true,
+      "faq_id": "faq_003",
+      "duration": 5.953771114349365,
+      "request_timestamp": 1765480202.40992,
+      "component_timings": {
+        "total": 5.233,
+        "faq_lambda_time": 1.532,
+        "viz_time": 3.701,
+        "overhead": 0
+      },
+      "actual_timings_used": true,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 2871
+    },
+    {
+      "success": true,
+      "faq_id": "faq_004",
+      "duration": 8.697638988494873,
+      "request_timestamp": 1765480210.371779,
+      "component_timings": {
+        "total": 7.887,
+        "faq_lambda_time": 1.563,
+        "viz_time": 6.323,
+        "overhead": 0.0009999999999994458
+      },
+      "actual_timings_used": true,
+      "row_count": 4,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 4488
+    },
+    {
+      "success": true,
+      "faq_id": "faq_005",
+      "duration": 7.3216798305511475,
+      "request_timestamp": 1765480221.078795,
+      "component_timings": {
+        "total": 6.598,
+        "faq_lambda_time": 1.56,
+        "viz_time": 5.037,
+        "overhead": 0.001000000000000334
+      },
+      "actual_timings_used": true,
+      "row_count": 3,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 3624
+    },
+    {
+      "success": true,
+      "faq_id": "faq_006",
+      "duration": 26.2557110786438,
+      "request_timestamp": 1765480230.408593,
+      "component_timings": {
+        "total": 25.494,
+        "faq_lambda_time": 1.505,
+        "viz_time": 23.988,
+        "overhead": 0.0010000000000012221
+      },
+      "actual_timings_used": true,
+      "row_count": 13,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 8462
+    },
+    {
+      "success": true,
+      "faq_id": "faq_007",
+      "duration": 8.234545230865479,
+      "request_timestamp": 1765480258.673179,
+      "component_timings": {
+        "total": 7.454,
+        "faq_lambda_time": 1.542,
+        "viz_time": 5.912,
+        "overhead": 0.0
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 4423
+    },
+    {
+      "success": true,
+      "faq_id": "faq_008",
+      "duration": 10.55659794807434,
+      "request_timestamp": 1765480268.9142091,
+      "component_timings": {
+        "total": 9.813,
+        "faq_lambda_time": 1.533,
+        "viz_time": 8.279,
+        "overhead": 0.0010000000000012221
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "response_size": 5685
+    }
+  ],
+  "non_faq_results": [
+    {
+      "success": true,
+      "question": "Revenue this month",
+      "duration": 11.119892835617065,
+      "request_timestamp": 1765480281.4775271,
+      "component_timings": {
+        "total": 10.417,
+        "metadata_time": 1.206,
+        "queryexec_time": 7.016,
+        "viz_time": 2.194,
+        "overhead": 0.0009999999999994458
+      },
+      "actual_timings_used": true,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 1520
+    },
+    {
+      "success": true,
+      "question": "Revenue last month",
+      "duration": 8.181474924087524,
+      "request_timestamp": 1765480294.6033301,
+      "component_timings": {
+        "total": 7.545,
+        "metadata_time": 0.992,
+        "queryexec_time": 2.95,
+        "viz_time": 3.601,
+        "overhead": 0.0019999999999997797
+      },
+      "actual_timings_used": true,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 2460
+    },
+    {
+      "success": true,
+      "question": "Revenue this week",
+      "duration": 6.716159105300903,
+      "request_timestamp": 1765480304.7880309,
+      "component_timings": {
+        "total": 6.716159105300903,
+        "metadata_time": 0,
+        "queryexec_time": 0,
+        "viz_time": 0,
+        "overhead": 0
+      },
+      "actual_timings_used": false,
+      "row_count": 1,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 1506
+    },
+    {
+      "success": true,
+      "question": "Revenue past 4 weeks",
+      "duration": 11.409581899642944,
+      "request_timestamp": 1765480313.511683,
+      "component_timings": {
+        "total": 10.561,
+        "metadata_time": 0.948,
+        "queryexec_time": 3.177,
+        "viz_time": 6.434,
+        "overhead": 0.0019999999999988916
+      },
+      "actual_timings_used": true,
+      "row_count": 4,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 4289
+    },
+    {
+      "success": true,
+      "question": "Revenue past 3 months",
+      "duration": 10.978630781173706,
+      "request_timestamp": 1765480326.9289112,
+      "component_timings": {
+        "total": 10.253,
+        "metadata_time": 1.049,
+        "queryexec_time": 3.14,
+        "viz_time": 6.063,
+        "overhead": 0.0010000000000012221
+      },
+      "actual_timings_used": true,
+      "row_count": 3,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 3958
+    },
+    {
+      "success": true,
+      "question": "Show inquiries, revenue and RPI for past 13 months",
+      "duration": 5.132776975631714,
+      "request_timestamp": 1765480339.916793,
+      "component_timings": {
+        "total": 4.457,
+        "metadata_time": 1.117,
+        "queryexec_time": 3.339,
+        "viz_time": 0.0,
+        "overhead": 0.001000000000000334
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1386
+    },
+    {
+      "success": true,
+      "question": "Top 5 clients by Revenue last 3 months",
+      "duration": 11.33296513557434,
+      "request_timestamp": 1765480347.0564759,
+      "component_timings": {
+        "total": 10.576,
+        "metadata_time": 1.236,
+        "queryexec_time": 3.221,
+        "viz_time": 6.117,
+        "overhead": 0.002000000000000668
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 4113
+    },
+    {
+      "success": true,
+      "question": "Top 5 publishers by Media Margin",
+      "duration": 18.81201696395874,
+      "request_timestamp": 1765480360.398659,
+      "component_timings": {
+        "total": 18.023,
+        "metadata_time": 1.262,
+        "queryexec_time": 9.156,
+        "viz_time": 7.604,
+        "overhead": 0.0009999999999976694
+      },
+      "actual_timings_used": true,
+      "row_count": 5,
+      "has_viz": true,
+      "has_error": false,
+      "has_query": true,
+      "response_size": 5938
+    }
+  ]
+}
