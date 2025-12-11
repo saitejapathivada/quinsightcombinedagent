@@ -250,7 +250,7 @@ def _record_reasoning_step(
     metadata: Optional[Dict[str, Any]] = None,
     span_type: str = "event",
 ) -> None:
-    """Lightweight helper to document what the supervisor is thinking using OpenTelemetry."""
+    """Lightweight helper to document what the supervisor is thinking using Langfuse spans."""
 
     if not parent_span:
         return
@@ -262,7 +262,7 @@ def _record_reasoning_step(
     if inputs:
         payload_input.update(inputs)
 
-    # Use _child_span with OpenTelemetry
+    # Use _child_span to create Langfuse span
     with _child_span(
         parent_span,
         name,
@@ -275,20 +275,6 @@ def _record_reasoning_step(
                 thinking_span.update(output=outputs)
             except Exception as err:
                 logger.warning("Failed to update reasoning span %s: %s", name, err)
-
-
-def _summarize_results(rows: List[Dict[str, Any]], max_rows: int = 3) -> Dict[str, Any]:
-    """Return lightweight preview metadata for Langfuse spans."""
-    if not rows:
-        return {"row_count": 0, "columns": [], "preview": []}
-
-    columns = list(rows[0].keys())
-    preview = rows[:max_rows]
-    return {
-        "row_count": len(rows),
-        "columns": columns,
-        "preview": preview,
-    }
 
 
 @tool
@@ -523,7 +509,7 @@ logger.info("Supervisor Agent initialization complete")
 
 
 @contextmanager
-def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str):
+def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str, session_id: Optional[str] = None):
     """
     Context manager for Langfuse span creation using the Langfuse SDK.
     
@@ -534,6 +520,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         trace_id: Trace ID (auto-generated if not provided)
         parent_obs_id: Parent observation ID from caller (optional, for nested traces)
         name: Name for the root span (e.g., "Supervisor Agent")
+        session_id: Session ID for grouping traces in Langfuse dashboard (optional)
         
     Yields:
         Langfuse span object or None
@@ -547,7 +534,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         
     span = None
     try:
-        logger.info(f"🔵 Starting Langfuse span: {name}, trace_id={trace_id}")
+        logger.info(f"🔵 Starting Langfuse span: {name}, trace_id={trace_id}, session_id={session_id}")
         
         # Import TraceContext type
         from langfuse.types import TraceContext
@@ -565,6 +552,14 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             metadata={"agent": "supervisor", "type": "main"}
         )
         logger.info(f"✅ Langfuse span started: {name}, span_id={getattr(span, 'id', 'unknown')}")
+        
+        # Update trace with session_id if provided (enables session grouping in Langfuse dashboard)
+        if session_id:
+            try:
+                langfuse_client.update_current_trace(session_id=session_id)
+                logger.info(f"✅ Langfuse trace updated with session_id: {session_id}")
+            except Exception as session_err:
+                logger.warning(f"⚠️  Failed to update trace with session_id: {session_err}")
         
         # Add helper attributes to span for child operations
         span.trace_id = trace_id
@@ -601,9 +596,19 @@ async def handler(payload: Dict[str, Any]):
     REQUEST FORMATS SUPPORTED:
     --------------------------
     The handler supports multiple payload formats for compatibility:
-    1. Direct format: {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "..."}
-    2. AWS SDK wrapper: {"input": {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "..."}}
-    3. String JSON: '{"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "..."}'
+    1. Direct format: {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "...", "session_id": "..."}
+    2. AWS SDK wrapper: {"input": {"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "...", "session_id": "..."}}
+    3. String JSON: '{"question_id": "...", "question": "...", "trace_id": "...", "parent_obs_id": "...", "session_id": "..."}'
+    4. Headers in payload: {"headers": {"X-Trace-Id": "...", "X-Session-Id": "..."}, "question_id": "..."}
+    
+    TRACE_ID and SESSION_ID EXTRACTION:
+    -----------------------------------
+    The handler extracts trace_id and session_id with the following priority:
+    1. Environment variables: X_AMZN_TRACE_ID, X_AMZN_BEDROCK_AGENTCORE_RUNTIME_SESSION_ID
+    2. HTTP Headers in payload: X-Amzn-Trace-Id, X-Amzn-Bedrock-AgentCore-Runtime-Session-Id
+    3. Generic headers in payload: X-Trace-Id, X-Session-Id
+    4. Payload fields: trace_id, session_id
+    5. Auto-generation: trace_id is auto-generated if not found (session_id is optional)
     
     ROUTING LOGIC:
     --------------
@@ -622,8 +627,9 @@ async def handler(payload: Dict[str, Any]):
     LANGFUSE TRACING:
     -----------------
     The handler supports distributed tracing via Langfuse by accepting:
-    - trace_id: Trace identifier from caller for distributed tracing
+    - trace_id: Trace identifier from AWS X-Amzn-Trace-Id header or payload (auto-generated if not provided)
     - parent_obs_id: Parent observation ID to link this execution in trace hierarchy
+    - session_id: Session identifier from X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header or payload (enables session view in Langfuse)
     
     ERROR HANDLING:
     --------------
@@ -634,8 +640,9 @@ async def handler(payload: Dict[str, Any]):
         payload: Request payload dictionary or string containing:
             - question_id (optional): FAQ question identifier
             - question (optional): Natural language question
-            - trace_id (optional): Langfuse trace ID for distributed tracing
+            - trace_id (optional): Langfuse trace ID for distributed tracing (auto-generated if not provided)
             - parent_obs_id (optional): Langfuse parent observation ID
+            - session_id (optional): Session ID for grouping traces in Langfuse dashboard
     
     Yields:
         Dict[str, Any]: Response dictionary with structure:
@@ -647,15 +654,6 @@ async def handler(payload: Dict[str, Any]):
     request_start = time.time()
     # Generate unique request ID for traceability across all log entries
     request_id = f"req-{int(request_start * 1000)}"
-    
-    # Initialize Strands telemetry and setup OTLP exporter (per official Langfuse docs)
-    try:
-        from strands.telemetry import StrandsTelemetry
-        strands_telemetry = StrandsTelemetry()
-        strands_telemetry.setup_otlp_exporter()
-        logger.info("Strands OTLP exporter initialized successfully")
-    except Exception as telemetry_err:
-        logger.warning(f"Failed to initialize Strands telemetry: {telemetry_err}")
     
     try:
         logger.info(f"Request received: id={request_id}")
@@ -676,19 +674,68 @@ async def handler(payload: Dict[str, Any]):
         question_id = payload.get('question_id')
         question = payload.get('question')
         
-        # Extract or auto-generate trace context for Langfuse distributed tracing
-        # If trace_id is not provided by client, auto-generate one
-        # Langfuse requires trace_id to be a 32-character lowercase hexadecimal string
-        trace_id = payload.get('trace_id')
+        # Extract trace_id and session_id from AWS Bedrock AgentCore headers or payload
+        # AWS Bedrock AgentCore provides these headers:
+        # - X-Amzn-Trace-Id: AWS trace ID
+        # - X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: Session ID
+        # These may be available via environment variables or in payload headers
+        
+        # Check environment variables first (AWS services often expose headers via env vars)
+        trace_id = os.environ.get('X_AMZN_TRACE_ID') or os.environ.get('_X_AMZN_TRACE_ID')
+        session_id = os.environ.get('X_AMZN_BEDROCK_AGENTCORE_RUNTIME_SESSION_ID') or os.environ.get('_X_AMZN_BEDROCK_AGENTCORE_RUNTIME_SESSION_ID')
+        
+        if trace_id:
+            logger.debug(f"Found trace_id from environment: {trace_id[:20]}...")
+        if session_id:
+            logger.debug(f"Found session_id from environment: {session_id[:20]}...")
+        
+        # Check headers in payload (if BedrockAgentCoreApp includes them)
+        headers = payload.get('headers', {})
+        if isinstance(headers, str):
+            try:
+                headers = json.loads(headers)
+            except:
+                headers = {}
+        
+        # Log payload keys for debugging
+        if headers:
+            logger.debug(f"Headers found in payload: {list(headers.keys())}")
+        
+        # Extract trace_id: check AWS headers, then generic headers, then payload, then auto-generate
+        if not trace_id:
+            trace_id = (
+                headers.get('X-Amzn-Trace-Id') or
+                headers.get('x-amzn-trace-id') or
+                headers.get('X-Trace-Id') or 
+                headers.get('x-trace-id') or 
+                headers.get('trace-id') or
+                payload.get('trace_id')
+            )
+            if trace_id:
+                logger.debug(f"Found trace_id from headers/payload: {trace_id[:20]}...")
+        
         if not trace_id:
             # Auto-generate trace ID as 32-char hex string (UUID4 without dashes)
             import uuid
             trace_id = uuid.uuid4().hex
             logger.info(f"Auto-generated trace_id: {trace_id}")
         
+        # Extract session_id: check AWS headers, then generic headers, then payload
+        if not session_id:
+            session_id = (
+                headers.get('X-Amzn-Bedrock-AgentCore-Runtime-Session-Id') or
+                headers.get('x-amzn-bedrock-agentcore-runtime-session-id') or
+                headers.get('X-Session-Id') or 
+                headers.get('x-session-id') or 
+                headers.get('session-id') or
+                payload.get('session_id')
+            )
+            if session_id:
+                logger.debug(f"Found session_id from headers/payload: {session_id[:20]}...")
+        
         parent_obs_id = payload.get('parent_obs_id')
         
-        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}")
+        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}, session_id={session_id}")
         
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
@@ -700,7 +747,7 @@ async def handler(payload: Dict[str, Any]):
             
             # Wrap execution in Langfuse observation context for distributed tracing
             # This creates "Request" root span and "Supervisor Agent" child span automatically
-            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent") as obs:
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id) as obs:
                 
                 # Step 0: Parse request - capture input parsing
                 _record_reasoning_step(
@@ -871,9 +918,6 @@ async def handler(payload: Dict[str, Any]):
                     viz_duration if 'viz_duration' in locals() else 0, response_size
                 )
                 
-                # OpenTelemetry auto-exports spans - no manual flush needed
-                logger.info("OpenTelemetry spans will be automatically exported to Langfuse")
-                
                 yield result
             
         elif question:
@@ -883,7 +927,7 @@ async def handler(payload: Dict[str, Any]):
             logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
             
             # Wrap execution in Langfuse observation context for distributed tracing
-            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent") as obs:
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id) as obs:
                 
                 # Step 0: Parse request - capture input parsing
                 _record_reasoning_step(
@@ -1230,9 +1274,6 @@ async def handler(payload: Dict[str, Any]):
                     query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
                 )
                 
-                # OpenTelemetry auto-exports spans - no manual flush needed
-                logger.info("OpenTelemetry spans will be automatically exported to Langfuse")
-                
                 yield result
         else:
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
@@ -1244,9 +1285,6 @@ async def handler(payload: Dict[str, Any]):
             
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
-            
-            # OpenTelemetry auto-exports spans - no manual flush needed
-            logger.info("OpenTelemetry spans will be automatically exported to Langfuse")
             
             yield result
         

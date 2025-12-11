@@ -69,9 +69,6 @@ def configure_otel_for_langfuse() -> None:
     - LANGFUSE_SECRET_KEY
     - LANGFUSE_BASE_URL
     """
-    import os
-    import base64
-    
     public_key = os.environ.get("LANGFUSE_PUBLIC_KEY", "")
     secret_key = os.environ.get("LANGFUSE_SECRET_KEY", "")
     base_url = os.environ.get("LANGFUSE_BASE_URL", "")

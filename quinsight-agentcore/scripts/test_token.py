@@ -105,7 +105,10 @@ else:
     payload = {"question_id": None, "question": "test"}
     test_type = "Default"
 
-session_id = f"test-session-{int(time.time())}"  # Original format that worked
+# Generate session_id for Langfuse session grouping
+session_id = f"test-session-{int(time.time())}"
+# Include session_id in payload (required for Langfuse sessions)
+payload["session_id"] = session_id
 
 url = f"https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{urllib.parse.quote(runtime_arn, safe='')}/invocations?qualifier=DEFAULT"
 
@@ -122,11 +125,10 @@ start_time = time.time()
 try:
     response = requests.post(
         url,
-        json=payload,
+        json=payload,  # session_id is included in the JSON payload
         headers={
             "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "X-Session-Id": session_id  # Original header format that worked
+            "Content-Type": "application/json"
         },
         stream=True,
         timeout=None  # No timeout - let it take as long as needed

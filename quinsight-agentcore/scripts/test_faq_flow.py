@@ -202,13 +202,16 @@ except Exception as e:
     print_error(f"Failed to get runtime: {e}")
     sys.exit(1)
 
-# Send request
+# Generate session_id for Langfuse session grouping
+session_id = f"test-session-{int(time.time())}"
+
+# Send request - include session_id in payload for Langfuse sessions
 payload = {
     'question_id': faq_id,
-    'question': None  # FAQ path only needs question_id
+    'question': None,  # FAQ path only needs question_id
+    'session_id': session_id  # Include session_id in payload
 }
 
-session_id = f"test-session-{int(time.time())}"  # Original format that worked
 total_start_time = time.time()
 
 try:
@@ -221,14 +224,13 @@ try:
     # Build headers with OAuth token
     request_headers = {
         'Content-Type': 'application/json',
-        'X-Session-Id': session_id,
         'Authorization': auth_headers["Authorization"]  # OAuth token is required
     }
     
     response = requests.post(
         supervisor_url,
         auth=None,  # Using OAuth Bearer token in header
-        json=payload,
+        json=payload,  # session_id is included in the JSON payload
         headers=request_headers,
         stream=True,
         timeout=None  # No timeout - let it take as long as needed

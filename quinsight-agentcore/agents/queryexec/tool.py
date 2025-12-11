@@ -831,26 +831,15 @@ def query_exec_agent_tool(
     obs = parent_span  # Parent span created by supervisor
     
     try:
-        # Step 1: queryexec_agent_thinking - validate inputs
-        with _child_span(obs, "queryexec_agent_thinking", span_type="chain") as thinking_span:
-            logger.info("Query execution agent tool invoked: question_length=%d", 
-                       len(user_question) if user_question else 0)
-            
-            # Validate inputs
-            if not user_question:
-                raise ValueError("Missing required parameter: user_question")
-            if not isinstance(user_question, str):
-                raise ValueError("user_question must be a string")
-            
-            if thinking_span:
-                thinking_span.update(
-                    input={
-                        "user_question": user_question[:200],
-                        "question_length": len(user_question),
-                        "has_grounding": bool(grounding)
-                    },
-                    output={"validated": True}
-                )
+        # Step 1: Validate inputs
+        logger.info("Query execution agent tool invoked: question_length=%d", 
+                   len(user_question) if user_question else 0)
+        
+        # Validate inputs
+        if not user_question:
+            raise ValueError("Missing required parameter: user_question")
+        if not isinstance(user_question, str):
+            raise ValueError("user_question must be a string")
         
         # Handle grounding payload - parse if it's a JSON string, otherwise use as-is
         parsed_grounding = grounding
@@ -913,10 +902,17 @@ def query_exec_agent_tool(
         logger.info("Invoking process_query with payload: question='%s'", user_question[:50])
         
         # Step 3: queryexec_agent_executing - execute query
-        with _child_span(obs, "queryexec_agent_executing", span_type="chain") as executing_span:
-            if executing_span:
-                executing_span.update(input={"user_question": user_question[:200]})
-            
+        with _child_span(
+            obs, 
+            "queryexec_agent_executing", 
+            span_type="chain",
+            input={
+                "user_question": user_question,
+                "grounding": parsed_grounding,
+                "metadata_context": metadata_context,
+                "execution_context": execution_context
+            }
+        ) as executing_span:
             # Call process_query (async function, need to run in event loop)
             # Note: SQL generation now uses Agent instance (true "Agent as Tool" pattern)
             # Handle nested event loops by using a thread pool if loop is already running
@@ -946,34 +942,35 @@ def query_exec_agent_tool(
                        response.get("result", {}).get("status", "UNKNOWN"),
                        response.get("result", {}).get("rows_returned", 0))
             
-            if executing_span:
-                executing_span.update(
-                    output={
-                        "status": response.get("result", {}).get("status", "UNKNOWN"),
-                        "rows_returned": response.get("result", {}).get("rows_returned", 0),
-                        "authorized": response.get("result", {}).get("authorized", False)
-                    }
-                )
-        
-        # Step 4: queryexec_parse_response - parse and format response
-        with _child_span(obs, "queryexec_parse_response", span_type="event") as parse_span:
-            if parse_span:
-                parse_span.update(input={"response_status": response.get("result", {}).get("status", "UNKNOWN")})
-            
-            # Parse and format the response
-            result = _parse_agent_response(response, user_question)
-            
-            if parse_span:
-                try:
-                    result_dict = json.loads(result)
-                    parse_span.update(
-                        output={
-                            "status": result_dict.get("status"),
-                            "rows_returned": result_dict.get("rows_returned", 0)
-                        }
-                    )
-                except:
-                    parse_span.update(output={"result_length": len(result)})
+            # Step 4: queryexec_parse_response - parse and format response (within executing span)
+            with _child_span(executing_span, "queryexec_parse_response", span_type="event") as parse_span:
+                if parse_span:
+                    parse_span.update(input={"response_status": response.get("result", {}).get("status", "UNKNOWN")})
+                
+                # Parse and format the response
+                result = _parse_agent_response(response, user_question)
+                
+                if parse_span:
+                    try:
+                        result_dict = json.loads(result)
+                        parse_span.update(
+                            output={
+                                "status": result_dict.get("status"),
+                                "rows_returned": result_dict.get("rows_returned", 0)
+                            }
+                        )
+                    except:
+                        parse_span.update(output={"result_length": len(result)})
+                
+                # Update executing span with full output payload
+                if executing_span:
+                    try:
+                        # Parse result to include in output
+                        output_payload = json.loads(result) if isinstance(result, str) else result
+                        executing_span.update(output=output_payload)
+                    except (json.JSONDecodeError, TypeError):
+                        # If result is not JSON, include it as-is
+                        executing_span.update(output={"result": result})
         
         # No need to flush - supervisor handles flushing
         
