@@ -14,20 +14,20 @@
 
 ## Question Categories
 
-The script tests **69 questions** organized into 10 categories:
+The script tests **45 questions** organized into 10 categories:
 
 | Category | Count | Questions |
 |----------|-------|-----------|
-| Revenue Insights | 12 | Month-over-month revenue, revenue by publisher category, etc. |
-| Publisher Performance | 14 | Top publishers, revenue breakdowns, metadata questions |
-| Inquiry / Click / Lead Metrics | 13 | True inquiries, clicks, CTR, shipped leads |
-| Loan Purpose Insights | 4 | Most profitable loan purposes, top clients/publishers |
-| State / Geography Analytics | 8 | Revenue by state, profitable states, Q2 analysis |
-| Profitability / Margin Analysis | 3 | Margin metrics, high margin states |
-| Client-Level Performance | 5 | Lender revenue, client types, groupings |
-| Data Dictionary / Metadata | 3 | Dimensions, measures, date ranges |
-| Filtering / Data Logic | 4 | True inquiry filters, publisher grouping logic |
-| CPI, Conversion, and Cost Metrics | 3 | CPI, form submit rates, conversion analysis |
+| Month-over-month / time-series revenue & KPIs | 4 | MoM inquiries, revenue, margin %, RPI with highlights |
+| Publisher performance, rollups, and "top N" questions | 6 | Top publishers by revenue/commission/cost, rollups, sub-accounts |
+| Turndown, marketing & internal categories | 4 | Revenue, CPI, form submit rates by category |
+| Client / lender performance and RPL / RPI | 5 | Top lenders, RPC, RPL, conversion rates |
+| Geo / state and loan-purpose profitability | 5 | State profitability, loan purpose analysis |
+| Demographics, conversion, and "stop buying" optimization | 5 | Demographic segments, conversion rates, optimization |
+| Funnel metrics: clicks, CTR, form submit, pass rate | 4 | Clicks, CTR, form submits, pass rates |
+| Negative margin and payout-model analysis | 4 | Negative margin publishers, payout models, margin degradation |
+| Publisher metadata & data-quality questions | 4 | Duplicate metadata, dimensions/measures, data quality |
+| "Tell me about the data / capabilities" style prompts | 4 | Data structure, tables, KPIs, capabilities |
 
 ## How to Run
 
@@ -50,7 +50,7 @@ python model-optimization/test_pl_questions.py priority1 --token <your_azure_ad_
 
 1. **Authentication**: Gets Azure AD token (OAuth or manual)
 2. **API Endpoint**: Retrieves API Gateway endpoint from CloudFormation stack `QuinstreetAPIV2`
-3. **Testing**: Runs all 69 questions sequentially (1-second delay between requests)
+3. **Testing**: Runs all 45 questions sequentially (1-second delay between requests)
 4. **CloudWatch Extraction**: Waits 60 seconds, then extracts component timings from CloudWatch logs
 5. **Report Generation**: Creates JSON log file and markdown report
 
@@ -86,7 +86,7 @@ For each question, the script extracts **actual** timings from CloudWatch logs:
 
 **Priority:** priority1
 **Test Date:** 2025-12-11 14:30:00
-**Total Questions:** 69
+**Total Questions:** 45
 
 ## Summary Statistics
 - Success Rate: 65/69 (94.2%)

@@ -42,12 +42,15 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 try:
-    from shared.model_config import get_visualization_model
+    from shared.model_config import get_visualization_model, get_viz_heuristics_enabled
     CLAUDE_MODEL_ID = get_visualization_model()
+    ENABLE_HEURISTICS = get_viz_heuristics_enabled()
     logger.info(f"Loaded visualization model from config: {CLAUDE_MODEL_ID}")
+    logger.info(f"Heuristics layer enabled: {ENABLE_HEURISTICS}")
 except Exception as e:
     logger.warning(f"Failed to load model config: {e}, using fallback")
     CLAUDE_MODEL_ID = os.getenv('CLAUDE_MODEL_ID', 'mistral.mistral-large-2407-v1:0')
+    ENABLE_HEURISTICS = os.getenv('ENABLE_VIZ_HEURISTICS', 'true').lower() in ('true', '1', 'yes', 'on')
 BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
 PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v1')
 
@@ -607,14 +610,17 @@ def visualization_agent_tool(sql_query: str, results: Any, metadata: Optional[Di
         result_json = json.dumps(parsed_results, default=str)
         logger.info(f"Passing full dataset: {original_result_count} rows, JSON size: {len(result_json)} chars")
         
-        # Apply heuristics
+        # Apply heuristics (if enabled)
         heuristics_context = ""
-        try:
-            if parsed_results:
-                heuristics_context = analyze_data(parsed_results, sql_query)
-                logger.info("Heuristics applied: added %d characters", len(heuristics_context))
-        except Exception as e:
-            logger.warning("Heuristics layer failed: %s", str(e))
+        if ENABLE_HEURISTICS:
+            try:
+                if parsed_results:
+                    heuristics_context = analyze_data(parsed_results, sql_query)
+                    logger.info("Heuristics applied: added %d characters", len(heuristics_context))
+            except Exception as e:
+                logger.warning("Heuristics layer failed: %s", str(e))
+        else:
+            logger.info("Heuristics layer disabled via ENABLE_VIZ_HEURISTICS configuration")
         
         # Build message
         row_count_note = ""

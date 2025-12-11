@@ -6,18 +6,18 @@ This directory contains test results for all Personal Loan (PL) non-FAQ question
 
 The PL questions testing script (`test_pl_questions.py`) tests all Personal Loan questions across 10 categories:
 
-1. **Revenue Insights** (12 questions)
-2. **Publisher Performance** (14 questions)
-3. **Inquiry / Click / Lead Metrics** (13 questions)
-4. **Loan Purpose Insights** (4 questions)
-5. **State / Geography Analytics** (8 questions)
-6. **Profitability / Margin Analysis** (3 questions)
-7. **Client-Level Performance** (5 questions)
-8. **Data Dictionary / Metadata Questions** (3 questions)
-9. **Filtering / Data Logic Questions** (4 questions)
-10. **CPI, Conversion, and Cost Metrics** (3 questions)
+1. **Month-over-month / time-series revenue & KPIs** (4 questions)
+2. **Publisher performance, rollups, and "top N" questions** (6 questions)
+3. **Turndown, marketing & internal categories** (4 questions)
+4. **Client / lender performance and RPL / RPI** (5 questions)
+5. **Geo / state and loan-purpose profitability** (5 questions)
+6. **Demographics, conversion, and "stop buying" optimization** (5 questions)
+7. **Funnel metrics: clicks, CTR, form submit, pass rate** (4 questions)
+8. **Negative margin and payout-model analysis** (4 questions)
+9. **Publisher metadata & data-quality questions** (4 questions)
+10. **"Tell me about the data / capabilities" style prompts** (4 questions)
 
-**Total: 69 questions**
+**Total: 45 questions**
 
 ## Usage
 
