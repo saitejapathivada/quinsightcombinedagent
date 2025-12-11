@@ -872,44 +872,30 @@ def visualization_agent_tool(
     obs = parent_span  # Parent span created by supervisor
     
     try:
-        # Step 1: Parse inputs - viz_agent_thinking
-        with _child_span(obs, "viz_agent_thinking", span_type="chain") as thinking_span:
-            # Parse results if it's a JSON string (from supervisor agent)
-            parsed_results = results
-            if isinstance(results, str):
-                try:
-                    parsed_results = json.loads(results)
-                    logger.info("Parsed results from JSON string (length=%d)", len(results))
-                except json.JSONDecodeError as e:
-                    logger.error("Failed to parse results JSON string: %s", str(e))
-                    raise ValueError(f"results must be a valid JSON string or list: {str(e)}")
-            
-            # Parse metadata if it's a JSON string
-            parsed_metadata = metadata
-            if metadata is not None and isinstance(metadata, str):
-                try:
-                    parsed_metadata = json.loads(metadata)
-                    logger.info("Parsed metadata from JSON string")
-                except json.JSONDecodeError as e:
-                    logger.warning("Failed to parse metadata JSON string, using as-is: %s", str(e))
-                    parsed_metadata = metadata
-            
-            # Initialize variables for error handling
-            truncated_results = parsed_results if parsed_results else []
-            original_result_count = len(parsed_results) if parsed_results else 0
-            
-            if thinking_span:
-                thinking_span.update(
-                    input={
-                        "sql_query_length": len(sql_query),
-                        "result_count": original_result_count,
-                        "has_metadata": bool(parsed_metadata)
-                    },
-                    output={
-                        "parsed_result_count": original_result_count,
-                        "parsed_metadata_keys": list(parsed_metadata.keys()) if isinstance(parsed_metadata, dict) else []
-                    }
-                )
+        # Step 1: Parse inputs
+        # Parse results if it's a JSON string (from supervisor agent)
+        parsed_results = results
+        if isinstance(results, str):
+            try:
+                parsed_results = json.loads(results)
+                logger.info("Parsed results from JSON string (length=%d)", len(results))
+            except json.JSONDecodeError as e:
+                logger.error("Failed to parse results JSON string: %s", str(e))
+                raise ValueError(f"results must be a valid JSON string or list: {str(e)}")
+        
+        # Parse metadata if it's a JSON string
+        parsed_metadata = metadata
+        if metadata is not None and isinstance(metadata, str):
+            try:
+                parsed_metadata = json.loads(metadata)
+                logger.info("Parsed metadata from JSON string")
+            except json.JSONDecodeError as e:
+                logger.warning("Failed to parse metadata JSON string, using as-is: %s", str(e))
+                parsed_metadata = metadata
+        
+        # Initialize variables for error handling
+        truncated_results = parsed_results if parsed_results else []
+        original_result_count = len(parsed_results) if parsed_results else 0
         
         logger.info("Visualization agent tool invoked: query_length=%d, rows=%d", 
                    len(sql_query) if sql_query else 0, 
@@ -1065,7 +1051,17 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             logger.warning(f"Failed to log request (non-fatal): {str(log_error)}")
         
         # Step 4: Execute agent
-        with _child_span(obs, "viz_agent_executing", span_type="chain") as executing_span:
+        with _child_span(
+            obs, 
+            "viz_agent_executing", 
+            span_type="chain",
+            input={
+                "sql_query": sql_query,
+                "results": parsed_results[:10] if parsed_results and len(parsed_results) > 10 else parsed_results,  # Include sample of results
+                "result_count": len(parsed_results) if parsed_results else 0,
+                "metadata": parsed_metadata
+            }
+        ) as executing_span:
             
             # Step 4a: Invoke agent
             with _child_span(executing_span, "invoke_agent", span_type="event") as invoke_span:
@@ -1105,68 +1101,70 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                     # Re-raise to be caught by outer exception handler
                     raise
             
-            if executing_span:
-                executing_span.update(
-                    output={
-                        "text_content_length": len(text_content),
-                        "text_content_preview": text_content[:200]
-                    }
-                )
-        
-        # Log the full response from Claude (Level 2 logging)
-        # Handle large responses safely
-        try:
-            raw_response_for_log = raw_response
-            if isinstance(raw_response, dict):
-                # Log complete response - no truncation
-                raw_response_str = json.dumps(raw_response, default=str)
-                if MAX_LOG_RESPONSE_LENGTH and len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
-                    raw_response_for_log = {"error": "Response too large for logging", "size": len(raw_response_str)}
+            # Log the full response from Claude (Level 2 logging)
+            # Handle large responses safely
+            try:
+                raw_response_for_log = raw_response
+                if isinstance(raw_response, dict):
+                    # Log complete response - no truncation
+                    raw_response_str = json.dumps(raw_response, default=str)
+                    if MAX_LOG_RESPONSE_LENGTH and len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
+                        raw_response_for_log = {"error": "Response too large for logging", "size": len(raw_response_str)}
+                    else:
+                        raw_response_for_log = raw_response
                 else:
-                    raw_response_for_log = raw_response
-            else:
-                raw_response_str = str(raw_response)
-                if MAX_LOG_RESPONSE_LENGTH and len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
-                    raw_response_for_log = f"[Response too large for logging: {len(raw_response_str)} chars]"
-                else:
-                    raw_response_for_log = raw_response_str
+                    raw_response_str = str(raw_response)
+                    if MAX_LOG_RESPONSE_LENGTH and len(raw_response_str) > MAX_LOG_RESPONSE_LENGTH:
+                        raw_response_for_log = f"[Response too large for logging: {len(raw_response_str)} chars]"
+                    else:
+                        raw_response_for_log = raw_response_str
+                
+                response_log_entry = {
+                    "event_type": "viz_agent_response",
+                    "timestamp": time.time(),
+                    "raw_response": raw_response_for_log,
+                    "text_length": len(text_content) if text_content else 0
+                }
+                logger.info(f"VIZ_AGENT_RESPONSE: {json.dumps(response_log_entry, default=str, ensure_ascii=False)}")
+            except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
+                logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
+                # Log at least basic info even if full logging fails
+                logger.info(f"VIZ_AGENT_RESPONSE (simplified): event=viz_agent_response, text_length={len(text_content) if text_content else 0}")
+            except Exception as log_error:
+                logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
             
-            response_log_entry = {
-                "event_type": "viz_agent_response",
-                "timestamp": time.time(),
-                "raw_response": raw_response_for_log,
-                "text_length": len(text_content) if text_content else 0
-            }
-            logger.info(f"VIZ_AGENT_RESPONSE: {json.dumps(response_log_entry, default=str, ensure_ascii=False)}")
-        except (json.JSONEncodeError, TypeError, UnicodeEncodeError) as log_error:
-            logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
-            # Log at least basic info even if full logging fails
-            logger.info(f"VIZ_AGENT_RESPONSE (simplified): event=viz_agent_response, text_length={len(text_content) if text_content else 0}")
-        except Exception as log_error:
-            logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
-        
-        # Step 5: Parse response
-        with _child_span(obs, "viz_parse_response", span_type="event") as parse_span:
-            if parse_span:
-                parse_span.update(
-                    input={"text_content_length": len(text_content)}
+            # Step 5: Parse response (within executing span)
+            with _child_span(executing_span, "viz_parse_response", span_type="event") as parse_span:
+                if parse_span:
+                    parse_span.update(
+                        input={"text_content_length": len(text_content)}
+                    )
+                
+                # Parse and format the response
+                result = _parse_agent_response(
+                    text_content,
+                    sql_query,
+                    parsed_results,
+                    parsed_metadata
                 )
-            
-            # Parse and format the response
-            result = _parse_agent_response(
-                text_content,
-                sql_query,
-                parsed_results,
-                parsed_metadata
-            )
-            
-            if parse_span:
-                parse_span.update(
-                    output={
-                        "parsed_response_length": len(result),
-                        "has_visualization": "visualization" in result
-                    }
-                )
+                
+                if parse_span:
+                    parse_span.update(
+                        output={
+                            "parsed_response_length": len(result),
+                            "has_visualization": "visualization" in result
+                        }
+                    )
+                
+                # Update executing span with full output payload
+                if executing_span:
+                    try:
+                        # Parse result to include in output
+                        output_payload = json.loads(result) if isinstance(result, str) else result
+                        executing_span.update(output=output_payload)
+                    except (json.JSONDecodeError, TypeError):
+                        # If result is not JSON, include it as-is
+                        executing_span.update(output={"result": result})
         
         # No need to flush - supervisor handles flushing
         

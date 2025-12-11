@@ -667,26 +667,15 @@ def metadata_agent_tool(
     obs = parent_span  # Parent span created by supervisor
     
     try:
-        # Step 1: metadata_agent_thinking - validate inputs
-        with _child_span(obs, "metadata_agent_thinking", span_type="chain") as thinking_span:
-            logger.info("Metadata agent tool invoked: question_length=%d, instructions_type=%s", 
-                       len(question) if question else 0, instructions_type)
-            
-            # Validate inputs
-            if not question:
-                raise ValueError("Missing required parameter: question")
-            if not isinstance(question, str):
-                raise ValueError("question must be a string")
-            
-            if thinking_span:
-                thinking_span.update(
-                    input={
-                        "question": question[:200],
-                        "question_length": len(question),
-                        "instructions_type": instructions_type
-                    },
-                    output={"validated": True}
-                )
+        # Step 1: Validate inputs
+        logger.info("Metadata agent tool invoked: question_length=%d, instructions_type=%s", 
+                   len(question) if question else 0, instructions_type)
+        
+        # Validate inputs
+        if not question:
+            raise ValueError("Missing required parameter: question")
+        if not isinstance(question, str):
+            raise ValueError("question must be a string")
         
         # Step 2: metadata_load_instructions - load from DynamoDB
         with _child_span(obs, "metadata_load_instructions", span_type="event") as load_span:
@@ -741,7 +730,16 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 )
         
         # Step 4: metadata_agent_executing - invoke agent
-        with _child_span(obs, "metadata_agent_executing", span_type="chain") as executing_span:
+        with _child_span(
+            obs, 
+            "metadata_agent_executing", 
+            span_type="chain",
+            input={
+                "question": question,
+                "instructions_type": instructions_type,
+                "question_length": len(question)
+            }
+        ) as executing_span:
             with _child_span(executing_span, "invoke_agent", span_type="event") as invoke_span:
                 # Invoke the agent
                 logger.info("Invoking metadata agent with question (length=%d)", len(question))
@@ -762,36 +760,39 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                         }
                     )
             
-            if executing_span:
-                executing_span.update(output={"response_length": len(str(response))})
-        
-        # Step 5: metadata_parse_response - parse grounding payload
-        with _child_span(obs, "metadata_parse_response", span_type="event") as parse_span:
-            if parse_span:
-                parse_span.update(input={"response_length": len(str(response))})
-            
-            # Parse and format the response
-            result = _parse_agent_response(response)
-            
-            # Ensure question is included in payload
-            try:
-                parsed_result = json.loads(result)
-                if "question" not in parsed_result or not parsed_result["question"]:
-                    parsed_result["question"] = question
-                    result = json.dumps(parsed_result, default=str, indent=2)
+            # Step 5: metadata_parse_response - parse grounding payload (within executing span)
+            with _child_span(executing_span, "metadata_parse_response", span_type="event") as parse_span:
+                if parse_span:
+                    parse_span.update(input={"response_length": len(str(response))})
                 
-                if parse_span:
-                    parse_span.update(
-                        output={
-                            "payload_tables": len(parsed_result.get("tables", [])),
-                            "payload_columns": len(parsed_result.get("columns", [])),
-                            "has_error": "error" in parsed_result
-                        }
-                    )
-            except json.JSONDecodeError:
-                # If result is not valid JSON, it's already an error payload
-                if parse_span:
-                    parse_span.update(output={"parse_error": "Invalid JSON"})
+                # Parse and format the response
+                result = _parse_agent_response(response)
+                
+                # Ensure question is included in payload
+                try:
+                    parsed_result = json.loads(result)
+                    if "question" not in parsed_result or not parsed_result["question"]:
+                        parsed_result["question"] = question
+                        result = json.dumps(parsed_result, default=str, indent=2)
+                    
+                    if parse_span:
+                        parse_span.update(
+                            output={
+                                "payload_tables": len(parsed_result.get("tables", [])),
+                                "payload_columns": len(parsed_result.get("columns", [])),
+                                "has_error": "error" in parsed_result
+                            }
+                        )
+                    
+                    # Update executing span with full output payload
+                    if executing_span:
+                        executing_span.update(output=parsed_result)
+                except json.JSONDecodeError:
+                    # If result is not valid JSON, it's already an error payload
+                    if parse_span:
+                        parse_span.update(output={"parse_error": "Invalid JSON"})
+                    if executing_span:
+                        executing_span.update(output={"result": result})
         
         logger.info("Metadata grounding complete")
         return result
