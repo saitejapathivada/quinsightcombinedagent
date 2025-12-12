@@ -833,11 +833,18 @@ async def handler(payload: Dict[str, Any]):
                             try:
                                 viz_response = json.loads(viz_response_str)
                                 
+                                # Validate that viz_response is a dict
+                                if not isinstance(viz_response, dict):
+                                    logger.error(f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
+                                    raise ValueError(f"Expected dict, got {type(viz_response).__name__}")
+                                
                                 # Extract visualization object from response
                                 # The viz agent returns: {query, result, visualization}
+                                # Handle None case: if visualization key is missing or None, default to empty dict
                                 viz_obj = viz_response.get("visualization", {}) or {}
                                 
-                                # Enrich visualization metadata with row counts
+                                # Enrich visualization metadata with row counts (even for error responses)
+                                # Only add metadata if viz_obj is a dict (defensive check)
                                 if isinstance(viz_obj, dict):
                                     viz_metadata = viz_obj.setdefault("metadata", {})
                                     viz_metadata.setdefault("total_rows", row_count)
@@ -1140,9 +1147,22 @@ async def handler(payload: Dict[str, Any]):
                                                     try:
                                                         viz_response = json.loads(viz_response_str)
                                                         
+                                                        # Validate that viz_response is a dict
+                                                        if not isinstance(viz_response, dict):
+                                                            logger.error(f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
+                                                            raise ValueError(f"Expected dict, got {type(viz_response).__name__}")
+                                                        
                                                         # Extract visualization object from response
                                                         # Viz agent returns: {query, result, visualization}
-                                                        viz_obj = viz_response.get("visualization", {})
+                                                        # Handle None case: if visualization key is missing or None, default to empty dict
+                                                        viz_obj = viz_response.get("visualization", {}) or {}
+                                                        
+                                                        # Enrich visualization metadata with row counts (even for error responses)
+                                                        # Only add metadata if viz_obj is a dict (defensive check)
+                                                        if isinstance(viz_obj, dict):
+                                                            viz_metadata = viz_obj.setdefault("metadata", {})
+                                                            viz_metadata.setdefault("total_rows", row_count)
+                                                            viz_metadata.setdefault("visualization_rows", len(visualization_data))
                                                         
                                                         # Build final response with complete data
                                                         result = {
