@@ -556,7 +556,68 @@ def _parse_agent_response(text_content: str, sql_query: str, results: List[Dict[
         return _create_error_response(sql_query, results, f"Failed to process visualization: {str(e)}")
 
 
-<<<<<<< HEAD
+def _invoke_viz_agent(enhanced_message: str, system_prompt: str) -> Tuple[str, Any]:
+    """Invoke Claude using Strands Agent for visualization generation."""
+    try:
+        agent = _create_viz_agent()
+        response = agent(enhanced_message)
+        content = _extract_content_from_response(response)
+        text_content = _extract_json_from_content(content)
+        return text_content or "", response
+    except Exception as e:
+        logger.error(f"Error in _invoke_viz_agent: {str(e)}")
+        raise
+
+
+def _build_enhanced_message(sql_query: str, result_json: str, row_count: int, row_count_note: str, heuristics_context: str) -> str:
+    """Build enhanced message for Claude based on prompt version."""
+    if PROMPT_VERSION == 'v4':
+        message = f"""SQL Query:
+{sql_query}
+
+Query Results ({row_count} rows{row_count_note}):
+{result_json}"""
+        if heuristics_context:
+            message += f"\n\nData Analysis Context:\n{heuristics_context}"
+        message += "\n\nGenerate the visualization JSON following the structure and guidelines in your system prompt."
+    else:
+        message = f"""Analyze the following SQL query results and generate a complete visualization.
+
+SQL Query:
+{sql_query}
+
+Query Results ({row_count} rows{row_count_note}):
+{result_json}"""
+        if heuristics_context:
+            message += f"\n\nData Analysis Context:\n{heuristics_context}"
+        message += """
+
+Generate a structured visualization response with:
+- chart_type: The most appropriate chart type (bar, line, pie, etc.)
+- chart_data: Recharts compatible data structure (array of objects with named properties)
+- kpis: Key performance indicators extracted from the data
+- insights: Data-driven insights
+- recommendations: Actionable recommendations
+
+Return the response as valid JSON matching the VisualizationOutput schema.
+Your response MUST be a single JSON object with this exact structure:
+{
+  "query": "<the original SQL query from above>",
+  "result": [<the original query results array from above>],
+  "visualization": {
+    "status": "complete",
+    "kpis": [...],
+    "data": {...},
+    "visualization": {...},
+    "insights": {...},
+    "metadata": {...}
+  }
+}
+
+Return ONLY valid JSON - no explanations or text outside the JSON."""
+    return message
+
+
 @tool
 def visualization_agent_tool(
     sql_query: str,
@@ -575,8 +636,7 @@ def visualization_agent_tool(
         results: List of dictionaries representing query results, OR a JSON string that will be parsed.
             The tool handles both formats automatically.
         metadata: Optional metadata dictionary (can be Dict or JSON string - will be parsed)
-        trace_id: Langfuse trace ID for distributed tracing (optional)
-        parent_obs_id: Parent observation ID for span hierarchy (optional)
+        parent_span: Parent Langfuse span for distributed tracing (optional)
         
     Returns:
         JSON string with format:
@@ -616,7 +676,6 @@ def visualization_agent_tool(
                 parsed_metadata = metadata
         
         # Initialize variables for error handling
-        truncated_results = parsed_results if parsed_results else []
         original_result_count = len(parsed_results) if parsed_results else 0
         
         logger.info("Visualization agent tool invoked: query_length=%d, rows=%d", 
@@ -631,23 +690,9 @@ def visualization_agent_tool(
         if not isinstance(parsed_results, list):
             raise ValueError("results must be a list of dictionaries (or a JSON string representing a list)")
         
-        # Truncate large datasets to avoid token limits
-        # Strategy: First truncate by row count, then by JSON size if still too large
-        original_result_count = len(parsed_results)
-        truncated_results = parsed_results
-        
-        # Step 1: Pass all data to agent - no row truncation
-        if MAX_RESULT_ROWS_FOR_AGENT and original_result_count > MAX_RESULT_ROWS_FOR_AGENT:
-            logger.info(f"Large dataset: {original_result_count} rows (limit disabled - passing all data)")
-            truncated_results = parsed_results  # No truncation
-        else:
-            truncated_results = parsed_results
-        
-        # Step 2: No JSON size truncation - pass all data to agent
-        result_json = json.dumps(truncated_results, default=str)
-        logger.info(f"Passing full dataset to visualization agent: {len(truncated_results)} rows, JSON size: {len(result_json)} chars")
-        
-        # result_json is now set and will be reused below
+        # Pass all data to agent - no truncation
+        result_json = json.dumps(parsed_results, default=str)
+        logger.info(f"Passing full dataset to visualization agent: {len(parsed_results)} rows, JSON size: {len(result_json)} chars")
         
         # Step 2: Apply heuristics layer for pre-computed analysis
         with _child_span(obs, "viz_heuristics_analysis", span_type="event") as heuristics_span:
@@ -656,14 +701,16 @@ def visualization_agent_tool(
                 if heuristics_span:
                     heuristics_span.update(
                         input={
-                            "result_count": len(truncated_results),
+                            "result_count": len(parsed_results),
                             "sql_query": sql_query[:200]
                         }
                     )
                 
-                if truncated_results and isinstance(truncated_results, list):
-                    heuristics_context = analyze_data(truncated_results, sql_query)
+                if ENABLE_HEURISTICS and parsed_results and isinstance(parsed_results, list):
+                    heuristics_context = analyze_data(parsed_results, sql_query)
                     logger.info("Heuristics applied successfully: added %d characters", len(heuristics_context))
+                else:
+                    logger.info("Heuristics layer disabled via ENABLE_VIZ_HEURISTICS configuration")
                     
                 if heuristics_span:
                     heuristics_span.update(
@@ -694,52 +741,14 @@ def visualization_agent_tool(
                 logger.debug(f"Could not extract system prompt from agent: {str(e)}, using empty string")
                 system_prompt = ""
             
-            # Build enhanced message for Claude with complete results
-            row_count_note = f" ({original_result_count} total, showing first {len(truncated_results)})" if original_result_count > len(truncated_results) else ""
-            enhanced_message = f"""Analyze the following SQL query results and generate a complete visualization.
-=======
-def _invoke_viz_agent(enhanced_message: str, system_prompt: str) -> Tuple[str, Any]:
-    """Invoke Claude using Strands Agent for visualization generation."""
-    try:
-        agent = _create_viz_agent()
-        response = agent(enhanced_message)
-        content = _extract_content_from_response(response)
-        text_content = _extract_json_from_content(content)
-        return text_content or "", response
-    except Exception as e:
-        logger.error(f"Error in _invoke_viz_agent: {str(e)}")
-        raise
-
-
-def _build_enhanced_message(sql_query: str, result_json: str, row_count: int, row_count_note: str, heuristics_context: str) -> str:
-    """Build enhanced message for Claude based on prompt version."""
-    if PROMPT_VERSION == 'v4':
-        message = f"""SQL Query:
-{sql_query}
-
-Query Results ({row_count} rows{row_count_note}):
-{result_json}"""
-        if heuristics_context:
-            message += f"\n\nData Analysis Context:\n{heuristics_context}"
-        message += "\n\nGenerate the visualization JSON following the structure and guidelines in your system prompt."
-    else:
-        message = f"""Analyze the following SQL query results and generate a complete visualization.
->>>>>>> feature/model-optimization
-
-SQL Query:
-{sql_query}
-
-Query Results ({row_count} rows{row_count_note}):
-{result_json}"""
-<<<<<<< HEAD
-            
-            if heuristics_context:
-                enhanced_message += f"\n\nData Analysis Context:\n{heuristics_context}"
+            # Build enhanced message using helper function
+            row_count_note = ""
+            enhanced_message = _build_enhanced_message(sql_query, result_json, original_result_count, row_count_note, heuristics_context)
             
             if prepare_span:
                 prepare_span.update(
                     input={
-                        "result_count": len(truncated_results),
+                        "result_count": len(parsed_results),
                         "has_heuristics": bool(heuristics_context)
                     },
                     output={
@@ -747,90 +756,6 @@ Query Results ({row_count} rows{row_count_note}):
                         "message_preview": enhanced_message[:300]
                     }
                 )
-        
-        # Request JSON response
-        enhanced_message += """
-=======
-        if heuristics_context:
-            message += f"\n\nData Analysis Context:\n{heuristics_context}"
-        message += """
->>>>>>> feature/model-optimization
-
-Generate a structured visualization response with:
-- chart_type: The most appropriate chart type (bar, line, pie, etc.)
-- chart_data: Recharts compatible data structure (array of objects with named properties)
-- kpis: Key performance indicators extracted from the data
-- insights: Data-driven insights
-- recommendations: Actionable recommendations
-
-Return the response as valid JSON matching the VisualizationOutput schema.
-Your response MUST be a single JSON object with this exact structure:
-{
-  "query": "<the original SQL query from above>",
-  "result": [<the original query results array from above>],
-  "visualization": {
-    "status": "complete",
-    "kpis": [...],
-    "data": {...},
-    "visualization": {...},
-    "insights": {...},
-    "metadata": {...}
-  }
-}
-
-Return ONLY valid JSON - no explanations or text outside the JSON."""
-    return message
-
-
-@tool
-def visualization_agent_tool(sql_query: str, results: Any, metadata: Optional[Dict[str, Any]] = None) -> str:
-    """Generate data visualizations from SQL query results."""
-    # Parse inputs
-    parsed_results = results
-    if isinstance(results, str):
-        try:
-            parsed_results = json.loads(results)
-            logger.info("Parsed results from JSON string (length=%d)", len(results))
-        except json.JSONDecodeError as e:
-            raise ValueError(f"results must be a valid JSON string or list: {str(e)}")
-    
-    parsed_metadata = metadata
-    if metadata is not None and isinstance(metadata, str):
-        try:
-            parsed_metadata = json.loads(metadata)
-        except json.JSONDecodeError:
-            parsed_metadata = metadata
-    
-    try:
-        logger.info("Visualization agent tool invoked: query_length=%d, rows=%d", 
-                   len(sql_query) if sql_query else 0, len(parsed_results) if parsed_results else 0)
-        
-        if not sql_query:
-            raise ValueError("Missing required parameter: sql_query")
-        if not parsed_results:
-            raise ValueError("Missing required parameter: results")
-        if not isinstance(parsed_results, list):
-            raise ValueError("results must be a list of dictionaries")
-        
-        original_result_count = len(parsed_results)
-        result_json = json.dumps(parsed_results, default=str)
-        logger.info(f"Passing full dataset: {original_result_count} rows, JSON size: {len(result_json)} chars")
-        
-        # Apply heuristics (if enabled)
-        heuristics_context = ""
-        if ENABLE_HEURISTICS:
-            try:
-                if parsed_results:
-                    heuristics_context = analyze_data(parsed_results, sql_query)
-                    logger.info("Heuristics applied: added %d characters", len(heuristics_context))
-            except Exception as e:
-                logger.warning("Heuristics layer failed: %s", str(e))
-        else:
-            logger.info("Heuristics layer disabled via ENABLE_VIZ_HEURISTICS configuration")
-        
-        # Build message
-        row_count_note = ""
-        enhanced_message = _build_enhanced_message(sql_query, result_json, original_result_count, row_count_note, heuristics_context)
         
         # Log request
         try:
@@ -850,7 +775,6 @@ def visualization_agent_tool(sql_query: str, results: Any, metadata: Optional[Di
         except Exception:
             logger.info(f"VIZ_AGENT_REQUEST (simplified): event=viz_agent_invocation, result_count={original_result_count}")
         
-<<<<<<< HEAD
         # Step 4: Execute agent
         with _child_span(
             obs, 
@@ -968,39 +892,10 @@ def visualization_agent_tool(sql_query: str, results: Any, metadata: Optional[Di
                         executing_span.update(output={"result": result})
         
         # No need to flush - supervisor handles flushing
-=======
-        # Invoke agent
-        try:
-            logger.info("Invoking Claude agent (message length=%d)", len(enhanced_message))
-            text_content, raw_response = _invoke_viz_agent(enhanced_message, "")
-            
-            if not text_content:
-                raise ValueError("Empty response from Claude agent")
-        except Exception as e:
-            logger.error(f"Error invoking Claude: {str(e)}", exc_info=True)
-            raise
-        
-        # Log response
-        try:
-            if isinstance(raw_response, dict):
-                response_str = json.dumps(raw_response, default=str)
-                raw_response_for_log = raw_response if len(response_str) <= MAX_LOG_RESPONSE_LENGTH else {"error": "Response too large", "size": len(response_str)}
-            else:
-                response_str = str(raw_response)
-                raw_response_for_log = response_str if len(response_str) <= MAX_LOG_RESPONSE_LENGTH else f"[Response too large: {len(response_str)} chars]"
-            
-            logger.info(f"VIZ_AGENT_RESPONSE: {json.dumps({'event_type': 'viz_agent_response', 'timestamp': time.time(), 'raw_response': raw_response_for_log, 'text_length': len(text_content)}, default=str, ensure_ascii=False)}")
-        except Exception:
-            logger.info(f"VIZ_AGENT_RESPONSE (simplified): text_length={len(text_content) if text_content else 0}")
->>>>>>> feature/model-optimization
-        
-        # Parse response
-        result = _parse_agent_response(text_content, sql_query, parsed_results, parsed_metadata)
         logger.info("Visualization generation complete")
         return result
         
     except ValueError as e:
-<<<<<<< HEAD
         logger.error("Validation error in visualization agent tool: %s", str(e))
         
         # Error will be recorded by supervisor's span
@@ -1014,24 +909,8 @@ def visualization_agent_tool(sql_query: str, results: Any, metadata: Optional[Di
             }
         }
         return json.dumps(error_response, default=str, indent=2)
-=======
-        logger.error("Validation error: %s", str(e))
-        return _create_error_response(sql_query if sql_query else "", results if results else [], f"Validation error: {str(e)}")
->>>>>>> feature/model-optimization
     except Exception as e:
         error_message = str(e)
-        is_max_tokens = (MaxTokensReachedException and isinstance(e, MaxTokensReachedException)) or \
-                       "max_tokens" in error_message.lower() or \
-                       "MaxTokensReached" in str(type(e).__name__)
-        
-        if is_max_tokens:
-            error_message = f"Dataset too large for visualization generation. Consider reducing rows/columns. Original: {error_message}"
-            logger.warning(f"Max tokens error. Dataset size: {len(parsed_results) if parsed_results else 0} rows")
-        
-        logger.exception("Error in visualization agent tool: %s", error_message)
-<<<<<<< HEAD
-        
-        # Error will be recorded by supervisor's span
         
         # Check for specific error types - MaxTokensReachedException
         is_max_tokens_error = False
@@ -1046,7 +925,11 @@ def visualization_agent_tool(sql_query: str, results: Any, metadata: Optional[Di
         
         if is_max_tokens_error:
             error_message = f"Dataset too large for visualization generation. Consider reducing the number of rows or columns. Original error: {error_message}"
-            logger.warning(f"Max tokens error detected. Dataset size: {original_result_count} rows, truncated to: {len(truncated_results)} rows")
+            logger.warning(f"Max tokens error detected. Dataset size: {original_result_count} rows")
+        
+        logger.exception("Error in visualization agent tool: %s", error_message)
+        
+        # Error will be recorded by supervisor's span
         
         error_response = {
             "query": sql_query if sql_query else "",
@@ -1057,7 +940,3 @@ def visualization_agent_tool(sql_query: str, results: Any, metadata: Optional[Di
             }
         }
         return json.dumps(error_response, default=str, indent=2)
-
-=======
-        return _create_error_response(sql_query if sql_query else "", results if results else [], f"Visualization generation failed: {error_message}")
->>>>>>> feature/model-optimization

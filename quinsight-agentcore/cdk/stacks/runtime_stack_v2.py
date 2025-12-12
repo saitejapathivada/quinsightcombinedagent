@@ -86,12 +86,19 @@ class AgentCoreRuntimeStackV2(Stack):
         redshift_config = config.get("redshift", {})
         vpc_config = config.get("vpc", {})
         azure_ad_config = config.get("azure_ad", {})
+        langfuse_config = config.get("langfuse", {})
         models_config = config.get("models", {})  # Model IDs from config file (for priority combinations)
         
         # Azure AD configuration for JWT authentication
         azure_ad_enabled = azure_ad_config.get("enabled", False)
         azure_tenant_id = azure_ad_config.get("tenant_id", "")
         azure_client_id = azure_ad_config.get("client_id", "")
+        
+        # Langfuse observability configuration
+        # Read from env/dev.json or fall back to environment variables
+        langfuse_public_key = langfuse_config.get("public_key", os.environ.get("LANGFUSE_PUBLIC_KEY", ""))
+        langfuse_secret_key = langfuse_config.get("secret_key", os.environ.get("LANGFUSE_SECRET_KEY", ""))
+        langfuse_base_url = langfuse_config.get("base_url", os.environ.get("LANGFUSE_BASE_URL", "https://cloud.langfuse.com"))
         
         # Build Azure AD discovery URL if enabled
         azure_discovery_url = None
@@ -782,6 +789,12 @@ def handler(event, context):
             "LOG_LEVEL": "INFO",
             "IMAGE_VERSION": f"v{source_hash}",
             "PROMPT_VERSION": prompt_version,
+            # Langfuse observability configuration
+            "LANGFUSE_PUBLIC_KEY": langfuse_public_key,
+            "LANGFUSE_SECRET_KEY": langfuse_secret_key,
+            "LANGFUSE_BASE_URL": langfuse_base_url,
+            "DISABLE_STRANDS_OTEL": "true",  # Prevent duplicate traces
+            "DISABLE_ADOT_OBSERVABILITY": "true",  # Disable AWS ADOT to use only Langfuse OTEL
             # Model IDs (from config file or fallback)
             "SUPERVISOR_MODEL_ID": supervisor_model,
             "SQL_GENERATION_MODEL_ID": sql_generation_model,
