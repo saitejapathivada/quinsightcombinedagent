@@ -47,8 +47,41 @@ from strands.models.bedrock import BedrockModel
 from agents.queryexec.config import Config
 from agents.queryexec.generate_sql import generate_sql
 from agents.queryexec.authorize_sql import authorize_sql_hybrid, authorize_sql
+from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
+
+
+def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
+    """
+    Safely create a Langfuse child span so we can build a hierarchy even if
+    Langfuse is disabled or throws errors.
+    """
+    if not parent_span:
+        yield None
+        return
+
+    try:
+        if hasattr(parent_span, "start_observation"):
+            span = parent_span.start_observation(
+                name=name,
+                as_type=span_type,
+                **span_kwargs,
+            )
+        else:
+            span = parent_span.start_span(name=name, **span_kwargs)
+    except Exception as err:
+        logger.warning("Failed to start child span %s: %s", name, err)
+        span = None
+
+    try:
+        yield span
+    finally:
+        if span:
+            try:
+                span.end()
+            except Exception as err:
+                logger.warning("Failed to end child span %s: %s", name, err)
 
 # Initialize Bedrock model (used by authorize_sql for LLM validation)
 # Note: SQL generation now uses Agent instance (true "Agent as Tool" pattern)
@@ -118,7 +151,7 @@ def execute_query_via_lambda(sql_query: str, max_rows: int = 5000) -> Dict[str, 
 # Main Processing Function
 # ==================================================================
 
-async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
+async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dict[str, Any]:
     """
     Process query end-to-end: generate → authorize → execute.
     
@@ -169,113 +202,170 @@ async def process_query(payload: Dict[str, Any]) -> Dict[str, Any]:
         
         # Step 1: Generate SQL using QueryExec Agent instance (true "Agent as Tool" pattern)
         # The Agent instance is created in tool.py and handles LLM interaction internally
-        sql_gen_start = time.time()
-        logger.info("[PERF] Step 1: Generating SQL using QueryExec Agent instance")
-        sql_result = await generate_sql(payload, prompts=prompts)
-        sql_gen_time = time.time() - sql_gen_start
-        
-        sql_query = sql_result["query"]
-        tables_used = sql_result["tables_used"]
-        logger.info(
-            "[PERF] SQL generation complete - sql_length=%d, tables_used=%d, time=%.3fs",
-            len(sql_query), len(tables_used), sql_gen_time
-        )
+        with _child_span(parent_span, "SQL Generation", span_type="generation", 
+                        input={"user_question": payload.get("user_question", "")}) as sql_gen_span:
+            sql_gen_start = time.time()
+            logger.info("[PERF] Step 1: Generating SQL using QueryExec Agent instance")
+            sql_result = await generate_sql(payload, prompts=prompts)
+            sql_gen_time = time.time() - sql_gen_start
+            
+            sql_query = sql_result["query"]
+            tables_used = sql_result["tables_used"]
+            logger.info(
+                "[PERF] SQL generation complete - sql_length=%d, tables_used=%d, time=%.3fs",
+                len(sql_query), len(tables_used), sql_gen_time
+            )
+            
+            if sql_gen_span:
+                sql_gen_span.update(
+                    output={
+                        "sql_query": sql_query,
+                        "tables_used": tables_used,
+                        "sql_length": len(sql_query),
+                        "tables_count": len(tables_used),
+                        "duration_seconds": sql_gen_time
+                    }
+                )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
-        auth_start = time.time()
-        logger.info("[PERF] Step 2: Authorizing SQL (Python safety + LLM semantic)")
-        metadata_ctx = payload.get("metadata_context", {})
-        execution_ctx = payload.get("execution_context", {})
-        user_question = payload.get("user_question", "")
-        
-        auth_result = await authorize_sql_hybrid(
-            sql_query=sql_query,
-            user_question=user_question,
-            metadata_context=metadata_ctx,
-            execution_context=execution_ctx,
-            prompts=prompts
-        )
-        auth_time = time.time() - auth_start
-        logger.info(
-            "[PERF] SQL authorization complete - authorized=%s, time=%.3fs",
-            auth_result["authorized"], auth_time
-        )
+        with _child_span(parent_span, "SQL Authorization", span_type="generation",
+                        input={"sql_query": sql_query, "user_question": payload.get("user_question", "")}) as auth_span:
+            auth_start = time.time()
+            logger.info("[PERF] Step 2: Authorizing SQL (Python safety + LLM semantic)")
+            metadata_ctx = payload.get("metadata_context", {})
+            execution_ctx = payload.get("execution_context", {})
+            user_question = payload.get("user_question", "")
+            
+            auth_result = await authorize_sql_hybrid(
+                sql_query=sql_query,
+                user_question=user_question,
+                metadata_context=metadata_ctx,
+                execution_context=execution_ctx,
+                prompts=prompts
+            )
+            auth_time = time.time() - auth_start
+            logger.info(
+                "[PERF] SQL authorization complete - authorized=%s, time=%.3fs",
+                auth_result["authorized"], auth_time
+            )
+            
+            if auth_span:
+                auth_span.update(
+                    output={
+                        "authorized": auth_result["authorized"],
+                        "authorization_message": auth_result.get("authorization_message", ""),
+                        "duration_seconds": auth_time
+                    }
+                )
         
         authorized = auth_result["authorized"]
         auth_message = auth_result["authorization_message"]
         
         # Step 3: Execute SQL (if authorized)
-        exec_start = time.time()
-        logger.info("[PERF] Step 3: Execute SQL (authorized=%s)", authorized)
         execution_error = None  # Store execution error message for response
         
         if authorized:
             # Execute query via Lambda (shared service for Redshift queries)
-            try:
-                max_rows = execution_ctx.get("max_rows", 5000)
-                lambda_invoke_start = time.time()
-                logger.info("[PERF] Invoking QueryExec Lambda - max_rows=%d", max_rows)
+            with _child_span(parent_span, "Redshift Query Execution", span_type="tool",
+                            input={"sql_query": sql_query, "max_rows": execution_ctx.get("max_rows", 5000)}) as redshift_span:
+                try:
+                    max_rows = execution_ctx.get("max_rows", 5000)
+                    exec_start = time.time()
+                    logger.info("[PERF] Step 3: Execute SQL (authorized=%s)", authorized)
+                    logger.info("[PERF] Invoking QueryExec Lambda - max_rows=%d", max_rows)
+                    
+                    # Invoke Lambda to execute query
+                    lambda_result = execute_query_via_lambda(sql_query, max_rows=max_rows)
+                    
+                    exec_time = time.time() - exec_start
+                    logger.info(
+                        "[PERF] Lambda invocation complete - exec_time=%.3fs",
+                        exec_time
+                    )
+                    
+                    # Extract results from Lambda response
+                    status = lambda_result.get("status", "FAILED")
+                    rows = lambda_result.get("data", [])
+                    columns = lambda_result.get("columns", [])
+                    row_count = lambda_result.get("rows_returned", 0)
+                    
+                    # Build schema information
+                    schema = []
+                    if rows:
+                        first_row = rows[0]
+                        for col_name in columns:
+                            col_value = first_row.get(col_name)
+                            col_type = type(col_value).__name__ if col_value is not None else "null"
+                            schema.append({
+                                "name": col_name,
+                                "type": col_type
+                            })
+                    
+                    if status == "SUCCESS":
+                        logger.info("Query executed successfully via Lambda, returned %d rows", row_count)
+                        if redshift_span:
+                            redshift_span.update(
+                                output={
+                                    "status": status,
+                                    "rows_returned": row_count,
+                                    "columns_count": len(columns),
+                                    "duration_seconds": exec_time
+                                }
+                            )
+                    else:
+                        execution_error = lambda_result.get("error", "Unknown error from Lambda")
+                        logger.error("Lambda execution failed: %s", execution_error)
+                        status = "FAILED"
+                        rows = []
+                        columns = []
+                        row_count = 0
+                        schema = []
+                        if redshift_span:
+                            redshift_span.update(
+                                output={
+                                    "status": status,
+                                    "error": execution_error,
+                                    "duration_seconds": exec_time
+                                }
+                            )
                 
-                # Invoke Lambda to execute query
-                lambda_result = execute_query_via_lambda(sql_query, max_rows=max_rows)
-                
-                lambda_invoke_time = time.time() - lambda_invoke_start
-                exec_time = time.time() - exec_start
-                logger.info(
-                    "[PERF] Lambda invocation complete - lambda_time=%.3fs, total_exec_time=%.3fs",
-                    lambda_invoke_time, exec_time
-                )
-                
-                # Extract results from Lambda response
-                status = lambda_result.get("status", "FAILED")
-                rows = lambda_result.get("data", [])
-                columns = lambda_result.get("columns", [])
-                row_count = lambda_result.get("rows_returned", 0)
-                
-                # Build schema information
-                schema = []
-                if rows:
-                    first_row = rows[0]
-                    for col_name in columns:
-                        col_value = first_row.get(col_name)
-                        col_type = type(col_value).__name__ if col_value is not None else "null"
-                        schema.append({
-                            "name": col_name,
-                            "type": col_type
-                        })
-                
-                if status == "SUCCESS":
-                    logger.info("Query executed successfully via Lambda, returned %d rows", row_count)
-                else:
-                    execution_error = lambda_result.get("error", "Unknown error from Lambda")
-                    logger.error("Lambda execution failed: %s", execution_error)
+                except RuntimeError as e:
+                    # Lambda invocation or execution error
+                    exec_time = time.time() - exec_start
+                    execution_error = str(e)
+                    logger.error("Query execution error via Lambda: %s", execution_error, exc_info=True)
                     status = "FAILED"
                     rows = []
                     columns = []
                     row_count = 0
                     schema = []
+                    if redshift_span:
+                        redshift_span.update(
+                            output={
+                                "status": status,
+                                "error": execution_error,
+                                "duration_seconds": exec_time
+                            }
+                        )
                 
-            except RuntimeError as e:
-                # Lambda invocation or execution error
-                exec_time = time.time() - exec_start
-                execution_error = str(e)
-                logger.error("Query execution error via Lambda: %s", execution_error, exc_info=True)
-                status = "FAILED"
-                rows = []
-                columns = []
-                row_count = 0
-                schema = []
-                
-            except Exception as e:
-                # Unexpected error during query execution
-                exec_time = time.time() - exec_start
-                execution_error = f"Unexpected error executing query via Lambda: {str(e)}"
-                logger.error(execution_error, exc_info=True)
-                status = "FAILED"
-                rows = []
-                columns = []
-                row_count = 0
-                schema = []
+                except Exception as e:
+                    # Unexpected error during query execution
+                    exec_time = time.time() - exec_start
+                    execution_error = f"Unexpected error executing query via Lambda: {str(e)}"
+                    logger.error(execution_error, exc_info=True)
+                    status = "FAILED"
+                    rows = []
+                    columns = []
+                    row_count = 0
+                    schema = []
+                    if redshift_span:
+                        redshift_span.update(
+                            output={
+                                "status": status,
+                                "error": execution_error,
+                                "duration_seconds": exec_time
+                            }
+                        )
             
         else:
             # Query not authorized - skip execution and return empty results

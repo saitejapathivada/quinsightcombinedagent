@@ -915,6 +915,7 @@ def query_exec_agent_tool(
         ) as executing_span:
             # Call process_query (async function, need to run in event loop)
             # Note: SQL generation now uses Agent instance (true "Agent as Tool" pattern)
+            # Pass executing_span so process_query can create child spans for detailed tracing
             # Handle nested event loops by using a thread pool if loop is already running
             try:
                 # Try to get existing event loop
@@ -924,17 +925,17 @@ def query_exec_agent_tool(
                     # Use ThreadPoolExecutor to run the async function in a separate thread
                     logger.debug("Event loop is running, using ThreadPoolExecutor for async execution")
                     with ThreadPoolExecutor() as executor:
-                        future = executor.submit(_run_async_in_thread, process_query, payload)
+                        future = executor.submit(_run_async_in_thread, process_query, payload, executing_span)
                         response = future.result()
                 else:
                     # Event loop exists but is not running, safe to use run_until_complete
-                    response = loop.run_until_complete(process_query(payload))
+                    response = loop.run_until_complete(process_query(payload, executing_span))
             except RuntimeError:
                 # No event loop exists, create a new one
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 try:
-                    response = loop.run_until_complete(process_query(payload))
+                    response = loop.run_until_complete(process_query(payload, executing_span))
                 finally:
                     loop.close()
             
