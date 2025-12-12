@@ -605,6 +605,10 @@ def handler(event, context):
             "anthropic.claude-3-haiku-20240307-v1:0",
             # Priority 5: Conservative Fast (Mistral + Claude)
             # (already included above)
+            # Visualization model (used by viz agent)
+            "mistral.mistral-large-2407-v1:0",
+            # Supervisor and SQL generation models (commonly used)
+            "anthropic.claude-3-5-sonnet-20241022-v2:0",
         }
         
         # Add models from config file if present

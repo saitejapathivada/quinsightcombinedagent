@@ -186,6 +186,9 @@ def load_config(priority: str) -> Dict[str, Any]:
 
 def get_runtime_endpoint(stack_name: str = "QuinstreetAgentCoreRuntimeV2", region: str = "us-west-2") -> str:
     """Get Supervisor Agent endpoint from CloudFormation stack."""
+    # Known runtime ARN from deployment (fallback if CloudFormation query fails)
+    KNOWN_RUNTIME_ARN = "arn:aws:bedrock-agentcore:us-west-2:635442761850:runtime/quinstreet_supervisor_v2-dZ2xj9Hace"
+    
     cf_client = boto3.client('cloudformation', region_name=region)
     try:
         response = cf_client.describe_stacks(StackName=stack_name)
@@ -193,14 +196,20 @@ def get_runtime_endpoint(stack_name: str = "QuinstreetAgentCoreRuntimeV2", regio
         
         runtime_arn = next((o['OutputValue'] for o in outputs if o['OutputKey'] == 'AgentCoreRuntimeArn'), None)
         if not runtime_arn:
-            raise ValueError(f"AgentCoreRuntimeArn not found in stack {stack_name} outputs")
+            print_warning(f"AgentCoreRuntimeArn not found in stack outputs, using known ARN")
+            runtime_arn = KNOWN_RUNTIME_ARN
         
         from urllib.parse import quote
         encoded_arn = quote(runtime_arn, safe='')
         endpoint = f'https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{encoded_arn}/invocations?qualifier=DEFAULT'
         return endpoint
     except Exception as e:
-        raise ValueError(f"Failed to get runtime endpoint from stack {stack_name}: {e}")
+        print_warning(f"Failed to get runtime endpoint from stack {stack_name}: {e}, using known ARN")
+        # Fallback to known runtime ARN
+        from urllib.parse import quote
+        encoded_arn = quote(KNOWN_RUNTIME_ARN, safe='')
+        endpoint = f'https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{encoded_arn}/invocations?qualifier=DEFAULT'
+        return endpoint
 
 def get_runtime_log_group(stack_name: str = "QuinstreetAgentCoreRuntimeV2", region: str = "us-west-2") -> Optional[str]:
     """Get the actual CloudWatch log group name for the runtime."""

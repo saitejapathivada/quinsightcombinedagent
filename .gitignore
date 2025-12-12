@@ -124,6 +124,10 @@ ENV/
 env.bak/
 venv.bak/
 
+# Exception: Track priority configuration files in quinsight-agentcore/env/
+!quinsight-agentcore/env/
+!quinsight-agentcore/env/priority*.json
+
 # mypy
 .mypy_cache/
 .dmypy.json
