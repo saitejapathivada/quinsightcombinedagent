@@ -695,7 +695,7 @@ def visualization_agent_tool(
         logger.info(f"Passing full dataset to visualization agent: {len(parsed_results)} rows, JSON size: {len(result_json)} chars")
         
         # Step 2: Apply heuristics layer for pre-computed analysis
-        with _child_span(obs, "viz_heuristics_analysis", span_type="event") as heuristics_span:
+        with _child_span(obs, "viz_heuristics_analysis", span_type="generation") as heuristics_span:
             heuristics_context = ""
             try:
                 if heuristics_span:
@@ -725,7 +725,7 @@ def visualization_agent_tool(
                     heuristics_span.update(output={"error": str(e)})
         
         # Step 3: Prepare payload for agent
-        with _child_span(obs, "viz_prepare_payload", span_type="event") as prepare_span:
+        with _child_span(obs, "viz_prepare_payload", span_type="generation") as prepare_span:
             # Get agent for system prompt
             agent = _create_viz_agent()
             # Safely get system prompt - Strands Agent may not expose this attribute
@@ -789,10 +789,11 @@ def visualization_agent_tool(
         ) as executing_span:
             
             # Step 4a: Invoke agent
-            with _child_span(executing_span, "invoke_agent", span_type="event") as invoke_span:
+            with _child_span(executing_span, "Claude Generation - Visualization", span_type="generation") as claude_span:
                 try:
-                    if invoke_span:
-                        invoke_span.update(
+                    if claude_span:
+                        claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
+                        claude_span.update(
                             input={
                                 "message_length": len(enhanced_message),
                                 "model": CLAUDE_MODEL_ID
@@ -800,9 +801,11 @@ def visualization_agent_tool(
                         )
                     
                     logger.info("Invoking Claude agent (message length=%d)", len(enhanced_message))
+                    claude_start = time.time()
                     text_content, raw_response = _invoke_viz_agent(
                         enhanced_message, system_prompt
                     )
+                    claude_duration = time.time() - claude_start
                     
                     # Validate response
                     if not text_content:
@@ -811,18 +814,21 @@ def visualization_agent_tool(
                         # Raise an error to be caught by outer handler
                         raise ValueError("Empty response from Claude agent - no text content extracted")
                     
-                    if invoke_span:
-                        invoke_span.update(
-                            output={
+                    if claude_span:
+                        claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
+                        claude_span.update(
                                 "text_content_length": len(text_content),
-                                "response_type": type(raw_response).__name__
+                                "response_type": type(raw_response).__name__,
+                                "duration_seconds": claude_duration
                             }
                         )
                         
                 except Exception as invoke_error:
                     logger.error(f"Error invoking Claude: {str(invoke_error)}", exc_info=True)
-                    if invoke_span:
-                        invoke_span.update(output={"error": str(invoke_error)})
+                    if claude_span:
+                        claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
+                        claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
+                        claude_span.update(output={"error": str(invoke_error), "duration_seconds": claude_duration})
                     # Re-raise to be caught by outer exception handler
                     raise
             
@@ -859,7 +865,7 @@ def visualization_agent_tool(
                 logger.warning(f"Failed to log response (non-fatal): {str(log_error)}")
             
             # Step 5: Parse response (within executing span)
-            with _child_span(executing_span, "viz_parse_response", span_type="event") as parse_span:
+            with _child_span(executing_span, "viz_parse_response", span_type="generation") as parse_span:
                 if parse_span:
                     parse_span.update(
                         input={"text_content_length": len(text_content)}

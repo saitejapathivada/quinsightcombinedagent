@@ -56,6 +56,7 @@ import json
 import logging
 import re
 import os
+import time
 import boto3
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -740,23 +741,26 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 "question_length": len(question)
             }
         ) as executing_span:
-            with _child_span(executing_span, "invoke_agent", span_type="event") as invoke_span:
-                # Invoke the agent
+            # Step 4a: Claude Generation - Grounding Payload
+            with _child_span(executing_span, "Claude Generation - Grounding Payload", span_type="generation") as claude_span:
                 logger.info("Invoking metadata agent with question (length=%d)", len(question))
                 
-                if invoke_span:
-                    invoke_span.update(input={"message_length": len(enhanced_message)})
+                if claude_span:
+                    claude_span.update(input={"message_length": len(enhanced_message)})
                 
+                claude_start = time.time()
                 response = agent(enhanced_message)
+                claude_duration = time.time() - claude_start
                 
                 # Log response type for debugging
                 logger.info(f"Agent response type: {type(response)}")
                 
-                if invoke_span:
-                    invoke_span.update(
+                if claude_span:
+                    claude_span.update(
                         output={
                             "response_type": type(response).__name__,
-                            "response_length": len(str(response))
+                            "response_length": len(str(response)),
+                            "duration_seconds": claude_duration
                         }
                     )
             
