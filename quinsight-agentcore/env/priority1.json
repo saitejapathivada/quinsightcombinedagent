@@ -1,11 +1,11 @@
 {
   "faq_table_name": "quinstreet_FAQ_V2",
   "models": {
-    "supervisor": "qwen.qwen3-32b-v1:0",
-    "metadata": "qwen.qwen3-32b-v1:0",
-    "sql_generation": "qwen.qwen3-coder-30b-a3b-v1:0",
-    "sql_authorization": "qwen.qwen3-32b-v1:0",
-    "visualization": "qwen.qwen3-32b-v1:0"
+    "supervisor": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "metadata": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "sql_generation": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "sql_authorization": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "visualization": "us.meta.llama4-scout-17b-instruct-v1:0"
   },
   "redshift": {
     "host": "quinsight-dev.c6v5dx0r0cci.us-west-2.redshift.amazonaws.com",

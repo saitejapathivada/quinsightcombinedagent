@@ -1,0 +1,2360 @@
+{
+  "priority": "priority1",
+  "model_config": {
+    "supervisor": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "metadata": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "sql_generation": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "sql_authorization": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "visualization": "us.meta.llama4-scout-17b-instruct-v1:0"
+  },
+  "test_timestamp": "2025-12-12T15:09:17.621904",
+  "total_questions": 69,
+  "test_results": [
+    {
+      "success": true,
+      "question": "Show month-over-month revenue for all data.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 1,
+        "question": "Show month-over-month revenue for all data.",
+        "full_id": "Revenue Insights_1"
+      },
+      "duration": 1.1014201641082764,
+      "request_timestamp": 1765580750.45133,
+      "component_timings": {
+        "total": 0.297,
+        "metadata_time": 0.294,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1185,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-2324c882-9845-4a7f-bf47-bb190003be15 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show month-over-month revenue for all data."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-2324c882-9845-4a7f-bf47-bb190003be15 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show month-over-month revenue for the last 13 months.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 2,
+        "question": "Show month-over-month revenue for the last 13 months.",
+        "full_id": "Revenue Insights_2"
+      },
+      "duration": 1.3061320781707764,
+      "request_timestamp": 1765580752.569085,
+      "component_timings": {
+        "total": 0.384,
+        "metadata_time": 0.382,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1195,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-69cace31-7c01-43c4-92f1-9d26e039b9d4 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show month-over-month revenue for the last 13 months."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-69cace31-7c01-43c4-92f1-9d26e039b9d4 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What is the revenue for Turndown for 2024 (month wise)?",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 3,
+        "question": "What is the revenue for Turndown for 2024 (month wise)?",
+        "full_id": "Revenue Insights_3"
+      },
+      "duration": 1.0469250679016113,
+      "request_timestamp": 1765580754.886513,
+      "component_timings": {
+        "total": 0.286,
+        "metadata_time": 0.283,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1197,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-97f5f473-4713-4f57-870a-a71f5c972c42 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What is the revenue for Turndown for 2024 (month wise)?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-97f5f473-4713-4f57-870a-a71f5c972c42 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What is the revenue for Turndown publisher category for 2024 month wise?",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 4,
+        "question": "What is the revenue for Turndown publisher category for 2024 month wise?",
+        "full_id": "Revenue Insights_4"
+      },
+      "duration": 1.1987931728363037,
+      "request_timestamp": 1765580756.9470139,
+      "component_timings": {
+        "total": 0.277,
+        "metadata_time": 0.275,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1214,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a7a0bbd8-32b8-4f89-8727-f5e30a1deae9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What is the revenue for Turndown publisher category for 2024 month wise?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a7a0bbd8-32b8-4f89-8727-f5e30a1deae9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show revenue month wise for all publisher categories for 2024.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 5,
+        "question": "Show revenue month wise for all publisher categories for 2024.",
+        "full_id": "Revenue Insights_5"
+      },
+      "duration": 1.0611939430236816,
+      "request_timestamp": 1765580759.154515,
+      "component_timings": {
+        "total": 0.294,
+        "metadata_time": 0.292,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1204,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-328f1295-1684-42de-bb83-a61d8915f2e9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show revenue month wise for all publisher categories for 2024."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-328f1295-1684-42de-bb83-a61d8915f2e9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show revenue month wise breakdown for all publisher categories for the entire dataset.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 6,
+        "question": "Show revenue month wise breakdown for all publisher categories for the entire dataset.",
+        "full_id": "Revenue Insights_6"
+      },
+      "duration": 1.1497409343719482,
+      "request_timestamp": 1765580761.224454,
+      "component_timings": {
+        "total": 0.352,
+        "metadata_time": 0.349,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1228,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f6f046b2-1e52-4f74-9500-e40c6a6a07c8 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show revenue month wise breakdown for all publisher categories for the entire dataset."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f6f046b2-1e52-4f74-9500-e40c6a6a07c8 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "For Apr '25, show inquiries, revenue, and RPI for top 10 publishers by revenue share.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 7,
+        "question": "For Apr '25, show inquiries, revenue, and RPI for top 10 publishers by revenue share.",
+        "full_id": "Revenue Insights_7"
+      },
+      "duration": 1.1123740673065186,
+      "request_timestamp": 1765580763.381433,
+      "component_timings": {
+        "total": 0.289,
+        "metadata_time": 0.287,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1227,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f36b68af-5294-4760-8808-448ef04fe9ec is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "For Apr '25, show inquiries, revenue, and RPI for top 10 publishers by revenue share."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f36b68af-5294-4760-8808-448ef04fe9ec is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show revenue for Credible publishers in April 2025.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 8,
+        "question": "Show revenue for Credible publishers in April 2025.",
+        "full_id": "Revenue Insights_8"
+      },
+      "duration": 1.0891830921173096,
+      "request_timestamp": 1765580765.4990919,
+      "component_timings": {
+        "total": 0.308,
+        "metadata_time": 0.306,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1193,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-3d54a3b5-3b03-42ea-8d5a-f8aa2c7d8243 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show revenue for Credible publishers in April 2025."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-3d54a3b5-3b03-42ea-8d5a-f8aa2c7d8243 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Get revenue for Turndown for May 2024.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 9,
+        "question": "Get revenue for Turndown for May 2024.",
+        "full_id": "Revenue Insights_9"
+      },
+      "duration": 0.9978799819946289,
+      "request_timestamp": 1765580767.594511,
+      "component_timings": {
+        "total": 0.289,
+        "metadata_time": 0.287,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1180,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-455a2f51-ea42-457e-940a-ed7559feebff is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Get revenue for Turndown for May 2024."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-455a2f51-ea42-457e-940a-ed7559feebff is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Revenue for 23 June 2025.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 10,
+        "question": "Revenue for 23 June 2025.",
+        "full_id": "Revenue Insights_10"
+      },
+      "duration": 1.1650559902191162,
+      "request_timestamp": 1765580769.596142,
+      "component_timings": {
+        "total": 0.376,
+        "metadata_time": 0.373,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1167,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-54e7454b-2149-4a9d-ae2f-6a89d10e611f is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Revenue for 23 June 2025."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-54e7454b-2149-4a9d-ae2f-6a89d10e611f is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Revenue for June 2023.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 11,
+        "question": "Revenue for June 2023.",
+        "full_id": "Revenue Insights_11"
+      },
+      "duration": 1.0777208805084229,
+      "request_timestamp": 1765580771.770781,
+      "component_timings": {
+        "total": 0.353,
+        "metadata_time": 0.351,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1164,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-69871cdd-f02e-4eff-a3bc-a87e4c02a4a5 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Revenue for June 2023."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-69871cdd-f02e-4eff-a3bc-a87e4c02a4a5 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Revenue for October 2024 from Credible.",
+      "question_info": {
+        "category": "Revenue Insights",
+        "number": 12,
+        "question": "Revenue for October 2024 from Credible.",
+        "full_id": "Revenue Insights_12"
+      },
+      "duration": 1.0879991054534912,
+      "request_timestamp": 1765580773.855414,
+      "component_timings": {
+        "total": 0.288,
+        "metadata_time": 0.285,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1181,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-0006f742-1815-44b9-9ae2-37526a388eab is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Revenue for October 2024 from Credible."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-0006f742-1815-44b9-9ae2-37526a388eab is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show top 10 publishers by revenue for a given month (e.g., May, March, April, June).",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 1,
+        "question": "Show top 10 publishers by revenue for a given month (e.g., May, March, April, June).",
+        "full_id": "Publisher Performance_1"
+      },
+      "duration": 1.1727700233459473,
+      "request_timestamp": 1765580775.9507048,
+      "component_timings": {
+        "total": 0.31,
+        "metadata_time": 0.307,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1226,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-22214436-e7d6-489a-89e3-10d86e1f6ecf is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show top 10 publishers by revenue for a given month (e.g., May, March, April, June)."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-22214436-e7d6-489a-89e3-10d86e1f6ecf is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show top 10 publishers by commission for a specific month.",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 2,
+        "question": "Show top 10 publishers by commission for a specific month.",
+        "full_id": "Publisher Performance_2"
+      },
+      "duration": 1.1412239074707031,
+      "request_timestamp": 1765580778.132483,
+      "component_timings": {
+        "total": 0.343,
+        "metadata_time": 0.341,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1200,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-b46b339c-c4e1-472b-8bc1-ac1f3e42fe2c is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show top 10 publishers by commission for a specific month."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-b46b339c-c4e1-472b-8bc1-ac1f3e42fe2c is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show top 10 publishers by media cost for a month.",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 3,
+        "question": "Show top 10 publishers by media cost for a month.",
+        "full_id": "Publisher Performance_3"
+      },
+      "duration": 1.0629570484161377,
+      "request_timestamp": 1765580780.2783208,
+      "component_timings": {
+        "total": 0.312,
+        "metadata_time": 0.31,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1191,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6ab9413c-c2c8-4bc8-b25e-0e0511ec6a78 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show top 10 publishers by media cost for a month."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6ab9413c-c2c8-4bc8-b25e-0e0511ec6a78 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Group publisher sub-accounts into top-level publishers, then show top 10.",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 4,
+        "question": "Group publisher sub-accounts into top-level publishers, then show top 10.",
+        "full_id": "Publisher Performance_4"
+      },
+      "duration": 1.065798044204712,
+      "request_timestamp": 1765580782.350163,
+      "component_timings": {
+        "total": 0.297,
+        "metadata_time": 0.294,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1215,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5f8498a4-3112-4838-99fc-73165bb3073e is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Group publisher sub-accounts into top-level publishers, then show top 10."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5f8498a4-3112-4838-99fc-73165bb3073e is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Why is revenue inconsistent across publisher accounts?",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 5,
+        "question": "Why is revenue inconsistent across publisher accounts?",
+        "full_id": "Publisher Performance_5"
+      },
+      "duration": 1.1097910404205322,
+      "request_timestamp": 1765580784.4252758,
+      "component_timings": {
+        "total": 0.393,
+        "metadata_time": 0.39,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1196,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a91674d3-ddde-461d-bc58-db0cee884d92 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Why is revenue inconsistent across publisher accounts?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a91674d3-ddde-461d-bc58-db0cee884d92 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Why is the RPI different across sub-accounts (e.g., Credible G1_PLDP)?",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 6,
+        "question": "Why is the RPI different across sub-accounts (e.g., Credible G1_PLDP)?",
+        "full_id": "Publisher Performance_6"
+      },
+      "duration": 1.1027939319610596,
+      "request_timestamp": 1765580786.543221,
+      "component_timings": {
+        "total": 0.291,
+        "metadata_time": 0.288,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1212,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-72e21c21-7614-424f-8f5c-df8ee74af9bb is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Why is the RPI different across sub-accounts (e.g., Credible G1_PLDP)?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-72e21c21-7614-424f-8f5c-df8ee74af9bb is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show inquiries, revenue, and RPI by sub-account for a given publisher.",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 7,
+        "question": "Show inquiries, revenue, and RPI by sub-account for a given publisher.",
+        "full_id": "Publisher Performance_7"
+      },
+      "duration": 1.1631760597229004,
+      "request_timestamp": 1765580788.655524,
+      "component_timings": {
+        "total": 0.383,
+        "metadata_time": 0.38,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1212,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-32582a51-fe9e-49f6-a58b-68e0911f1f00 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show inquiries, revenue, and RPI by sub-account for a given publisher."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-32582a51-fe9e-49f6-a58b-68e0911f1f00 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Break down revenue for a publisher by different client categories.",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 8,
+        "question": "Break down revenue for a publisher by different client categories.",
+        "full_id": "Publisher Performance_8"
+      },
+      "duration": 1.1457340717315674,
+      "request_timestamp": 1765580790.823334,
+      "component_timings": {
+        "total": 0.355,
+        "metadata_time": 0.352,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1208,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6f215736-776e-44e1-8040-7bd85b4d2f17 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Break down revenue for a publisher by different client categories."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6f215736-776e-44e1-8040-7bd85b4d2f17 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What are the top 5 publishers under each category by revenue?",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 9,
+        "question": "What are the top 5 publishers under each category by revenue?",
+        "full_id": "Publisher Performance_9"
+      },
+      "duration": 1.14121413230896,
+      "request_timestamp": 1765580792.977969,
+      "component_timings": {
+        "total": 0.286,
+        "metadata_time": 0.282,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0040000000000000036
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1203,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-b3ec11d3-b666-4d26-bd9a-61e35cdf6345 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What are the top 5 publishers under each category by revenue?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-b3ec11d3-b666-4d26-bd9a-61e35cdf6345 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show injuries (inquiries), revenue, cost, RPI, margin $, margin % for top 10 publishers for a month.",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 10,
+        "question": "Show injuries (inquiries), revenue, cost, RPI, margin $, margin % for top 10 publishers for a month.",
+        "full_id": "Publisher Performance_10"
+      },
+      "duration": 1.006753921508789,
+      "request_timestamp": 1765580795.128474,
+      "component_timings": {
+        "total": 0.308,
+        "metadata_time": 0.304,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0040000000000000036
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1242,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9f1dc9d4-a464-4fbb-be1f-f5d4f70e825e is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show injuries (inquiries), revenue, cost, RPI, margin $, margin % for top 10 publishers for a month."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9f1dc9d4-a464-4fbb-be1f-f5d4f70e825e is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show the affiliate key when publisher name is missing.",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 11,
+        "question": "Show the affiliate key when publisher name is missing.",
+        "full_id": "Publisher Performance_11"
+      },
+      "duration": 1.0812461376190186,
+      "request_timestamp": 1765580797.139346,
+      "component_timings": {
+        "total": 0.34,
+        "metadata_time": 0.337,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1196,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-4a502ff1-d3b5-4d5e-a1c9-8a4b9d53c807 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show the affiliate key when publisher name is missing."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-4a502ff1-d3b5-4d5e-a1c9-8a4b9d53c807 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Do you find duplicate classification in publisher metadata?",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 12,
+        "question": "Do you find duplicate classification in publisher metadata?",
+        "full_id": "Publisher Performance_12"
+      },
+      "duration": 1.0642530918121338,
+      "request_timestamp": 1765580799.229347,
+      "component_timings": {
+        "total": 0.34,
+        "metadata_time": 0.338,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1201,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-c08dbc67-da61-464f-af11-071cd781a120 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Do you find duplicate classification in publisher metadata?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-c08dbc67-da61-464f-af11-071cd781a120 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "How many metadata records exist for a given publisher?",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 13,
+        "question": "How many metadata records exist for a given publisher?",
+        "full_id": "Publisher Performance_13"
+      },
+      "duration": 1.2624549865722656,
+      "request_timestamp": 1765580801.302569,
+      "component_timings": {
+        "total": 0.394,
+        "metadata_time": 0.391,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1196,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-abd51ca1-ef8d-4f76-a5ec-58b21949f9cd is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "How many metadata records exist for a given publisher?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-abd51ca1-ef8d-4f76-a5ec-58b21949f9cd is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Which publishers generated at least $100K margin in April 2025?",
+      "question_info": {
+        "category": "Publisher Performance",
+        "number": 14,
+        "question": "Which publishers generated at least $100K margin in April 2025?",
+        "full_id": "Publisher Performance_14"
+      },
+      "duration": 0.990307092666626,
+      "request_timestamp": 1765580803.568531,
+      "component_timings": {
+        "total": 0.301,
+        "metadata_time": 0.298,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1205,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-93f04f57-0ef6-4f9e-abb1-c7414f8fa345 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Which publishers generated at least $100K margin in April 2025?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-93f04f57-0ef6-4f9e-abb1-c7414f8fa345 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "How many true inquiries were recorded on a specific date?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 1,
+        "question": "How many true inquiries were recorded on a specific date?",
+        "full_id": "Inquiry / Click / Lead Metrics_1"
+      },
+      "duration": 1.0566191673278809,
+      "request_timestamp": 1765580805.567034,
+      "component_timings": {
+        "total": 0.293,
+        "metadata_time": 0.29,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1199,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-cf9fd6f2-ed66-4c38-becc-fad970ec5dff is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "How many true inquiries were recorded on a specific date?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-cf9fd6f2-ed66-4c38-becc-fad970ec5dff is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What publisher generated the truest inquiries on a specific date?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 2,
+        "question": "What publisher generated the truest inquiries on a specific date?",
+        "full_id": "Inquiry / Click / Lead Metrics_2"
+      },
+      "duration": 1.002424955368042,
+      "request_timestamp": 1765580807.633368,
+      "component_timings": {
+        "total": 0.293,
+        "metadata_time": 0.29,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1207,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-b463c683-7598-4680-935f-9bc6ce196c2b is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What publisher generated the truest inquiries on a specific date?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-b463c683-7598-4680-935f-9bc6ce196c2b is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "How many clicks were recorded on a specific date?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 3,
+        "question": "How many clicks were recorded on a specific date?",
+        "full_id": "Inquiry / Click / Lead Metrics_3"
+      },
+      "duration": 1.0042376518249512,
+      "request_timestamp": 1765580809.6426392,
+      "component_timings": {
+        "total": 0.297,
+        "metadata_time": 0.294,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1191,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-62a50c94-a1c5-4aea-a124-803b708bb2ee is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "How many clicks were recorded on a specific date?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-62a50c94-a1c5-4aea-a124-803b708bb2ee is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Which client generated the most clicks on a specific date?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 4,
+        "question": "Which client generated the most clicks on a specific date?",
+        "full_id": "Inquiry / Click / Lead Metrics_4"
+      },
+      "duration": 0.9728789329528809,
+      "request_timestamp": 1765580811.655566,
+      "component_timings": {
+        "total": 0.288,
+        "metadata_time": 0.286,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1200,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-948c3f1d-9bb4-4074-8808-4b0957b5842d is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Which client generated the most clicks on a specific date?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-948c3f1d-9bb4-4074-8808-4b0957b5842d is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Which lender client generated the most clicks in a given month?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 5,
+        "question": "Which lender client generated the most clicks in a given month?",
+        "full_id": "Inquiry / Click / Lead Metrics_5"
+      },
+      "duration": 1.0904889106750488,
+      "request_timestamp": 1765580813.635299,
+      "component_timings": {
+        "total": 0.296,
+        "metadata_time": 0.294,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1205,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-cde7e06e-b8aa-402e-911b-62a98d0abb52 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Which lender client generated the most clicks in a given month?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-cde7e06e-b8aa-402e-911b-62a98d0abb52 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What was their click-through rate (CTR)?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 6,
+        "question": "What was their click-through rate (CTR)?",
+        "full_id": "Inquiry / Click / Lead Metrics_6"
+      },
+      "duration": 0.9828150272369385,
+      "request_timestamp": 1765580815.735103,
+      "component_timings": {
+        "total": 0.301,
+        "metadata_time": 0.299,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1182,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-73cacb90-547a-4f64-89d1-0264ef483e22 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What was their click-through rate (CTR)?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-73cacb90-547a-4f64-89d1-0264ef483e22 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Did these clients have higher CTR in the prior month?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 7,
+        "question": "Did these clients have higher CTR in the prior month?",
+        "full_id": "Inquiry / Click / Lead Metrics_7"
+      },
+      "duration": 1.079380989074707,
+      "request_timestamp": 1765580817.7229471,
+      "component_timings": {
+        "total": 0.277,
+        "metadata_time": 0.275,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1195,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f15cc8cb-46a8-4c80-9d4f-40b7b5b3b9a7 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Did these clients have higher CTR in the prior month?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f15cc8cb-46a8-4c80-9d4f-40b7b5b3b9a7 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What publishers contributed the most to the CTR increase?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 8,
+        "question": "What publishers contributed the most to the CTR increase?",
+        "full_id": "Inquiry / Click / Lead Metrics_8"
+      },
+      "duration": 1.1436760425567627,
+      "request_timestamp": 1765580819.812423,
+      "component_timings": {
+        "total": 0.277,
+        "metadata_time": 0.275,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1199,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-022e5ec9-327f-4ee2-a9ca-09170a03961e is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What publishers contributed the most to the CTR increase?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-022e5ec9-327f-4ee2-a9ca-09170a03961e is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show inquiries month-over-month for a specific publisher (e.g., EPCVIP).",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 9,
+        "question": "Show inquiries month-over-month for a specific publisher (e.g., EPCVIP).",
+        "full_id": "Inquiry / Click / Lead Metrics_9"
+      },
+      "duration": 1.2404398918151855,
+      "request_timestamp": 1765580821.965178,
+      "component_timings": {
+        "total": 0.294,
+        "metadata_time": 0.291,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1214,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5a29d9e5-1a6c-49c5-91c9-17285518522c is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show inquiries month-over-month for a specific publisher (e.g., EPCVIP)."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5a29d9e5-1a6c-49c5-91c9-17285518522c is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Has any publisher stopped producing shipped leads this month compared to earlier in the year?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 10,
+        "question": "Has any publisher stopped producing shipped leads this month compared to earlier in the year?",
+        "full_id": "Inquiry / Click / Lead Metrics_10"
+      },
+      "duration": 1.1389997005462646,
+      "request_timestamp": 1765580824.2142432,
+      "component_timings": {
+        "total": 0.353,
+        "metadata_time": 0.351,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1235,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-45e82832-6330-4aa4-bcda-638179899f24 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Has any publisher stopped producing shipped leads this month compared to earlier in the year?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-45e82832-6330-4aa4-bcda-638179899f24 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Compare shipped leads between two months.",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 11,
+        "question": "Compare shipped leads between two months.",
+        "full_id": "Inquiry / Click / Lead Metrics_11"
+      },
+      "duration": 1.027101755142212,
+      "request_timestamp": 1765580826.3578172,
+      "component_timings": {
+        "total": 0.276,
+        "metadata_time": 0.273,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1183,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-34fd14f6-3c9f-470d-a2b1-5bf2f1236fbc is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Compare shipped leads between two months."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-34fd14f6-3c9f-470d-a2b1-5bf2f1236fbc is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What client had the most shipped leads in a month?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 12,
+        "question": "What client had the most shipped leads in a month?",
+        "full_id": "Inquiry / Click / Lead Metrics_12"
+      },
+      "duration": 1.2584290504455566,
+      "request_timestamp": 1765580828.39484,
+      "component_timings": {
+        "total": 0.295,
+        "metadata_time": 0.293,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1192,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5153caa8-fe43-4964-a695-71904f9f4663 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What client had the most shipped leads in a month?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5153caa8-fe43-4964-a695-71904f9f4663 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Which client had the largest percentage increase in shipped leads month-to-month?",
+      "question_info": {
+        "category": "Inquiry / Click / Lead Metrics",
+        "number": 13,
+        "question": "Which client had the largest percentage increase in shipped leads month-to-month?",
+        "full_id": "Inquiry / Click / Lead Metrics_13"
+      },
+      "duration": 1.0265178680419922,
+      "request_timestamp": 1765580830.6561751,
+      "component_timings": {
+        "total": 0.277,
+        "metadata_time": 0.274,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1223,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6791642a-495a-48d2-81dd-5d881df9eb02 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Which client had the largest percentage increase in shipped leads month-to-month?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6791642a-495a-48d2-81dd-5d881df9eb02 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What are the most profitable loan purposes for the last 6 months?",
+      "question_info": {
+        "category": "Loan Purpose Insights",
+        "number": 1,
+        "question": "What are the most profitable loan purposes for the last 6 months?",
+        "full_id": "Loan Purpose Insights_1"
+      },
+      "duration": 1.1629540920257568,
+      "request_timestamp": 1765580832.691041,
+      "component_timings": {
+        "total": 0.295,
+        "metadata_time": 0.292,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1207,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-695faf27-5943-4804-b3de-39c043972bf9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What are the most profitable loan purposes for the last 6 months?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-695faf27-5943-4804-b3de-39c043972bf9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "For the first three months of 2025, what loan purposes were the most profitable?",
+      "question_info": {
+        "category": "Loan Purpose Insights",
+        "number": 2,
+        "question": "For the first three months of 2025, what loan purposes were the most profitable?",
+        "full_id": "Loan Purpose Insights_2"
+      },
+      "duration": 1.1182398796081543,
+      "request_timestamp": 1765580834.863722,
+      "component_timings": {
+        "total": 0.279,
+        "metadata_time": 0.277,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1222,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9392dc35-2e6d-4ed0-93a8-ded9bb69f2b1 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "For the first three months of 2025, what loan purposes were the most profitable?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9392dc35-2e6d-4ed0-93a8-ded9bb69f2b1 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "For \"Medical/Dental\" loan purpose, what are the top 10 clients by revenue & shipped leads?",
+      "question_info": {
+        "category": "Loan Purpose Insights",
+        "number": 3,
+        "question": "For \"Medical/Dental\" loan purpose, what are the top 10 clients by revenue & shipped leads?",
+        "full_id": "Loan Purpose Insights_3"
+      },
+      "duration": 1.1351392269134521,
+      "request_timestamp": 1765580836.9964218,
+      "component_timings": {
+        "total": 0.37,
+        "metadata_time": 0.368,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1234,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-1e378f37-7e11-4369-9ae7-6dfd100262d4 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "For \"Medical/Dental\" loan purpose, what are the top 10 clients by revenue & shipped leads?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-1e378f37-7e11-4369-9ae7-6dfd100262d4 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Who are the top publishers for the \"Medical/Dental\" loan purpose?",
+      "question_info": {
+        "category": "Loan Purpose Insights",
+        "number": 4,
+        "question": "Who are the top publishers for the \"Medical/Dental\" loan purpose?",
+        "full_id": "Loan Purpose Insights_4"
+      },
+      "duration": 1.0568938255310059,
+      "request_timestamp": 1765580839.140692,
+      "component_timings": {
+        "total": 0.294,
+        "metadata_time": 0.292,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1209,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5772c3f5-8c35-4ca2-a2e1-1102720ff80f is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Who are the top publishers for the \"Medical/Dental\" loan purpose?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5772c3f5-8c35-4ca2-a2e1-1102720ff80f is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show revenue by state for a specific month (e.g., June, April).",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 1,
+        "question": "Show revenue by state for a specific month (e.g., June, April).",
+        "full_id": "State / Geography Analytics_1"
+      },
+      "duration": 0.9063539505004883,
+      "request_timestamp": 1765580841.2064362,
+      "component_timings": {
+        "total": 0.294,
+        "metadata_time": 0.292,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1205,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a45a2886-8af1-49e5-835b-4f824eaed6a2 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show revenue by state for a specific month (e.g., June, April)."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a45a2886-8af1-49e5-835b-4f824eaed6a2 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What are the most profitable states for debt consolidation loans?",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 2,
+        "question": "What are the most profitable states for debt consolidation loans?",
+        "full_id": "State / Geography Analytics_2"
+      },
+      "duration": 1.0876188278198242,
+      "request_timestamp": 1765580843.1225522,
+      "component_timings": {
+        "total": 0.317,
+        "metadata_time": 0.314,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1207,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-8280600f-1642-495a-94b2-8cf877c96d76 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What are the most profitable states for debt consolidation loans?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-8280600f-1642-495a-94b2-8cf877c96d76 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What are the most profitable geographic states for the last 6 months?",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 3,
+        "question": "What are the most profitable geographic states for the last 6 months?",
+        "full_id": "State / Geography Analytics_3"
+      },
+      "duration": 1.126072883605957,
+      "request_timestamp": 1765580845.219172,
+      "component_timings": {
+        "total": 0.284,
+        "metadata_time": 0.281,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.002999999999999947
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1211,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9621e28f-806e-4f88-ba60-c072887e126c is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What are the most profitable geographic states for the last 6 months?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9621e28f-806e-4f88-ba60-c072887e126c is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show top 10 states by revenue for a specific month.",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 4,
+        "question": "Show top 10 states by revenue for a specific month.",
+        "full_id": "State / Geography Analytics_4"
+      },
+      "duration": 1.1452651023864746,
+      "request_timestamp": 1765580847.355119,
+      "component_timings": {
+        "total": 0.38,
+        "metadata_time": 0.378,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1193,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6f736e8a-f502-4f24-89a4-b107e1bb97be is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show top 10 states by revenue for a specific month."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-6f736e8a-f502-4f24-89a4-b107e1bb97be is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "For Q2 2025, which states were the most profitable?",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 5,
+        "question": "For Q2 2025, which states were the most profitable?",
+        "full_id": "State / Geography Analytics_5"
+      },
+      "duration": 0.9803597927093506,
+      "request_timestamp": 1765580849.510004,
+      "component_timings": {
+        "total": 0.38,
+        "metadata_time": 0.378,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1193,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5766c82d-9821-4bde-8541-ec879112b5f3 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "For Q2 2025, which states were the most profitable?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5766c82d-9821-4bde-8541-ec879112b5f3 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "For Q2 2025, which states were the least profitable?",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 6,
+        "question": "For Q2 2025, which states were the least profitable?",
+        "full_id": "State / Geography Analytics_6"
+      },
+      "duration": 1.2026350498199463,
+      "request_timestamp": 1765580851.499147,
+      "component_timings": {
+        "total": 1.2026350498199463,
+        "metadata_time": 0,
+        "queryexec_time": 0,
+        "viz_time": 0,
+        "overhead": 0
+      },
+      "actual_timings_used": false,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1194,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-0a4b202e-1d47-4703-8aa4-820f6910c899 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "For Q2 2025, which states were the least profitable?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-0a4b202e-1d47-4703-8aa4-820f6910c899 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Which states have the lowest margin percentage?",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 7,
+        "question": "Which states have the lowest margin percentage?",
+        "full_id": "State / Geography Analytics_7"
+      },
+      "duration": 0.909898042678833,
+      "request_timestamp": 1765580853.7072818,
+      "component_timings": {
+        "total": 0.303,
+        "metadata_time": 0.3,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1189,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-922ea54f-4a2c-406f-9e4c-95439cf4f293 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Which states have the lowest margin percentage?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-922ea54f-4a2c-406f-9e4c-95439cf4f293 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show revenue breakdown by client for a specific state (e.g., MS).",
+      "question_info": {
+        "category": "State / Geography Analytics",
+        "number": 8,
+        "question": "Show revenue breakdown by client for a specific state (e.g., MS).",
+        "full_id": "State / Geography Analytics_8"
+      },
+      "duration": 0.9129068851470947,
+      "request_timestamp": 1765580855.624896,
+      "component_timings": {
+        "total": 0.284,
+        "metadata_time": 0.282,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1207,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-ac49628c-0887-4846-ac0d-667fb32c1ce2 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show revenue breakdown by client for a specific state (e.g., MS)."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-ac49628c-0887-4846-ac0d-667fb32c1ce2 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Which states are most profitable (highest margin dollars) for a given month?",
+      "question_info": {
+        "category": "Profitability / Margin Analysis",
+        "number": 1,
+        "question": "Which states are most profitable (highest margin dollars) for a given month?",
+        "full_id": "Profitability / Margin Analysis_1"
+      },
+      "duration": 0.930811882019043,
+      "request_timestamp": 1765580857.546777,
+      "component_timings": {
+        "total": 0.324,
+        "metadata_time": 0.322,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1218,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-08083a79-c155-4aa9-85fe-00eedf0e72cc is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Which states are most profitable (highest margin dollars) for a given month?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-08083a79-c155-4aa9-85fe-00eedf0e72cc is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Why do some states have unusually high margin per inquiry?",
+      "question_info": {
+        "category": "Profitability / Margin Analysis",
+        "number": 2,
+        "question": "Why do some states have unusually high margin per inquiry?",
+        "full_id": "Profitability / Margin Analysis_2"
+      },
+      "duration": 0.9994721412658691,
+      "request_timestamp": 1765580859.4849548,
+      "component_timings": {
+        "total": 0.253,
+        "metadata_time": 0.25,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1200,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-720f11f3-935b-4fa6-9331-4f1e792023a1 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Why do some states have unusually high margin per inquiry?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-720f11f3-935b-4fa6-9331-4f1e792023a1 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show margin metrics (margin $, margin %, RPI, RPL) for publishers or states.",
+      "question_info": {
+        "category": "Profitability / Margin Analysis",
+        "number": 3,
+        "question": "Show margin metrics (margin $, margin %, RPI, RPL) for publishers or states.",
+        "full_id": "Profitability / Margin Analysis_3"
+      },
+      "duration": 0.996452808380127,
+      "request_timestamp": 1765580861.4919732,
+      "component_timings": {
+        "total": 0.292,
+        "metadata_time": 0.289,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1218,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-eb374fb0-ee64-43c3-8a0d-7b700e6df9a0 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show margin metrics (margin $, margin %, RPI, RPL) for publishers or states."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-eb374fb0-ee64-43c3-8a0d-7b700e6df9a0 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Which lenders generated the most revenue for specific publishers?",
+      "question_info": {
+        "category": "Client-Level Performance",
+        "number": 1,
+        "question": "Which lenders generated the most revenue for specific publishers?",
+        "full_id": "Client-Level Performance_1"
+      },
+      "duration": 1.0592639446258545,
+      "request_timestamp": 1765580863.496997,
+      "component_timings": {
+        "total": 0.292,
+        "metadata_time": 0.289,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1207,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-03997778-61c4-4495-ad45-57474d08cac9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Which lenders generated the most revenue for specific publishers?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-03997778-61c4-4495-ad45-57474d08cac9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "For selected lenders, show revenue breakdown by loan purpose.",
+      "question_info": {
+        "category": "Client-Level Performance",
+        "number": 2,
+        "question": "For selected lenders, show revenue breakdown by loan purpose.",
+        "full_id": "Client-Level Performance_2"
+      },
+      "duration": 1.0594489574432373,
+      "request_timestamp": 1765580865.566061,
+      "component_timings": {
+        "total": 0.292,
+        "metadata_time": 0.289,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1203,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9fc714a7-fc5c-43d4-8c82-94cedbee1da0 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "For selected lenders, show revenue breakdown by loan purpose."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-9fc714a7-fc5c-43d4-8c82-94cedbee1da0 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "For selected lenders, break down revenue by publisher.",
+      "question_info": {
+        "category": "Client-Level Performance",
+        "number": 3,
+        "question": "For selected lenders, break down revenue by publisher.",
+        "full_id": "Client-Level Performance_3"
+      },
+      "duration": 1.0338497161865234,
+      "request_timestamp": 1765580867.6351302,
+      "component_timings": {
+        "total": 0.298,
+        "metadata_time": 0.295,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1196,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-ec0beb24-19e3-41d5-8043-39e1947eb2e9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "For selected lenders, break down revenue by publisher."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-ec0beb24-19e3-41d5-8043-39e1947eb2e9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What client types are available?",
+      "question_info": {
+        "category": "Client-Level Performance",
+        "number": 4,
+        "question": "What client types are available?",
+        "full_id": "Client-Level Performance_4"
+      },
+      "duration": 1.0076549053192139,
+      "request_timestamp": 1765580869.67629,
+      "component_timings": {
+        "total": 0.254,
+        "metadata_time": 0.252,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0020000000000000018
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1174,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-2e4a168e-0182-4b0a-b61e-bfad167dbd04 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What client types are available?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-2e4a168e-0182-4b0a-b61e-bfad167dbd04 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What are the different client groupings used?",
+      "question_info": {
+        "category": "Client-Level Performance",
+        "number": 5,
+        "question": "What are the different client groupings used?",
+        "full_id": "Client-Level Performance_5"
+      },
+      "duration": 1.0738911628723145,
+      "request_timestamp": 1765580871.6929889,
+      "component_timings": {
+        "total": 0.298,
+        "metadata_time": 0.295,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1187,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f62a5ed0-d0b3-447e-a311-bc16d35d9ed5 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What are the different client groupings used?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-f62a5ed0-d0b3-447e-a311-bc16d35d9ed5 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What dimensions are available in this data source?",
+      "question_info": {
+        "category": "Data Dictionary / Metadata Questions",
+        "number": 1,
+        "question": "What dimensions are available in this data source?",
+        "full_id": "Data Dictionary / Metadata Questions_1"
+      },
+      "duration": 1.0277469158172607,
+      "request_timestamp": 1765580873.7738261,
+      "component_timings": {
+        "total": 0.298,
+        "metadata_time": 0.295,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1192,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5a85a9cb-e904-4703-914d-ae679639a1c6 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What dimensions are available in this data source?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-5a85a9cb-e904-4703-914d-ae679639a1c6 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What measures exist in this data source?",
+      "question_info": {
+        "category": "Data Dictionary / Metadata Questions",
+        "number": 2,
+        "question": "What measures exist in this data source?",
+        "full_id": "Data Dictionary / Metadata Questions_2"
+      },
+      "duration": 0.9867219924926758,
+      "request_timestamp": 1765580875.811473,
+      "component_timings": {
+        "total": 0.287,
+        "metadata_time": 0.284,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1182,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-e934cc83-dd96-4fc2-98ab-5fe19662a881 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What measures exist in this data source?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-e934cc83-dd96-4fc2-98ab-5fe19662a881 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What is the database start date and end date?",
+      "question_info": {
+        "category": "Data Dictionary / Metadata Questions",
+        "number": 3,
+        "question": "What is the database start date and end date?",
+        "full_id": "Data Dictionary / Metadata Questions_3"
+      },
+      "duration": 0.9976370334625244,
+      "request_timestamp": 1765580877.807735,
+      "component_timings": {
+        "total": 0.304,
+        "metadata_time": 0.301,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1187,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-cb3cc747-1d42-4fed-b4b0-3e465254c79a is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What is the database start date and end date?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-cb3cc747-1d42-4fed-b4b0-3e465254c79a is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Don't apply true inquiry filters when calculating certain metrics.",
+      "question_info": {
+        "category": "Filtering / Data Logic Questions",
+        "number": 1,
+        "question": "Don't apply true inquiry filters when calculating certain metrics.",
+        "full_id": "Filtering / Data Logic Questions_1"
+      },
+      "duration": 1.5887870788574219,
+      "request_timestamp": 1765580879.810689,
+      "component_timings": {
+        "total": 0.278,
+        "metadata_time": 0.275,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1208,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a1c72664-46ed-4e42-b96a-3af9d5191645 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Don't apply true inquiry filters when calculating certain metrics."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a1c72664-46ed-4e42-b96a-3af9d5191645 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Why were certain publishers grouped together?",
+      "question_info": {
+        "category": "Filtering / Data Logic Questions",
+        "number": 2,
+        "question": "Why were certain publishers grouped together?",
+        "full_id": "Filtering / Data Logic Questions_2"
+      },
+      "duration": 1.0044360160827637,
+      "request_timestamp": 1765580882.409174,
+      "component_timings": {
+        "total": 0.278,
+        "metadata_time": 0.275,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1187,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-ab9693ca-acbf-47b7-b234-99ae45f16876 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Why were certain publishers grouped together?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-ab9693ca-acbf-47b7-b234-99ae45f16876 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What logic was used to group specific publisher accounts?",
+      "question_info": {
+        "category": "Filtering / Data Logic Questions",
+        "number": 3,
+        "question": "What logic was used to group specific publisher accounts?",
+        "full_id": "Filtering / Data Logic Questions_3"
+      },
+      "duration": 1.1406819820404053,
+      "request_timestamp": 1765580884.422914,
+      "component_timings": {
+        "total": 0.378,
+        "metadata_time": 0.375,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1199,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a0450f01-e98c-4ed1-a006-197bd92c6c35 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What logic was used to group specific publisher accounts?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-a0450f01-e98c-4ed1-a006-197bd92c6c35 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Why is the RPI or revenue inconsistent between two similar queries?",
+      "question_info": {
+        "category": "Filtering / Data Logic Questions",
+        "number": 4,
+        "question": "Why is the RPI or revenue inconsistent between two similar queries?",
+        "full_id": "Filtering / Data Logic Questions_4"
+      },
+      "duration": 1.049410104751587,
+      "request_timestamp": 1765580886.573,
+      "component_timings": {
+        "total": 0.378,
+        "metadata_time": 0.375,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1209,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-872b1d64-b361-4097-b386-7f19b9a1565f is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Why is the RPI or revenue inconsistent between two similar queries?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-872b1d64-b361-4097-b386-7f19b9a1565f is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "What is the CPI for Turndown for 2024 and 2025?",
+      "question_info": {
+        "category": "CPI, Conversion, and Cost Metrics",
+        "number": 1,
+        "question": "What is the CPI for Turndown for 2024 and 2025?",
+        "full_id": "CPI, Conversion, and Cost Metrics_1"
+      },
+      "duration": 0.9789519309997559,
+      "request_timestamp": 1765580888.629303,
+      "component_timings": {
+        "total": 0.277,
+        "metadata_time": 0.274,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1189,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-d0043a78-3379-48fb-abc4-b6ca1099d7f9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "What is the CPI for Turndown for 2024 and 2025?"
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-d0043a78-3379-48fb-abc4-b6ca1099d7f9 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Get form submit-rates for turndown/marketing for a given year.",
+      "question_info": {
+        "category": "CPI, Conversion, and Cost Metrics",
+        "number": 2,
+        "question": "Get form submit-rates for turndown/marketing for a given year.",
+        "full_id": "CPI, Conversion, and Cost Metrics_2"
+      },
+      "duration": 1.0370433330535889,
+      "request_timestamp": 1765580890.6199858,
+      "component_timings": {
+        "total": 0.277,
+        "metadata_time": 0.274,
+        "queryexec_time": 0.0,
+        "viz_time": 0.0,
+        "overhead": 0.0030000000000000027
+      },
+      "actual_timings_used": true,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1204,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-71cdfeb8-a58d-4e93-b561-e43bfa2a1f1b is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Get form submit-rates for turndown/marketing for a given year."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-71cdfeb8-a58d-4e93-b561-e43bfa2a1f1b is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    },
+    {
+      "success": true,
+      "question": "Show whether conversions explain a revenue drop for a given month.",
+      "question_info": {
+        "category": "CPI, Conversion, and Cost Metrics",
+        "number": 3,
+        "question": "Show whether conversions explain a revenue drop for a given month.",
+        "full_id": "CPI, Conversion, and Cost Metrics_3"
+      },
+      "duration": 1.1588730812072754,
+      "request_timestamp": 1765580892.663414,
+      "component_timings": {
+        "total": 1.1588730812072754,
+        "metadata_time": 0,
+        "queryexec_time": 0,
+        "viz_time": 0,
+        "overhead": 0
+      },
+      "actual_timings_used": false,
+      "row_count": 0,
+      "has_viz": false,
+      "has_error": true,
+      "has_query": true,
+      "response_size": 1208,
+      "response_data": {
+        "query": null,
+        "data": [],
+        "grounding_payload": {
+          "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-32b12051-b99b-4e15-97dc-5eae651ec6e1 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+          "question": "Show whether conversions explain a revenue drop for a given month."
+        },
+        "error": "Metadata grounding failed: An error occurred (AccessDeniedException) when calling the ConverseStream operation: User: arn:aws:sts::635442761850:assumed-role/QuinstreetAgentCoreRuntim-SupervisorAgentCoreRoleC9-El5Ltr3w2OJa/BedrockAgentCore-32b12051-b99b-4e15-97dc-5eae651ec6e1 is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-east-1::foundation-model/meta.llama4-scout-17b-instruct-v1:0 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action"
+      }
+    }
+  ]
+}

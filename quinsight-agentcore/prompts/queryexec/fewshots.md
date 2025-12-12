@@ -301,15 +301,16 @@ ORDER BY 1
 
 ## Key Patterns to Follow
 
-1. **Always use COALESCE**: Every aggregation must wrap the column in COALESCE
-2. **Always use NULLIF**: Every division must use NULLIF for denominator
-3. **Date handling**: Use `COALESCE(be_conversion_created_date, traffic_day)` for all date operations
-4. **Data-aware dates**: Use CTE with `MAX(date)` from data for relative date filters (not CURRENT_DATE)
-5. **Formulas**: Use exact formula expressions from grounding payload
-6. **Table names**: Use table name only, no schema prefix
-7. **Column aliases**: Simple names, no spaces, no quotes
-8. **Order**: Include ORDER BY for consistent results (especially for time series)
-9. **Limit**: Only include LIMIT when user asks for Top N queries (Top 5, Top 10, etc.)
+1. **Column names are CASE-SENSITIVE**: Use column names exactly as provided in grounding payload (e.g., `be_conversion_created_date` not `BE_CONVERSION_CREATED_DATE`)
+2. **Always use COALESCE**: Every aggregation must wrap the column in COALESCE
+3. **Always use NULLIF**: Every division must use NULLIF for denominator
+4. **Date handling**: Use `COALESCE(be_conversion_created_date, traffic_day)` for all date operations
+5. **Data-aware dates**: Use CTE with `MAX(date)` from data for relative date filters (not CURRENT_DATE)
+6. **Formulas**: Use exact formula expressions from grounding payload
+7. **Table names**: Use table name only, no schema prefix
+8. **Column aliases**: Simple names, no spaces, no quotes
+9. **Order**: Include ORDER BY for consistent results (especially for time series)
+10. **Limit**: Only include LIMIT when user asks for Top N queries (Top 5, Top 10, etc.)
    - For general queries, do NOT include LIMIT clause - return all data
    - For Top N queries, include LIMIT N matching user request
 
@@ -325,6 +326,12 @@ ORDER BY 1
 - Grounding payload has absolute date values: "2025-01-01"
 
 ## Common Mistakes to Avoid
+
+❌ **Don't change column name casing:**
+```sql
+WHERE BE_CONVERSION_CREATED_DATE >= ...  -- WRONG (changed casing)
+WHERE be_conversion_created_date >= ...  -- CORRECT (exact casing from grounding payload)
+```
 
 ❌ **Don't use CURRENT_DATE for relative dates:**
 ```sql

@@ -44,6 +44,12 @@ COALESCE(be_conversion_created_date, traffic_day) AS trx_Date
 - Include both `be_conversion_created_date` and `traffic_day` columns in FROM clause
 - Use `COALESCE(be_conversion_created_date, traffic_day)` in WHERE clause
 
+**Column Name Case Sensitivity (CRITICAL):**
+- Redshift column names are **CASE-SENSITIVE**
+- Always use column names **exactly as they appear** in the grounding payload's "Allowed Columns" list
+- Do NOT change casing (e.g., if grounding says `be_conversion_created_date`, use exactly `be_conversion_created_date`, not `be_conversion_Created_Date` or `BE_CONVERSION_CREATED_DATE`)
+- The grounding payload provides the exact column names from the database schema - use them precisely
+
 **Relative Date Filters (DATA-AWARE APPROACH):**
 
 **IMPORTANT:** For relative date filters (e.g., "last 3 months", "this month"), use a **data-aware** approach that finds the most recent date IN THE DATA rather than using CURRENT_DATE. This ensures queries match the available data.
@@ -261,6 +267,7 @@ Constraints:
 
 Before returning SQL, verify:
 - [ ] Uses only authorized tables and columns
+- [ ] Column names match **exactly** (case-sensitive) as provided in grounding payload
 - [ ] All aggregations use COALESCE
 - [ ] All divisions use NULLIF
 - [ ] Date handling uses trx_Date pattern

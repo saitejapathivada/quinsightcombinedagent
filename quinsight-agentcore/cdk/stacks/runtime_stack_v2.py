@@ -637,17 +637,50 @@ def handler(event, context):
         if models_config:
             all_priority_models.update(models_config.values())
         
-        # Build model ARNs for IAM permissions
-        model_arns = [
-            f"arn:aws:bedrock:{self.region}::foundation-model/{model_id}"
-            for model_id in all_priority_models
+        # Build model ARNs for IAM permissions (both foundation-model and inference-profile formats)
+        # Some models like Llama are accessed via inference profiles, not just foundation models
+        # Also need to handle model ID variations (e.g., us.meta.* vs meta.*) and multiple regions
+        # AWS Bedrock may route to different regions, so we need permissions for all common regions
+        model_arns = []
+        # Include all common AWS regions where Bedrock might route requests
+        # AWS Bedrock may route model requests to different regions, so we need permissions for all
+        regions_to_try = [
+            self.region,  # Primary stack region (us-west-2)
+            "us-east-1",  # Common default region
+            "us-east-2",  # Sometimes used for routing (found in error messages)
+            "us-west-1",  # West coast alternative
         ]
+        
+        for model_id in all_priority_models:
+            # Handle model ID variations (e.g., us.meta.llama4-* vs meta.llama4-*)
+            model_variants = [model_id]
+            if model_id.startswith("us.meta."):
+                # Also add variant without 'us.' prefix (AWS sometimes strips it)
+                model_variants.append(model_id.replace("us.meta.", "meta.", 1))
+            elif model_id.startswith("meta."):
+                # Also add variant with 'us.' prefix
+                model_variants.append(model_id.replace("meta.", "us.meta.", 1))
+            
+            for variant_model_id in model_variants:
+                for region in regions_to_try:
+                    # Foundation model ARN format
+                    model_arns.append(f"arn:aws:bedrock:{region}::foundation-model/{variant_model_id}")
+                    # Inference profile ARN format (needed for some models like Llama)
+                    model_arns.append(f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
+                    # Account-specific inference profile (sometimes needed)
+                    model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
         
         # Also include models from model_config.py if available (for backward compatibility)
         if MODELS_IMPORTED:
             try:
                 config_model_arns = get_model_arns(self.region)
                 model_arns.extend(config_model_arns)
+                # Also add inference-profile versions for config models
+                for arn in config_model_arns:
+                    if "foundation-model" in arn:
+                        model_id = arn.split("/")[-1]
+                        model_arns.append(f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
+                        model_arns.append(f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{model_id}")
             except Exception as e:
                 print(f"Warning: Could not get model ARNs from model_config: {e}")
         
