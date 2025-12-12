@@ -1,0 +1,43 @@
+{
+  "faq_table_name": "quinstreet_FAQ_V2",
+  "models": {
+    "supervisor": "google.gemma-3-4b-it",
+    "metadata": "qwen.qwen3-32b-v1:0",
+    "sql_generation": "qwen.qwen3-coder-30b-a3b-v1:0",
+    "sql_authorization": "qwen.qwen3-32b-v1:0",
+    "visualization": "google.gemma-3-4b-it"
+  },
+  "redshift": {
+    "host": "quinsight-dev.c6v5dx0r0cci.us-west-2.redshift.amazonaws.com",
+    "port": 5439,
+    "user": "quinsightuser",
+    "password": "Q3NiTSEkRlJhM2NRdVpOWUJJI1NCQ0RUb21UMXlWI3M=",
+    "password_encoded": true,
+    "database": "quinsight"
+  },
+  "vpc": {
+    "vpc_id": "vpc-0039ca92d8fdd101b",
+    "subnet_ids": [
+      "subnet-0f002ed2265303372",
+      "subnet-0d9f933331a9dcd9c"
+    ]
+  },
+  "azure_ad": {
+    "tenant_id": "31386ae4-e5c5-4956-80b9-3868597721b3",
+    "client_id": "ec74655d-1971-452d-972f-51c27a9c1d0c",
+    "enabled": true
+  },
+  "role_mappings": {
+    "Credit": [
+      "6f329466-245e-4413-aa43-74704bc7febe"
+    ],
+    "Personal Loans": [
+      "aaf1fb91-2ec7-486a-b1c9-7d87840c908b"
+    ]
+  },
+  "langfuse": {
+    "secret_key": "sk-lf-b0a6ca24-200b-4d6a-aa60-5823a4735e7c",
+    "public_key": "pk-lf-5d517429-7850-45d8-bfdf-a9b989d61fbb",
+    "base_url": "https://us.cloud.langfuse.com"
+  }
+}
