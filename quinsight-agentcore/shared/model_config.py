@@ -12,11 +12,11 @@ import os
 # =============================================================================
 
 MODELS = {
-    "supervisor": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "sql_generation": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "sql_authorization": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "metadata": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "visualization": "mistral.mistral-large-2407-v1:0",
+    "supervisor": "qwen.qwen3-32b-v1:0",
+    "sql_generation": "qwen.qwen3-32b-v1:0",
+    "sql_authorization": "qwen.qwen3-coder-30b-a3b-v1:0",
+    "metadata": "qwen.qwen3-32b-v1:0",
+    "visualization": "qwen.qwen3-32b-v1:0",
 }
 
 # Alternative models (for easy switching)

@@ -740,6 +740,10 @@ def _parse_agent_response(
             "audit_trail": audit_trail
         }
         
+        # Include error field if present (for FAILED or UNAUTHORIZED status)
+        if "error" in result:
+            output["error"] = result.get("error")
+        
         return json.dumps(output, default=str, indent=2)
         
     except Exception as e:

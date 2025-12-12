@@ -817,6 +817,7 @@ def visualization_agent_tool(
                     if claude_span:
                         claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
                         claude_span.update(
+                            output={
                                 "text_content_length": len(text_content),
                                 "response_type": type(raw_response).__name__,
                                 "duration_seconds": claude_duration

@@ -195,9 +195,9 @@ def get_lambda_client():
 @contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
     """
-    Safely create a Langfuse child span using the Langfuse SDK.
+    Safely create a Langfuse child span using the Langfuse SDK v3 span-based API.
     
-    Uses parent.start_span() to create a properly nested span.
+    Uses parent.start_span() for proper nesting.
     """
     if not parent_span or not hasattr(parent_span, 'start_span'):
         yield None
@@ -511,10 +511,10 @@ logger.info("Supervisor Agent initialization complete")
 @contextmanager
 def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str, session_id: Optional[str] = None):
     """
-    Context manager for Langfuse span creation using the Langfuse SDK.
+    Context manager for Langfuse span creation using the Langfuse SDK v3 span-based API.
     
     Creates a root span directly with the given name. This creates the trace automatically.
-    Simple approach: one span = one trace entry.
+    Uses start_span() with TraceContext for Langfuse SDK v3 compatibility.
     
     Args:
         trace_id: Trace ID (auto-generated if not provided)
@@ -545,7 +545,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             parent_observation_id=parent_obs_id
         )
         
-        # Create root span directly - this creates the trace automatically
+        # Create root span directly using span-based API - this creates the trace automatically
         span = langfuse_client.start_span(
             name=name,
             trace_context=trace_context,

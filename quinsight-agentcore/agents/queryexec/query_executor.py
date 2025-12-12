@@ -397,8 +397,9 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
         }
         
         # Add error field if execution failed (not authorization failure)
-        if status == "FAILED" and execution_error:
-            result_dict["error"] = execution_error
+        if status == "FAILED":
+            # Always include error message for FAILED status
+            result_dict["error"] = execution_error if execution_error else "Query execution failed with unknown error"
         elif status == "UNAUTHORIZED":
             # For unauthorized queries, use authorization_message as error
             result_dict["error"] = auth_message
