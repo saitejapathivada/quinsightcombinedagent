@@ -952,36 +952,18 @@ async def handler(payload: Dict[str, Any]):
                         # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
                         instructions_type = "default"
                         
-                        with _child_span(nonfaq_path_span, "Metadata Agent", span_type="tool") as metadata_tool_span:
-                            if metadata_tool_span:
-                                metadata_tool_span.update(
-                                    input={
-                                        "question": question[:200],
-                                        "question_length": len(question),
-                                        "instructions_type": instructions_type
-                                    }
-                                )
-                            
-                            # Pass parent span to tool so it can create child spans for flowchart
-                            grounding_payload_json = metadata_agent_tool(
-                                question,
-                                instructions_type=instructions_type,
-                                parent_span=metadata_tool_span
-                            )
-                            
-                            metadata_duration = time.time() - metadata_start
-                            logger.info(
-                                "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
-                                request_id, metadata_duration, len(grounding_payload_json)
-                            )
-                            
-                            if metadata_tool_span:
-                                metadata_tool_span.update(
-                                    output={
-                                        "payload_length": len(grounding_payload_json),
-                                        "duration_seconds": metadata_duration
-                                    }
-                                )
+                        # Call metadata agent tool (without parent_span to match working version)
+                        # The tool will handle its own internal tracing if needed
+                        grounding_payload_json = metadata_agent_tool(
+                            question,
+                            instructions_type=instructions_type
+                        )
+                        
+                        metadata_duration = time.time() - metadata_start
+                        logger.info(
+                            "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
+                            request_id, metadata_duration, len(grounding_payload_json)
+                        )
                     
                     # Parse grounding payload JSON response from metadata agent
                     # Grounding payload structure: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
@@ -1012,43 +994,23 @@ async def handler(payload: Dict[str, Any]):
                                         request_id, len(grounding_payload.get('tables', []))
                                     )
                                     
-                                    with _child_span(nonfaq_path_span, "SQL Generation Agent", span_type="tool") as queryexec_tool_span:
-                                        if queryexec_tool_span:
-                                            queryexec_tool_span.update(
-                                                input={
-                                                    "user_question": question[:200],
-                                                    "grounding_tables": len(grounding_payload.get('tables', [])),
-                                                    "grounding_columns": len(grounding_payload.get('columns', []))
-                                                }
-                                            )
-                                        
-                                        # Call QueryExec agent with grounding payload
-                                        # The QueryExec agent handles:
-                                        # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
-                                        # 2. SQL generation from natural language using Claude 3 Sonnet
-                                        # 3. Hybrid authorization (Python rules + LLM semantic validation)
-                                        # 4. Query execution via shared Lambda function on Redshift
-                                        # Grounding payload is passed as dict - tool handles all parsing/normalization internally
-                                        # Pass parent span to tool so it can create child spans for flowchart
-                                        query_exec_result_json = query_exec_agent_tool(
-                                            user_question=question,
-                                            grounding=grounding_payload,  # Pass as dict - tool handles normalization internally
-                                            parent_span=queryexec_tool_span
-                                        )
-                                        
-                                        query_exec_duration = time.time() - query_exec_start
-                                        logger.info(
-                                            "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
-                                            request_id, query_exec_duration, len(query_exec_result_json)
-                                        )
-                                        
-                                        if queryexec_tool_span:
-                                            queryexec_tool_span.update(
-                                                output={
-                                                    "response_length": len(query_exec_result_json),
-                                                    "duration_seconds": query_exec_duration
-                                                }
-                                            )
+                                    # Call QueryExec agent with grounding payload
+                                    # The QueryExec agent handles:
+                                    # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
+                                    # 2. SQL generation from natural language using Claude 3 Sonnet
+                                    # 3. Hybrid authorization (Python rules + LLM semantic validation)
+                                    # 4. Query execution via shared Lambda function on Redshift
+                                    # Grounding payload is passed as dict - tool handles all parsing/normalization internally
+                                    query_exec_result_json = query_exec_agent_tool(
+                                        user_question=question,
+                                        grounding=grounding_payload  # Pass as dict - tool handles normalization internally
+                                    )
+                                    
+                                    query_exec_duration = time.time() - query_exec_start
+                                    logger.info(
+                                        "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
+                                        request_id, query_exec_duration, len(query_exec_result_json)
+                                    )
                                     
                                     # Parse QueryExec agent response JSON
                                     # Response structure: {user_question, query, status, authorized, rows_returned, columns, data, visualization_data, ...}

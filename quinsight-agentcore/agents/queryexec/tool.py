@@ -831,8 +831,8 @@ def query_exec_agent_tool(
         ValueError: If required parameters are missing
     """
     
-    # Use parent span from supervisor to create child spans for detailed flowchart
-    obs = parent_span  # Parent span created by supervisor
+    # Use parent span from supervisor to create child spans for detailed flowchart (optional)
+    obs = parent_span if parent_span else None
     
     try:
         # Step 1: Validate inputs

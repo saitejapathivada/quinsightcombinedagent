@@ -664,8 +664,8 @@ def metadata_agent_tool(
         It is called directly by the Supervisor Agent in the non-FAQ path.
     """
     
-    # Use parent span from supervisor to create child spans for detailed flowchart
-    obs = parent_span  # Parent span created by supervisor
+    # Use parent span from supervisor to create child spans for detailed flowchart (optional)
+    obs = parent_span if parent_span else None
     
     try:
         # Step 1: Validate inputs
@@ -679,21 +679,25 @@ def metadata_agent_tool(
             raise ValueError("question must be a string")
         
         # Step 2: metadata_load_instructions - load from DynamoDB
-        with _child_span(obs, "metadata_load_instructions", span_type="event") as load_span:
-            if load_span:
-                load_span.update(input={"instructions_type": instructions_type})
-            
-            # Load instructions from DynamoDB (will cache)
+        # Only use context manager if parent_span is provided
+        if obs:
+            with _child_span(obs, "metadata_load_instructions", span_type="event") as load_span:
+                if load_span:
+                    load_span.update(input={"instructions_type": instructions_type})
+                
+                # Load instructions from DynamoDB (will cache)
+                db_instructions = _load_metadata_instructions(instructions_type)
+                
+                if load_span:
+                    load_span.update(
+                        output={
+                            "instructions_length": len(db_instructions) if db_instructions else 0,
+                            "cached": instructions_type in _metadata_instructions_cache if _metadata_instructions_cache else False
+                        }
+                    )
+        else:
+            # No parent span - just load instructions
             db_instructions = _load_metadata_instructions(instructions_type)
-            
-            if load_span:
-                load_span.update(
-                    output={
-                        "instructions_length": len(db_instructions) if db_instructions else 0,
-                        "cached": instructions_type in _instructions_cache if '_instructions_cache' in globals() else False,
-                        "found": bool(db_instructions)
-                    }
-                )
         
         # If instructions not found, return error payload
         if not db_instructions:
@@ -704,49 +708,41 @@ def metadata_agent_tool(
             }
             return json.dumps(error_payload, default=str, indent=2)
         
-        # Step 3: metadata_prepare_payload - prepare agent message
-        with _child_span(obs, "metadata_prepare_payload", span_type="event") as prepare_span:
-            # Get or create the metadata agent (will reload if instructions changed)
+        # Step 3: metadata_get_agent - get or create agent (within executing span)
+        if obs:
+            with _child_span(obs, "metadata_get_agent", span_type="event") as agent_span:
+                if agent_span:
+                    agent_span.update(input={"instructions_type": instructions_type})
+                
+                # Get or create the metadata agent (will reload if instructions changed)
+                agent = _create_metadata_agent(instructions_type)
+                
+                if agent_span:
+                    agent_span.update(output={"agent_created": agent is not None})
+        else:
+            # No parent span - just get agent
             agent = _create_metadata_agent(instructions_type)
-            
-            # Build message for agent
-            enhanced_message = f"""Convert the following natural language question into a structured grounding payload.
+        
+        # Step 4: metadata_invoke_agent - invoke agent with question (within executing span)
+        if obs:
+            with _child_span(obs, "metadata_invoke_agent", span_type="generation") as claude_span:
+                if claude_span:
+                    claude_span.update(
+                        input={
+                            "question": question[:200],
+                            "question_length": len(question),
+                            "instructions_type": instructions_type
+                        }
+                    )
+                
+                # Build message for agent
+                enhanced_message = f"""Convert the following natural language question into a structured grounding payload.
 
 Question: {question}
 
 Extract all required information and return ONLY valid JSON matching the grounding payload structure. Use relative date objects for relative dates (e.g., "last month" → {{"relative": "last", "unit": "month", "count": 1}}), NOT hardcoded dates. Include ALL columns needed for business logic. Include order_by, limit, and having when user intent requires them.
 
 Return ONLY valid JSON - no explanations or text outside the JSON."""
-            
-            if prepare_span:
-                prepare_span.update(
-                    input={
-                        "question_length": len(question),
-                        "instructions_length": len(db_instructions) if db_instructions else 0
-                    },
-                    output={
-                        "message_length": len(enhanced_message),
-                        "message_preview": enhanced_message[:300]
-                    }
-                )
-        
-        # Step 4: metadata_agent_executing - invoke agent
-        with _child_span(
-            obs, 
-            "metadata_agent_executing", 
-            span_type="chain",
-            input={
-                "question": question,
-                "instructions_type": instructions_type,
-                "question_length": len(question)
-            }
-        ) as executing_span:
-            # Step 4a: Claude Generation - Grounding Payload
-            with _child_span(executing_span, "Claude Generation - Grounding Payload", span_type="generation") as claude_span:
-                logger.info("Invoking metadata agent with question (length=%d)", len(question))
-                
-                if claude_span:
-                    claude_span.update(input={"message_length": len(enhanced_message)})
                 
                 claude_start = time.time()
                 response = agent(enhanced_message)
@@ -763,40 +759,45 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                             "duration_seconds": claude_duration
                         }
                     )
+        else:
+            # No parent span - just invoke agent
+            enhanced_message = f"""Convert the following natural language question into a structured grounding payload.
+
+Question: {question}
+
+Extract all required information and return ONLY valid JSON matching the grounding payload structure. Use relative date objects for relative dates (e.g., "last month" → {{"relative": "last", "unit": "month", "count": 1}}), NOT hardcoded dates. Include ALL columns needed for business logic. Include order_by, limit, and having when user intent requires them.
+
+Return ONLY valid JSON - no explanations or text outside the JSON."""
             
-            # Step 5: metadata_parse_response - parse grounding payload (within executing span)
-            with _child_span(executing_span, "metadata_parse_response", span_type="event") as parse_span:
-                if parse_span:
-                    parse_span.update(input={"response_length": len(str(response))})
-                
+            response = agent(enhanced_message)
+            logger.info(f"Agent response type: {type(response)}")
+        
+        # Step 5: metadata_parse_response - parse grounding payload
+        if obs:
+            with _child_span(obs, "metadata_parse_response", span_type="event") as parse_span:
                 # Parse and format the response
                 result = _parse_agent_response(response)
                 
-                # Ensure question is included in payload
-                try:
-                    parsed_result = json.loads(result)
-                    if "question" not in parsed_result or not parsed_result["question"]:
-                        parsed_result["question"] = question
-                        result = json.dumps(parsed_result, default=str, indent=2)
-                    
-                    if parse_span:
-                        parse_span.update(
-                            output={
-                                "payload_tables": len(parsed_result.get("tables", [])),
-                                "payload_columns": len(parsed_result.get("columns", [])),
-                                "has_error": "error" in parsed_result
-                            }
-                        )
-                    
-                    # Update executing span with full output payload
-                    if executing_span:
-                        executing_span.update(output=parsed_result)
-                except json.JSONDecodeError:
-                    # If result is not valid JSON, it's already an error payload
-                    if parse_span:
-                        parse_span.update(output={"parse_error": "Invalid JSON"})
-                    if executing_span:
-                        executing_span.update(output={"result": result})
+                if parse_span:
+                    parse_span.update(
+                        output={
+                            "result_length": len(result),
+                            "parsed_successfully": True
+                        }
+                    )
+        else:
+            # No parent span - just parse response
+            result = _parse_agent_response(response)
+        
+        # Ensure question is included in payload
+        try:
+            parsed_result = json.loads(result)
+            if "question" not in parsed_result or not parsed_result["question"]:
+                parsed_result["question"] = question
+                result = json.dumps(parsed_result, default=str, indent=2)
+        except json.JSONDecodeError:
+            # If result is not valid JSON, it's already an error payload
+            pass
         
         logger.info("Metadata grounding complete")
         return result

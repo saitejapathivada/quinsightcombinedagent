@@ -38,7 +38,10 @@ from aws_cdk import (
 from constructs import Construct
 
 # Add parent directory to path to import model config
-sys.path.insert(0, str(Path(__file__).parent.parent))
+# Path resolution: __file__ is at cdk/stacks/runtime_stack_v2.py
+# We need to go up to quinsight-agentcore/ to access shared/
+project_root = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(project_root))
 try:
     from shared.model_config import (
         get_supervisor_model,
@@ -49,9 +52,11 @@ try:
         get_model_arns
     )
     MODELS_IMPORTED = True
-except ImportError:
+    print(f"✅ Successfully imported model config from {project_root}/shared/model_config.py")
+except ImportError as e:
     MODELS_IMPORTED = False
-    print("Warning: Could not import model config, using fallback configuration")
+    print(f"⚠️  Warning: Could not import model config from {project_root}/shared/model_config.py: {e}")
+    print("   Using fallback configuration")
 
 
 class AgentCoreRuntimeStackV2(Stack):
@@ -776,15 +781,27 @@ def handler(event, context):
                 sql_authorization_model = get_sql_authorization_model()
                 metadata_model = get_metadata_model()
                 visualization_model = get_visualization_model()
-                print("Using model IDs from model_config.py (fallback)")
+                print("Using model IDs from model_config.py:")
+                print(f"  Supervisor: {supervisor_model}")
+                print(f"  SQL Generation: {sql_generation_model}")
+                print(f"  SQL Authorization: {sql_authorization_model}")
+                print(f"  Metadata: {metadata_model}")
+                print(f"  Visualization: {visualization_model}")
             else:
-                # Final fallback to hardcoded defaults
-                supervisor_model = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-                sql_generation_model = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-                sql_authorization_model = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-                metadata_model = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-                visualization_model = "mistral.mistral-large-2407-v1:0"
-                print("Using hardcoded default model IDs (fallback)")
+                # Final fallback to hardcoded defaults (matching model_config.py)
+                # These should match the MODELS dict in shared/model_config.py
+                supervisor_model = "qwen.qwen3-32b-v1:0"
+                sql_generation_model = "qwen.qwen3-32b-v1:0"
+                sql_authorization_model = "qwen.qwen3-coder-30b-a3b-v1:0"
+                metadata_model = "qwen.qwen3-32b-v1:0"
+                visualization_model = "qwen.qwen3-32b-v1:0"
+                print("⚠️  Warning: Using hardcoded default model IDs (model_config.py import failed)")
+                print("   These defaults match model_config.py MODELS dict:")
+                print(f"     Supervisor: {supervisor_model}")
+                print(f"     SQL Generation: {sql_generation_model}")
+                print(f"     SQL Authorization: {sql_authorization_model}")
+                print(f"     Metadata: {metadata_model}")
+                print(f"     Visualization: {visualization_model}")
         
         runtime_props["environment_variables"] = {
             "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
