@@ -52,6 +52,7 @@ from contextlib import contextmanager
 logger = logging.getLogger(__name__)
 
 
+@contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
     """
     Safely create a Langfuse child span so we can build a hierarchy even if

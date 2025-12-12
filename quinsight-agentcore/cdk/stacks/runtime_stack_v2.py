@@ -178,22 +178,32 @@ class AgentCoreRuntimeStackV2(Stack):
             memory_limit=512,
         )
         
-        # Compute a hash from the source directory mtime to detect changes
+        # Compute a hash from the source directory content to detect changes
+        # Uses file content (not mtime) for reliable change detection
         import hashlib
         
         def compute_source_hash(directory: str) -> str:
-            """Compute hash of directory based on file modification times"""
+            """Compute hash of directory based on file content for reliable change detection."""
             hash_md5 = hashlib.md5()
             for root, _, files in os.walk(directory):
-                if any(x in root for x in ['cdk', '.git', 'venv', '__pycache__', 'node_modules', 'cdk.out']):
+                # Skip build artifacts and dependencies
+                if any(x in root for x in ['cdk', '.git', 'venv', '__pycache__', 'node_modules', 'cdk.out', '.pytest_cache']):
                     continue
                 for file in sorted(files):
+                    # Include all relevant source files
                     if file.endswith(('.py', '.md', '.txt', '.yaml', '.yml', '.json')):
                         filepath = os.path.join(root, file)
                         try:
-                            mtime = str(os.path.getmtime(filepath))
-                            hash_md5.update(f"{file}:{mtime}".encode())
-                        except:
+                            # Hash file content for reliable change detection
+                            # This ensures model_config.py changes always trigger rebuilds
+                            with open(filepath, 'rb') as f:
+                                file_content = f.read()
+                                # Include relative path and content in hash
+                                rel_path = os.path.relpath(filepath, directory)
+                                hash_md5.update(f"{rel_path}:".encode())
+                                hash_md5.update(file_content)
+                        except (IOError, OSError):
+                            # Skip files that can't be read (permissions, etc.)
                             pass
             return hash_md5.hexdigest()[:16]
         
