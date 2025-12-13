@@ -277,6 +277,41 @@ def _record_reasoning_step(
                 logger.warning("Failed to update reasoning span %s: %s", name, err)
 
 
+def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]:
+    """
+    Creates standardized pipeline progress events for streaming responses.
+    
+    Args:
+        stage: Pipeline stage name (router, guardrails, metadata, sql, execution, results)
+        status: Stage status (pending, in_progress, completed, error)
+        **kwargs: Optional fields to include:
+            - message: Human-readable message
+            - query: Generated SQL query (for sql stage)
+            - rows: Number of rows returned (for execution stage)
+            - error: Error message (for error status)
+    
+    Returns:
+        Dictionary with pipeline progress event structure
+    """
+    event = {
+        "type": "pipeline_progress",
+        "stage": stage,
+        "status": status
+    }
+    
+    # Add optional fields
+    if "message" in kwargs:
+        event["message"] = kwargs["message"]
+    if "query" in kwargs:
+        event["query"] = kwargs["query"]
+    if "rows" in kwargs:
+        event["rows"] = kwargs["rows"]
+    if "error" in kwargs:
+        event["error"] = kwargs["error"]
+    
+    return event
+
+
 @tool
 def fetch_faq_data(question_id: str) -> Dict[str, Any]:
     """
@@ -705,6 +740,34 @@ async def handler(payload: Dict[str, Any]):
         
         logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}, session_id={session_id}")
         
+        # Stage 1: Router - Routing decision
+        routing_decision = None
+        if question_id:
+            routing_decision = "FAQ path"
+        elif question:
+            routing_decision = "Non-FAQ path"
+        else:
+            routing_decision = "error"
+        
+        yield _emit_pipeline_progress("router", "completed", message=f"Request routed to {routing_decision}")
+        
+        # Stage 2: Guardrails - Request validation
+        if not question_id and not question:
+            # Validation failed - missing required parameters
+            yield _emit_pipeline_progress("guardrails", "error", error="Either question_id or question must be provided")
+            result = {
+                "query": None,
+                "data": [],
+                "error": "Either question_id or question must be provided"
+            }
+            total_duration = time.time() - request_start
+            logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
+            logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
+            yield result
+            return
+        
+        yield _emit_pipeline_progress("guardrails", "completed", message="Request validated successfully")
+        
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
         if question_id:
@@ -760,16 +823,20 @@ async def handler(payload: Dict[str, Any]):
                 
                 # Check for errors in FAQ Lambda response
                 if "error" in faq_result:
+                    # Execution stage error
+                    yield _emit_pipeline_progress("execution", "error", error=faq_result["error"])
                     total_time = time.time() - request_start
                     logger.error(
                         "[PERF] FAQ processing failed - id=%s, faq_lambda_time=%.3fs, total_time=%.3fs, error=%s",
                         request_id, faq_time, total_time, faq_result['error']
                     )
                     result = {
+                        "type": "final_response",
                         "query": None,
                         "data": [],
                         "error": faq_result["error"]
                     }
+                    yield result
                 else:
                     # Extract SQL query and results from FAQ Lambda response
                     sql_query = faq_result.get("sql_query", "")
@@ -781,9 +848,20 @@ async def handler(payload: Dict[str, Any]):
                         request_id, row_count, query_length, faq_time
                     )
                     
+                    # Stage 3: Metadata - Schema discovered automatically when FAQ SQL is received
+                    yield _emit_pipeline_progress("metadata", "completed", message=f"Schema discovered from FAQ SQL query")
+                    
+                    # Stage 4: SQL - SQL query received from FAQ (pre-configured)
+                    yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="Pre-configured SQL query retrieved from FAQ")
+                    
+                    # Stage 5: Execution - Query executed successfully
+                    yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
+                    
                     # Step 2b: Generate visualization if we have data and visualization tool is available
                     # Visualization agent generates Recharts-compatible charts, KPIs, and insights
                     if results and visualization_agent_tool:
+                        # Stage 6: Results - Start visualization generation
+                        yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
                         try:
                             viz_start = time.time()
                             logger.info("[PERF] FAQ path - Generating visualization - id=%s, rows=%d", request_id, row_count)
@@ -850,27 +928,40 @@ async def handler(payload: Dict[str, Any]):
                                     viz_metadata.setdefault("total_rows", row_count)
                                     viz_metadata.setdefault("visualization_rows", len(results))
                                 
+                                # Stage 6: Results - Visualization generation completed
+                                yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully")
+                                
                                 # Build final response
-                                # Client receives: {query, data, visualization}
+                                # Client receives: {type, query, data, visualization}
                                 result = {
+                                    "type": "final_response",
                                     "query": viz_response.get("query", sql_query),
                                     "data": results,
                                     "visualization": viz_obj
                                 }
+                                yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
                                 logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                # Results stage error - visualization parsing failed
+                                yield _emit_pipeline_progress("results", "error", error=f"Failed to parse visualization response: {str(e)}")
                                 # Fallback to basic response
                                 result = {
+                                    "type": "final_response",
                                     "query": sql_query,
                                     "data": results
                                 }
+                                yield result
                         except Exception as e:
                             logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
+                            # Results stage error - visualization generation failed
+                            yield _emit_pipeline_progress("results", "error", error=f"Visualization generation failed: {str(e)}")
                             # Fallback to basic response without visualization
                             result = {
+                                "type": "final_response",
                                 "query": sql_query,
                                 "data": results
                             }
+                            yield result
                     else:
                         # No data or visualization tool not available - return basic response
                         if not results:
@@ -878,22 +969,33 @@ async def handler(payload: Dict[str, Any]):
                         if not visualization_agent_tool:
                             logger.warning(f"Visualization tool not available: id={request_id}")
                         
+                        # Stage 6: Results - Skipped (no data or tool unavailable)
+                        yield _emit_pipeline_progress("results", "completed", message="Visualization skipped - no data or tool unavailable")
+                        
                         result = {
+                            "type": "final_response",
                             "query": sql_query,
                             "data": results
                         }
+                        yield result
             
-                # Return as dict (BedrockAgentCoreApp will handle JSON encoding)
-                response_size = len(json.dumps(result))
-                total_duration = time.time() - request_start
-                logger.info(
-                    "[PERF] FAQ path complete - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
-                    "viz_time=%.3fs, response_size=%d bytes",
-                    request_id, total_duration, faq_time, 
-                    viz_duration if 'viz_duration' in locals() else 0, response_size
-                )
-                
-                yield result
+                # Note: All result paths now yield immediately after building result
+                # This final section should only be reached if no result was yielded yet
+                # (which shouldn't happen in normal flow, but kept as safety net)
+                if 'result' in locals() and result:
+                    # Return as dict (BedrockAgentCoreApp will handle JSON encoding)
+                    response_size = len(json.dumps(result))
+                    total_duration = time.time() - request_start
+                    logger.info(
+                        "[PERF] FAQ path complete - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
+                        "viz_time=%.3fs, response_size=%d bytes",
+                        request_id, total_duration, faq_time, 
+                        viz_duration if 'viz_duration' in locals() else 0, response_size
+                    )
+                    # Ensure result has type field if not already present
+                    if "type" not in result:
+                        result["type"] = "final_response"
+                    yield result
             
         elif question:
             # Non-FAQ Path - Natural language query with complete execution flow
@@ -931,7 +1033,10 @@ async def handler(payload: Dict[str, Any]):
                         # Metadata agent is required for non-FAQ path to convert NL question to grounding payload
                         if not metadata_agent_tool:
                             logger.error(f"Metadata agent tool not available: id={request_id}")
+                            # Metadata stage error - tool not available
+                            yield _emit_pipeline_progress("metadata", "error", error="Metadata agent tool not available")
                             result = {
+                                "type": "final_response",
                                 "query": None,
                                 "data": [],
                                 "grounding_payload": None,
@@ -945,6 +1050,10 @@ async def handler(payload: Dict[str, Any]):
                         # Step 2b: Call metadata agent to convert natural language question to grounding payload
                         # The metadata agent analyzes the question and discovers relevant tables/columns from schema
                         # It loads metadata instructions from DynamoDB and combines with system prompt
+                        
+                        # Stage 3: Metadata - Start grounding payload generation
+                        yield _emit_pipeline_progress("metadata", "in_progress", message="Analyzing question and discovering schema")
+                        
                         metadata_start = time.time()
                         logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
                         
@@ -973,20 +1082,31 @@ async def handler(payload: Dict[str, Any]):
                         # Check for errors in metadata agent response
                         # Metadata agent may return error if instructions not found or parsing fails
                         if "error" in grounding_payload:
-                            logger.error(f"Metadata agent returned error: id={request_id}, error={grounding_payload['error']}")
+                            # Metadata stage error
+                            yield _emit_pipeline_progress("metadata", "error", error=grounding_payload.get("error", "Unknown error from metadata agent"))
                             result = {
+                                "type": "final_response",
                                 "query": None,
                                 "data": [],
                                 "grounding_payload": grounding_payload,
                                 "error": grounding_payload.get("error", "Unknown error from metadata agent")
                             }
+                            yield result
                         else:
+                            # Stage 3: Metadata - Grounding payload generated successfully
+                            tables_count = len(grounding_payload.get('tables', []))
+                            columns_count = len(grounding_payload.get('columns', []))
+                            yield _emit_pipeline_progress("metadata", "completed", message=f"Schema discovered: {tables_count} table(s), {columns_count} column(s)")
+                            
                             # Grounding payload generated successfully - proceed to QueryExec agent
-                            logger.info(f"Grounding payload generated successfully: id={request_id}, tables={len(grounding_payload.get('tables', []))}, columns={len(grounding_payload.get('columns', []))}")
+                            logger.info(f"Grounding payload generated successfully: id={request_id}, tables={tables_count}, columns={columns_count}")
                             
                             # Step 2c: Call QueryExec agent with grounding payload for SQL generation and execution
                             # QueryExec agent normalizes the grounding payload, generates SQL, validates, and executes
                             if query_exec_agent_tool:
+                                # Stage 4: SQL - Start SQL generation
+                                yield _emit_pipeline_progress("sql", "in_progress", message="Generating SQL query from grounding payload")
+                                
                                 try:
                                     query_exec_start = time.time()
                                     logger.info(
@@ -1020,33 +1140,56 @@ async def handler(payload: Dict[str, Any]):
                                         # Check query execution status
                                         # Status can be: SUCCESS, UNAUTHORIZED, FAILED, ERROR
                                         status = query_exec_result.get("status", "UNKNOWN")
+                                        
+                                        # Extract SQL query (may be None if generation failed)
+                                        sql_query = query_exec_result.get("query", "")
+                                        
                                         if status != "SUCCESS":
                                             # Query execution failed or was unauthorized
                                             # Extract error message: prefer error field, fallback to authorization_message only for UNAUTHORIZED
                                             if status == "UNAUTHORIZED":
                                                 # For unauthorized queries, use authorization_message
                                                 error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query not authorized")
+                                                # SQL was generated but not authorized
+                                                if sql_query:
+                                                    yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="SQL generated")
+                                                yield _emit_pipeline_progress("execution", "error", error=error_msg)
                                             else:
                                                 # For execution failures, use error field (should be present)
                                                 error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query execution failed")
+                                                # SQL may or may not have been generated
+                                                if sql_query:
+                                                    yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="SQL generated")
+                                                    yield _emit_pipeline_progress("execution", "error", error=error_msg)
+                                                else:
+                                                    # SQL generation failed
+                                                    yield _emit_pipeline_progress("sql", "error", error=error_msg)
                                             
                                             logger.error(f"QueryExec agent returned error: id={request_id}, status={status}, error={error_msg}")
                                             result = {
-                                                "query": query_exec_result.get("query"),
+                                                "type": "final_response",
+                                                "query": sql_query,
                                                 "data": [],
                                                 "grounding_payload": grounding_payload,
                                                 "error": error_msg,
                                                 "status": status
                                             }
+                                            yield result
                                         else:
                                             # QueryExec succeeded - extract SQL query and results
                                             sql_query = query_exec_result.get("query", "")
+                                            
+                                            # Stage 4: SQL - SQL generated successfully
+                                            yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="SQL query generated successfully")
                                             
                                             # Extract complete data arrays for visualization and response
                                             full_data = query_exec_result.get("data", [])
                                             visualization_data = query_exec_result.get("visualization_data", full_data)
                                             columns = query_exec_result.get("columns", [])
                                             row_count = len(full_data)
+                                            
+                                            # Stage 5: Execution - Query executed successfully
+                                            yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
                                             
                                             logger.info(
                                                 "[PERF] QueryExec succeeded - id=%s, rows=%d, query_length=%d, viz_data_rows=%d",
@@ -1057,6 +1200,9 @@ async def handler(payload: Dict[str, Any]):
                                             # Viz agent generates Recharts-compatible charts, KPIs, and insights
                                             # Only proceed if we have data and visualization tool is available
                                             if visualization_agent_tool and visualization_data:
+                                                # Stage 6: Results - Start visualization generation
+                                                yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
+                                                
                                                 try:
                                                     viz_start = time.time()
                                                     logger.info(
@@ -1126,28 +1272,41 @@ async def handler(payload: Dict[str, Any]):
                                                             viz_metadata.setdefault("total_rows", row_count)
                                                             viz_metadata.setdefault("visualization_rows", len(visualization_data))
                                                         
+                                                        # Stage 6: Results - Visualization generation completed
+                                                        yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully")
+                                                        
                                                         # Build final response with complete data
                                                         result = {
+                                                            "type": "final_response",
                                                             "query": viz_response.get("query", sql_query),
                                                             "data": full_data,
                                                             "visualization": viz_obj
                                                         }
+                                                        yield result
                                                             
                                                     except (json.JSONDecodeError, ValueError, TypeError) as e:
                                                         logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                                        # Results stage error - visualization parsing failed
+                                                        yield _emit_pipeline_progress("results", "error", error=f"Failed to parse visualization response: {str(e)}")
                                                         # Fallback to basic response without visualization
                                                         result = {
+                                                            "type": "final_response",
                                                             "query": sql_query,
                                                             "data": full_data  # Use full data in fallback response
                                                         }
+                                                        yield result
                                                         
                                                 except Exception as e:
                                                     logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
+                                                    # Results stage error - visualization generation failed
+                                                    yield _emit_pipeline_progress("results", "error", error=f"Visualization generation failed: {str(e)}")
                                                     # Fallback to basic response without visualization
                                                     result = {
+                                                        "type": "final_response",
                                                         "query": sql_query,
                                                         "data": full_data  # Use full data in fallback response
                                                     }
+                                                    yield result
                                             else:
                                                 # No data or visualization tool not available - return query results only
                                                 if not full_data:
@@ -1155,79 +1314,115 @@ async def handler(payload: Dict[str, Any]):
                                                 if not visualization_agent_tool:
                                                     logger.warning(f"Visualization tool not available: id={request_id}")
                                                 
+                                                # Stage 6: Results - Skipped (no data or tool unavailable)
+                                                yield _emit_pipeline_progress("results", "completed", message="Visualization skipped - no data or tool unavailable")
+                                                
                                                 result = {
+                                                    "type": "final_response",
                                                     "query": sql_query,
                                                     "data": full_data,  # Use full data in response
                                                     "columns": columns
                                                 }
+                                                yield result
                                     
                                     except json.JSONDecodeError as e:
                                         logger.error(f"Failed to parse QueryExec response JSON: id={request_id}, error={str(e)}")
+                                        # SQL stage error - failed to parse QueryExec response
+                                        yield _emit_pipeline_progress("sql", "error", error=f"Failed to parse QueryExec response: {str(e)}")
                                         result = {
+                                            "type": "final_response",
                                             "query": None,
                                             "data": [],
                                             "grounding_payload": grounding_payload,
                                             "error": f"Failed to parse QueryExec response: {str(e)}",
                                             "raw_response": query_exec_result_json
                                         }
+                                        yield result
                                 
                                 except Exception as e:
                                     # QueryExec agent invocation failed (exception during tool call)
                                     # Fallback: return grounding payload only for backward compatibility
                                     # This matches Harsha's original behavior where only grounding payload was returned
                                     logger.error(f"QueryExec agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
+                                    # SQL stage error - QueryExec agent invocation failed
+                                    yield _emit_pipeline_progress("sql", "error", error=f"QueryExec agent invocation failed: {str(e)}")
                                     result = {
+                                        "type": "final_response",
                                         "query": None,
                                         "data": [],
                                         "grounding_payload": grounding_payload,
                                         "message": "Grounding payload generated successfully. Query execution failed - returning grounding payload only.",
                                         "error": f"QueryExec agent failed: {str(e)}"
                                     }
+                                    yield result
                             else:
                                 # QueryExec agent tool not available (not imported or failed to initialize)
                                 # Fallback: return grounding payload only (Harsha's original behavior)
                                 # This allows the system to work in degraded mode where only metadata grounding is available
                                 logger.warning(f"QueryExec agent tool not available: id={request_id}, returning grounding payload only")
+                                # SQL stage - tool not available, skip SQL generation
+                                yield _emit_pipeline_progress("sql", "completed", message="QueryExec agent tool not available - returning grounding payload only")
                                 result = {
+                                    "type": "final_response",
                                     "query": None,
                                     "data": [],
                                     "grounding_payload": grounding_payload,
                                     "message": "Grounding payload generated successfully. Query execution will be handled separately."
                                 }
+                                yield result
                     
                     except json.JSONDecodeError as e:
                         logger.error(f"Failed to parse grounding payload JSON: id={request_id}, error={str(e)}")
+                        # Metadata stage error - failed to parse grounding payload JSON
+                        yield _emit_pipeline_progress("metadata", "error", error=f"Failed to parse grounding payload: {str(e)}")
                         result = {
+                            "type": "final_response",
                             "query": None,
                             "data": [],
                             "grounding_payload": None,
                             "error": f"Failed to parse grounding payload: {str(e)}",
                             "raw_payload": grounding_payload_json
                         }
+                        yield result
+                        return
                         
                 except Exception as e:
                     logger.error(f"Metadata agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
+                    # Metadata stage error - agent invocation failed
+                    yield _emit_pipeline_progress("metadata", "error", error=f"Metadata agent invocation failed: {str(e)}")
                     result = {
+                        "type": "final_response",
                         "query": None,
                         "data": [],
                         "grounding_payload": None,
                         "error": f"Metadata agent failed: {str(e)}"
                     }
-            
-                total_duration = time.time() - request_start
-                # Calculate component times for logging
-                viz_time = viz_duration if 'viz_duration' in locals() else 0
-                logger.info(
-                    "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, "
-                    "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs",
-                    request_id, total_duration, metadata_duration, 
-                    query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
-                )
+                    yield result
+                    return
                 
-                yield result
+                # Note: All result paths now yield immediately after building result
+                # This final section should only be reached if no result was yielded yet
+                # (which shouldn't happen in normal flow, but kept as safety net)
+                if 'result' in locals() and result:
+                    total_duration = time.time() - request_start
+                    # Calculate component times for logging
+                    viz_time = viz_duration if 'viz_duration' in locals() else 0
+                    logger.info(
+                        "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, "
+                        "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs",
+                        request_id, total_duration, metadata_duration, 
+                        query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
+                    )
+                    # Ensure result has type field if not already present
+                    if "type" not in result:
+                        result["type"] = "final_response"
+                    yield result
+        # Note: Guardrails validation failure is already handled above with streaming events
+        # This else block should not be reached if validation is done correctly above
         else:
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
             result = {
+                "type": "final_response",
                 "query": None,
                 "data": [],
                 "error": "Either question_id or question must be provided"
@@ -1241,7 +1436,12 @@ async def handler(payload: Dict[str, Any]):
     except Exception as e:
         total_duration = time.time() - request_start
         logger.error(f"Request failed: id={request_id}, duration={total_duration:.2f}s, error={str(e)}", exc_info=True)
+        
+        # Emit error event for top-level exception
+        yield _emit_pipeline_progress("execution", "error", error=f"Supervisor agent error: {str(e)}")
+        
         result = {
+            "type": "final_response",
             "query": None,
             "data": [],
             "error": f"Supervisor agent error: {str(e)}"
