@@ -664,8 +664,8 @@ def metadata_agent_tool(
         It is called directly by the Supervisor Agent in the non-FAQ path.
     """
     
-    # Use parent span from supervisor to create child spans for detailed flowchart (optional)
-    obs = parent_span if parent_span else None
+    # Use parent span from supervisor to create child spans for detailed flowchart
+    obs = parent_span  # Parent span created by supervisor
     
     try:
         # Step 1: Validate inputs
@@ -679,25 +679,20 @@ def metadata_agent_tool(
             raise ValueError("question must be a string")
         
         # Step 2: metadata_load_instructions - load from DynamoDB
-        # Only use context manager if parent_span is provided
-        if obs:
-            with _child_span(obs, "metadata_load_instructions", span_type="event") as load_span:
-                if load_span:
-                    load_span.update(input={"instructions_type": instructions_type})
-                
-                # Load instructions from DynamoDB (will cache)
-                db_instructions = _load_metadata_instructions(instructions_type)
-                
-                if load_span:
-                    load_span.update(
-                        output={
-                            "instructions_length": len(db_instructions) if db_instructions else 0,
-                            "cached": instructions_type in _metadata_instructions_cache if _metadata_instructions_cache else False
-                        }
-                    )
-        else:
-            # No parent span - just load instructions
+        with _child_span(obs, "metadata_load_instructions", span_type="event") as load_span:
+            if load_span:
+                load_span.update(input={"instructions_type": instructions_type})
+            
+            # Load instructions from DynamoDB (will cache)
             db_instructions = _load_metadata_instructions(instructions_type)
+            
+            if load_span:
+                load_span.update(
+                    output={
+                        "instructions_length": len(db_instructions) if db_instructions else 0,
+                        "cached": instructions_type in _metadata_instructions_cache if _metadata_instructions_cache else False
+                    }
+                )
         
         # If instructions not found, return error payload
         if not db_instructions:
@@ -708,59 +703,20 @@ def metadata_agent_tool(
             }
             return json.dumps(error_payload, default=str, indent=2)
         
-        # Step 3: metadata_get_agent - get or create agent (within executing span)
-        if obs:
-            with _child_span(obs, "metadata_get_agent", span_type="event") as agent_span:
-                if agent_span:
-                    agent_span.update(input={"instructions_type": instructions_type})
-                
-                # Get or create the metadata agent (will reload if instructions changed)
-                agent = _create_metadata_agent(instructions_type)
-                
-                if agent_span:
-                    agent_span.update(output={"agent_created": agent is not None})
-        else:
-            # No parent span - just get agent
+        # Step 3: metadata_get_agent - get or create agent
+        with _child_span(obs, "metadata_get_agent", span_type="event") as agent_span:
+            if agent_span:
+                agent_span.update(input={"instructions_type": instructions_type})
+            
+            # Get or create the metadata agent (will reload if instructions changed)
             agent = _create_metadata_agent(instructions_type)
+            
+            if agent_span:
+                agent_span.update(output={"agent_created": agent is not None})
         
-        # Step 4: metadata_invoke_agent - invoke agent with question (within executing span)
-        if obs:
-            with _child_span(obs, "metadata_invoke_agent", span_type="generation") as claude_span:
-                if claude_span:
-                    claude_span.update(
-                        input={
-                            "question": question[:200],
-                            "question_length": len(question),
-                            "instructions_type": instructions_type
-                        }
-                    )
-                
-                # Build message for agent
-                enhanced_message = f"""Convert the following natural language question into a structured grounding payload.
-
-Question: {question}
-
-Extract all required information and return ONLY valid JSON matching the grounding payload structure. Use relative date objects for relative dates (e.g., "last month" → {{"relative": "last", "unit": "month", "count": 1}}), NOT hardcoded dates. Include ALL columns needed for business logic. Include order_by, limit, and having when user intent requires them.
-
-Return ONLY valid JSON - no explanations or text outside the JSON."""
-                
-                claude_start = time.time()
-                response = agent(enhanced_message)
-                claude_duration = time.time() - claude_start
-                
-                # Log response type for debugging
-                logger.info(f"Agent response type: {type(response)}")
-                
-                if claude_span:
-                    claude_span.update(
-                        output={
-                            "response_type": type(response).__name__,
-                            "response_length": len(str(response)),
-                            "duration_seconds": claude_duration
-                        }
-                    )
-        else:
-            # No parent span - just invoke agent
+        # Step 4: metadata_invoke_agent - invoke agent with question
+        with _child_span(obs, "metadata_invoke_agent", span_type="generation") as claude_span:
+            # Build message for agent
             enhanced_message = f"""Convert the following natural language question into a structured grounding payload.
 
 Question: {question}
@@ -769,25 +725,47 @@ Extract all required information and return ONLY valid JSON matching the groundi
 
 Return ONLY valid JSON - no explanations or text outside the JSON."""
             
+            if claude_span:
+                # Get model ID for token calculation
+                try:
+                    from shared.model_config import get_metadata_model
+                    model_id = get_metadata_model()
+                except Exception:
+                    model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+                
+                claude_span.update(
+                    input=enhanced_message,  # Actual prompt text for token calculation
+                    metadata={"model": model_id}  # Model name for tokenizer
+                )
+            
+            claude_start = time.time()
             response = agent(enhanced_message)
+            claude_duration = time.time() - claude_start
+            
+            # Log response type for debugging
             logger.info(f"Agent response type: {type(response)}")
+            
+            # Extract response text for token calculation
+            response_text = _parse_agent_response(response)
+            
+            if claude_span:
+                claude_span.update(
+                    output=response_text,  # Actual response text for token calculation
+                    metadata={"duration_seconds": claude_duration}
+                )
         
         # Step 5: metadata_parse_response - parse grounding payload
-        if obs:
-            with _child_span(obs, "metadata_parse_response", span_type="event") as parse_span:
-                # Parse and format the response
-                result = _parse_agent_response(response)
-                
-                if parse_span:
-                    parse_span.update(
-                        output={
-                            "result_length": len(result),
-                            "parsed_successfully": True
-                        }
-                    )
-        else:
-            # No parent span - just parse response
+        with _child_span(obs, "metadata_parse_response", span_type="event") as parse_span:
+            # Parse and format the response
             result = _parse_agent_response(response)
+            
+            if parse_span:
+                parse_span.update(
+                    output={
+                        "result_length": len(result),
+                        "parsed_successfully": True
+                    }
+                )
         
         # Ensure question is included in payload
         try:

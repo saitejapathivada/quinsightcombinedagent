@@ -544,7 +544,7 @@ logger.info("Supervisor Agent initialization complete")
 
 
 @contextmanager
-def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str, session_id: Optional[str] = None):
+def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str, session_id: Optional[str] = None, trace_input: Optional[Dict[str, Any]] = None):
     """
     Context manager for Langfuse span creation using the Langfuse SDK v3 span-based API.
     
@@ -556,6 +556,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         parent_obs_id: Parent observation ID from caller (optional, for nested traces)
         name: Name for the root span (e.g., "Supervisor Agent")
         session_id: Session ID for grouping traces in Langfuse dashboard (optional)
+        trace_input: Input data to set at trace level (optional, shows in Langfuse UI Input panel)
         
     Yields:
         Langfuse span object or None
@@ -588,13 +589,27 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         )
         logger.info(f"✅ Langfuse span started: {name}, span_id={getattr(span, 'id', 'unknown')}")
         
-        # Update trace with session_id if provided (enables session grouping in Langfuse dashboard)
-        if session_id:
-            try:
-                langfuse_client.update_current_trace(session_id=session_id)
-                logger.info(f"✅ Langfuse trace updated with session_id: {session_id}")
-            except Exception as session_err:
-                logger.warning(f"⚠️  Failed to update trace with session_id: {session_err}")
+        # Update trace with session_id and input if provided
+        try:
+            if session_id:
+                logger.info(f"🔍 [DEBUG] Updating Langfuse trace with session_id: {session_id[:30]}... (trace_id: {trace_id[:30]}...)")
+                langfuse_client.update_current_trace(
+                    trace_id=trace_id,
+                    session_id=session_id
+                )
+                logger.info(f"✅ [DEBUG] Successfully updated Langfuse trace with session_id")
+            else:
+                logger.warning(f"⚠️  [DEBUG] session_id is None, skipping Langfuse session_id update")
+            
+            if trace_input:
+                logger.info(f"🔍 [DEBUG] Updating Langfuse trace with input (trace_id: {trace_id[:30]}...)")
+                langfuse_client.update_current_trace(
+                    trace_id=trace_id,
+                    input=trace_input
+                )
+                logger.info(f"✅ [DEBUG] Successfully updated Langfuse trace with input")
+        except Exception as update_err:
+            logger.error(f"❌ [DEBUG] Failed to update trace: {update_err}", exc_info=True)
         
         # Add helper attributes to span for child operations
         span.trace_id = trace_id
@@ -687,6 +702,9 @@ async def handler(payload: Dict[str, Any]):
     # Generate unique request ID for traceability across all log entries
     request_id = f"req-{int(request_start * 1000)}"
     
+    # Initialize trace_id to None (will be set in try block)
+    trace_id = None
+    
     try:
         logger.info(f"Request received: id={request_id}")
         
@@ -713,11 +731,22 @@ async def handler(payload: Dict[str, Any]):
         
         # Check headers in payload (BedrockAgentCoreApp includes them)
         headers = payload.get('headers', {})
+        logger.info(f"🔍 [DEBUG] Headers in payload: {list(headers.keys()) if isinstance(headers, dict) else 'Not a dict'}")
         if isinstance(headers, str):
             try:
                 headers = json.loads(headers)
+                logger.info(f"🔍 [DEBUG] Parsed headers from string: {list(headers.keys()) if isinstance(headers, dict) else 'Not a dict'}")
             except:
                 headers = {}
+                logger.warning(f"🔍 [DEBUG] Failed to parse headers string, using empty dict")
+        
+        # Log all header keys for debugging
+        if isinstance(headers, dict):
+            logger.info(f"🔍 [DEBUG] Available header keys: {list(headers.keys())}")
+            # Log specific header values (truncated for security)
+            for key in ['X-Amzn-Trace-Id', 'x-amzn-trace-id', 'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id', 'x-amzn-bedrock-agentcore-runtime-session-id']:
+                if key in headers:
+                    logger.info(f"🔍 [DEBUG] Found header '{key}': {str(headers[key])[:50]}...")
         
         # Extract trace_id from AWS header (required - auto-generate if not found)
         trace_id = headers.get('X-Amzn-Trace-Id') or headers.get('x-amzn-trace-id')
@@ -727,18 +756,27 @@ async def handler(payload: Dict[str, Any]):
             trace_id = uuid.uuid4().hex
             logger.info(f"X-Amzn-Trace-Id header not found, auto-generated trace_id: {trace_id}")
         else:
-            logger.debug(f"Found trace_id from X-Amzn-Trace-Id header: {trace_id[:20]}...")
+            logger.info(f"✅ [DEBUG] Found trace_id from header: {trace_id[:30]}...")
         
         # Extract session_id from AWS header (optional)
         session_id = headers.get('X-Amzn-Bedrock-AgentCore-Runtime-Session-Id') or headers.get('x-amzn-bedrock-agentcore-runtime-session-id')
         if session_id:
-            logger.debug(f"Found session_id from X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header: {session_id[:20]}...")
+            logger.info(f"✅ [DEBUG] Found session_id from header: {session_id[:30]}... (length: {len(session_id)})")
         else:
-            logger.debug("X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header not found, session_id will be None")
+            logger.warning(f"⚠️  [DEBUG] X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header not found, session_id will be None")
         
         parent_obs_id = payload.get('parent_obs_id')
         
         logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}, session_id={session_id}")
+        
+        # Prepare trace-level input (shows in Langfuse UI Input panel)
+        trace_input = {
+            "question_id": question_id,
+            "question": question[:200] if question else None,  # Truncate for display
+            "request_id": request_id,
+            "has_question": bool(question),
+            "has_question_id": bool(question_id)
+        }
         
         # Stage 1: Router - Routing decision
         routing_decision = None
@@ -778,25 +816,36 @@ async def handler(payload: Dict[str, Any]):
             
             # Wrap execution in Langfuse observation context for distributed tracing
             # This creates "Request" root span and "Supervisor Agent" child span automatically
-            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id) as obs:
+            logger.info(f"🔍 [DEBUG] Creating Langfuse context - trace_id: {trace_id[:30] if trace_id else None}..., session_id: {session_id[:30] if session_id else None}...")
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input) as obs:
                 
-                # Step 0: Parse request - capture input parsing
+                # Step 0: Parse request - capture input parsing with timing
+                parse_start = time.time()
                 _record_reasoning_step(
                     obs,
                     "parse_request",
                     span_type="event",
                     inputs={"question_id": question_id, "request_id": request_id},
-                    outputs={"path": "faq", "validated": True}
+                    outputs={
+                        "path": "faq", 
+                        "validated": True,
+                        "duration_seconds": time.time() - parse_start
+                    }
                 )
                 
-                # Step 1: Agent thinking - routing decision
+                # Step 1: Agent thinking - routing decision with timing
+                routing_start = time.time()
                 _record_reasoning_step(
                     obs,
                     "agent_thinking",
                     span_type="chain",
                     reason="Analyzing request and determining execution path",
                     inputs={"question_id": question_id},
-                    outputs={"routing_decision": "FAQ path", "reason": "question_id provided"}
+                    outputs={
+                        "routing_decision": "FAQ path", 
+                        "reason": "question_id provided",
+                        "duration_seconds": time.time() - routing_start
+                    }
                 )
                 
                 # Step 2: Execute FAQ path
@@ -977,6 +1026,26 @@ async def handler(payload: Dict[str, Any]):
                             "query": sql_query,
                             "data": results
                         }
+                        # Set trace-level output (shows in Langfuse UI Output panel)
+                        trace_output = {
+                            "query": result.get("query"),
+                            "data_rows": len(result.get("data", [])),
+                            "has_visualization": "visualization" in result,
+                            "status": "success" if not result.get("error") else "error",
+                            "error": result.get("error"),
+                            "total_duration_seconds": time.time() - request_start,
+                            "response_size_bytes": len(json.dumps(result))
+                        }
+                        try:
+                            if langfuse_client and trace_id:
+                                langfuse_client.update_current_trace(
+                                    trace_id=trace_id,
+                                    output=trace_output
+                                )
+                                logger.info("✅ Langfuse trace updated with output")
+                        except Exception as output_err:
+                            logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+                        
                         yield result
             
                 # Note: All result paths now yield immediately after building result
@@ -1004,25 +1073,35 @@ async def handler(payload: Dict[str, Any]):
             logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
             
             # Wrap execution in Langfuse observation context for distributed tracing
-            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id) as obs:
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input) as obs:
                 
-                # Step 0: Parse request - capture input parsing
+                # Step 0: Parse request - capture input parsing with timing
+                parse_start = time.time()
                 _record_reasoning_step(
                     obs,
                     "parse_request",
                     span_type="event",
                     inputs={"question": question[:100], "request_id": request_id},
-                    outputs={"path": "non-faq", "validated": True}
+                    outputs={
+                        "path": "non-faq", 
+                        "validated": True,
+                        "duration_seconds": time.time() - parse_start
+                    }
                 )
                 
-                # Step 1: Agent thinking - routing decision
+                # Step 1: Agent thinking - routing decision with timing
+                routing_start = time.time()
                 _record_reasoning_step(
                     obs,
                     "agent_thinking",
                     span_type="chain",
                     reason="Analyzing request and determining execution path",
                     inputs={"question": question[:100]},
-                    outputs={"routing_decision": "Non-FAQ path", "reason": "natural language question provided"}
+                    outputs={
+                        "routing_decision": "Non-FAQ path", 
+                        "reason": "natural language question provided",
+                        "duration_seconds": time.time() - routing_start
+                    }
                 )
                 
                 try:
@@ -1061,14 +1140,28 @@ async def handler(payload: Dict[str, Any]):
                         # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
                         instructions_type = "default"
                         
-                        # Call metadata agent tool (without parent_span to match working version)
-                        # The tool will handle its own internal tracing if needed
-                        grounding_payload_json = metadata_agent_tool(
-                            question,
-                            instructions_type=instructions_type
-                        )
+                        # Wrap metadata agent tool call with timing span
+                        with _child_span(nonfaq_path_span, "Metadata Agent Tool", span_type="tool",
+                                         input={"question": question[:100], "instructions_type": instructions_type}) as metadata_tool_span:
+                            # Call metadata agent tool with parent span for nested tracing
+                            grounding_payload_json = metadata_agent_tool(
+                                question,
+                                instructions_type=instructions_type,
+                                parent_span=metadata_tool_span
+                            )
+                            
+                            # Calculate duration after tool call completes
+                            metadata_duration = time.time() - metadata_start
+                            
+                            # Update span with timing information
+                            if metadata_tool_span:
+                                metadata_tool_span.update(
+                                    output={
+                                        "payload_length": len(grounding_payload_json),
+                                        "duration_seconds": metadata_duration
+                                    }
+                                )
                         
-                        metadata_duration = time.time() - metadata_start
                         logger.info(
                             "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
                             request_id, metadata_duration, len(grounding_payload_json)
@@ -1114,19 +1207,37 @@ async def handler(payload: Dict[str, Any]):
                                         request_id, len(grounding_payload.get('tables', []))
                                     )
                                     
-                                    # Call QueryExec agent with grounding payload
-                                    # The QueryExec agent handles:
-                                    # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
-                                    # 2. SQL generation from natural language using Claude 3 Sonnet
-                                    # 3. Hybrid authorization (Python rules + LLM semantic validation)
-                                    # 4. Query execution via shared Lambda function on Redshift
-                                    # Grounding payload is passed as dict - tool handles all parsing/normalization internally
-                                    query_exec_result_json = query_exec_agent_tool(
-                                        user_question=question,
-                                        grounding=grounding_payload  # Pass as dict - tool handles normalization internally
-                                    )
+                                    # Wrap QueryExec agent tool call with timing span
+                                    with _child_span(nonfaq_path_span, "QueryExec Agent Tool", span_type="tool",
+                                                     input={
+                                                         "user_question": question[:100],
+                                                         "grounding_tables": len(grounding_payload.get('tables', []))
+                                                     }) as queryexec_tool_span:
+                                        # Call QueryExec agent with grounding payload
+                                        # The QueryExec agent handles:
+                                        # 1. Normalization of grounding payload (Harsha's format → QueryExec internal format)
+                                        # 2. SQL generation from natural language using Claude 3 Sonnet
+                                        # 3. Hybrid authorization (Python rules + LLM semantic validation)
+                                        # 4. Query execution via shared Lambda function on Redshift
+                                        # Grounding payload is passed as dict - tool handles all parsing/normalization internally
+                                        query_exec_result_json = query_exec_agent_tool(
+                                            user_question=question,
+                                            grounding=grounding_payload,  # Pass as dict - tool handles normalization internally
+                                            parent_span=queryexec_tool_span
+                                        )
+                                        
+                                        # Calculate duration after tool call completes
+                                        query_exec_duration = time.time() - query_exec_start
+                                        
+                                        # Update span with timing information
+                                        if queryexec_tool_span:
+                                            queryexec_tool_span.update(
+                                                output={
+                                                    "response_length": len(query_exec_result_json),
+                                                    "duration_seconds": query_exec_duration
+                                                }
+                                            )
                                     
-                                    query_exec_duration = time.time() - query_exec_start
                                     logger.info(
                                         "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
                                         request_id, query_exec_duration, len(query_exec_result_json)
@@ -1413,6 +1524,29 @@ async def handler(payload: Dict[str, Any]):
                         request_id, total_duration, metadata_duration, 
                         query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
                     )
+                    
+                    # Set trace-level output (shows in Langfuse UI Output panel)
+                    trace_output = {
+                        "query": result.get("query"),
+                        "data_rows": len(result.get("data", [])),
+                        "has_visualization": "visualization" in result,
+                        "status": "success" if not result.get("error") else "error",
+                        "error": result.get("error"),
+                        "total_duration_seconds": total_duration,
+                        "metadata_duration_seconds": metadata_duration if 'metadata_duration' in locals() else 0,
+                        "queryexec_duration_seconds": query_exec_duration if 'query_exec_duration' in locals() else 0,
+                        "viz_duration_seconds": viz_time
+                    }
+                    try:
+                        if langfuse_client and trace_id:
+                            langfuse_client.update_current_trace(
+                                trace_id=trace_id,
+                                output=trace_output
+                            )
+                            logger.info("✅ Langfuse trace updated with output")
+                    except Exception as output_err:
+                        logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+                    
                     # Ensure result has type field if not already present
                     if "type" not in result:
                         result["type"] = "final_response"
@@ -1431,6 +1565,22 @@ async def handler(payload: Dict[str, Any]):
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
             
+            # Set trace-level output for error case
+            if langfuse_client and trace_id:
+                trace_output = {
+                    "query": None,
+                    "data_rows": 0,
+                    "has_visualization": False,
+                    "status": "error",
+                    "error": result.get("error"),
+                    "total_duration_seconds": total_duration
+                }
+                try:
+                    langfuse_client.update_current_trace(output=trace_output)
+                    logger.info("✅ Langfuse trace updated with error output")
+                except Exception as output_err:
+                    logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+            
             yield result
         
     except Exception as e:
@@ -1446,6 +1596,22 @@ async def handler(payload: Dict[str, Any]):
             "data": [],
             "error": f"Supervisor agent error: {str(e)}"
         }
+        
+        # Set trace-level output for exception case
+        if langfuse_client and trace_id:
+            trace_output = {
+                "query": None,
+                "data_rows": 0,
+                "has_visualization": False,
+                "status": "error",
+                "error": result.get("error"),
+                "total_duration_seconds": total_duration
+            }
+            try:
+                langfuse_client.update_current_trace(output=trace_output)
+                logger.info("✅ Langfuse trace updated with exception output")
+            except Exception as output_err:
+                logger.warning(f"⚠️  Failed to update trace output: {output_err}")
         
         # Flush Langfuse traces before returning (critical for serverless/container environments)
         if langfuse_client:
