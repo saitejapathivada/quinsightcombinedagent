@@ -14,6 +14,7 @@ import logging
 import re
 import os
 import time
+import boto3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from contextlib import contextmanager
@@ -29,6 +30,14 @@ except ImportError:
 
 if 'MaxTokensReachedException' not in globals():
     MaxTokensReachedException = None
+
+# Configure boto3 default session to use correct region for Bedrock
+# This ensures Strands Agent's BedrockModel uses the correct region
+# Get region from environment variables (set by CDK stack)
+bedrock_region = os.getenv('BEDROCK_REGION', os.getenv('AWS_REGION', os.getenv('AWS_DEFAULT_REGION', 'us-west-2')))
+if bedrock_region:
+    # Set default region for boto3 session (used by Strands Agent's BedrockModel)
+    boto3.setup_default_session(region_name=bedrock_region)
 
 try:
     from agents.viz.heuristics import analyze_data
@@ -48,6 +57,15 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+# Configure boto3 default session to use correct region for Bedrock
+# This ensures Strands Agent's BedrockModel uses the correct region
+# Get region from environment variables (set by CDK stack)
+bedrock_region = os.getenv('BEDROCK_REGION', os.getenv('AWS_REGION', os.getenv('AWS_DEFAULT_REGION', 'us-west-2')))
+if bedrock_region:
+    # Set default region for boto3 session (used by Strands Agent's BedrockModel)
+    boto3.setup_default_session(region_name=bedrock_region)
+    logger.info(f"Configured boto3 default session with region: {bedrock_region}")
 
 @contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):

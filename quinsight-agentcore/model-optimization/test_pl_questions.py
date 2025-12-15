@@ -534,7 +534,7 @@ def test_pl_question(endpoint: str, auth_token: str, question: str, question_inf
 def generate_report(priority: str, model_config: Dict[str, str], test_results: List[Dict], output_dir: Path):
     """Generate a comprehensive summary report for PL questions."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    report_file = output_dir / f"pl_questions_report_{timestamp}.md"
+    report_file = output_dir / f"pl_questions_{priority}_{timestamp}.md"
     
     # Calculate statistics
     success_count = sum(1 for r in test_results if r.get('success'))
@@ -757,7 +757,7 @@ def main():
     
     # Save detailed log file
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_file = output_dir / f"pl_questions_log_{timestamp}.json"
+    log_file = output_dir / f"pl_questions_{priority}_{timestamp}.json"
     with open(log_file, 'w') as f:
         json.dump({
             'priority': priority,

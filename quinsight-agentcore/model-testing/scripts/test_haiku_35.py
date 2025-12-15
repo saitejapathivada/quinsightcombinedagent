@@ -135,3 +135,4 @@ if __name__ == "__main__":
     region = sys.argv[1] if len(sys.argv) > 1 else "us-west-2"
     success = test_haiku_35(region)
     sys.exit(0 if success else 1)
+

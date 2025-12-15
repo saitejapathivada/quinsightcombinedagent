@@ -631,6 +631,13 @@ def handler(event, context):
             "mistral.mistral-large-2407-v1:0",
             # Supervisor and SQL generation models (commonly used)
             "anthropic.claude-3-5-sonnet-20241022-v2:0",
+            # Nova models (for nova_micro, nova_lite, nova_pro configurations)
+            "us.amazon.nova-micro-v1:0",
+            "us.amazon.nova-lite-v1:0",
+            "us.amazon.nova-pro-v1:0",
+            # Llama models (for priority1 and other configurations)
+            "us.meta.llama4-scout-17b-instruct-v1:0",
+            "us.meta.llama4-maverick-17b-instruct-v1:0",
         }
         
         # Add models from config file if present
@@ -638,49 +645,67 @@ def handler(event, context):
             all_priority_models.update(models_config.values())
         
         # Build model ARNs for IAM permissions (both foundation-model and inference-profile formats)
-        # Some models like Llama are accessed via inference profiles, not just foundation models
-        # Also need to handle model ID variations (e.g., us.meta.* vs meta.*) and multiple regions
-        # AWS Bedrock may route to different regions, so we need permissions for all common regions
+        # Some models like Llama and Nova are accessed via inference profiles, not just foundation models
+        # Also need to handle model ID variations (e.g., us.meta.* vs meta.*, us.amazon.* vs amazon.*) and multiple regions
+        # AWS Bedrock may route to different regions, so we need permissions for primary region and us-east-1 (common fallback)
         model_arns = []
-        # Include all common AWS regions where Bedrock might route requests
-        # AWS Bedrock may route model requests to different regions, so we need permissions for all
+        # Use primary region and common fallback regions to keep policy size manageable
+        # IAM policy has a 6144 character limit, so we optimize by limiting regions
+        # AWS Bedrock may route to us-east-1 or us-east-2, so we need permissions for both
         regions_to_try = [
             self.region,  # Primary stack region (us-west-2)
-            "us-east-1",  # Common default region
-            "us-east-2",  # Sometimes used for routing (found in error messages)
-            "us-west-1",  # West coast alternative
+            "us-east-1",  # Common default region (where AWS sometimes routes requests)
+            "us-east-2",  # Another common routing region (found in error messages)
         ]
         
+        # Models that require inference profiles (Nova and Llama models)
+        inference_profile_models = {
+            "us.amazon.nova-micro-v1:0", "us.amazon.nova-lite-v1:0", "us.amazon.nova-pro-v1:0",
+            "amazon.nova-micro-v1:0", "amazon.nova-lite-v1:0", "amazon.nova-pro-v1:0",
+            "us.meta.llama4-scout-17b-instruct-v1:0", "us.meta.llama4-maverick-17b-instruct-v1:0",
+            "meta.llama4-scout-17b-instruct-v1:0", "meta.llama4-maverick-17b-instruct-v1:0",
+        }
+        
         for model_id in all_priority_models:
-            # Handle model ID variations (e.g., us.meta.llama4-* vs meta.llama4-*)
+            # Handle model ID variations (e.g., us.meta.llama4-* vs meta.llama4-*, us.amazon.nova-* vs amazon.nova-*)
+            # Only add variants for models that actually have the us.* prefix to reduce policy size
             model_variants = [model_id]
             if model_id.startswith("us.meta."):
                 # Also add variant without 'us.' prefix (AWS sometimes strips it)
                 model_variants.append(model_id.replace("us.meta.", "meta.", 1))
-            elif model_id.startswith("meta."):
-                # Also add variant with 'us.' prefix
-                model_variants.append(model_id.replace("meta.", "us.meta.", 1))
+            elif model_id.startswith("us.amazon."):
+                # Also add variant without 'us.' prefix (AWS sometimes strips it)
+                model_variants.append(model_id.replace("us.amazon.", "amazon.", 1))
+            # Note: We don't add 'us.' prefix for models that don't have it, to reduce policy size
+            # If a model without 'us.' prefix is used, it will work with the original model_id
             
             for variant_model_id in model_variants:
                 for region in regions_to_try:
-                    # Foundation model ARN format
+                    # Foundation model ARN format (always needed)
                     model_arns.append(f"arn:aws:bedrock:{region}::foundation-model/{variant_model_id}")
-                    # Inference profile ARN format (needed for some models like Llama)
-                    model_arns.append(f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
-                    # Account-specific inference profile (sometimes needed)
-                    model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
+                    
+                    # Only add inference profile ARNs for models that actually need them (Nova, Llama)
+                    if variant_model_id in inference_profile_models:
+                        # Inference profile ARN format (needed for Nova and Llama models)
+                        model_arns.append(f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
+                        # Account-specific inference profile (only for primary region to save space)
+                        if region == self.region:
+                            model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
         
         # Also include models from model_config.py if available (for backward compatibility)
+        # Only add for primary region to avoid policy size issues
         if MODELS_IMPORTED:
             try:
                 config_model_arns = get_model_arns(self.region)
                 model_arns.extend(config_model_arns)
-                # Also add inference-profile versions for config models
+                # Only add inference-profile versions for models that need them (Nova, Llama)
                 for arn in config_model_arns:
                     if "foundation-model" in arn:
                         model_id = arn.split("/")[-1]
-                        model_arns.append(f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
-                        model_arns.append(f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{model_id}")
+                        # Only add inference profiles for Nova/Llama models
+                        if any(nova_or_llama in model_id for nova_or_llama in ["nova", "llama4"]):
+                            model_arns.append(f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
+                            model_arns.append(f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{model_id}")
             except Exception as e:
                 print(f"Warning: Could not get model ARNs from model_config: {e}")
         
@@ -853,6 +878,10 @@ def handler(event, context):
             "LOG_LEVEL": "INFO",
             "IMAGE_VERSION": f"v{source_hash}",
             "PROMPT_VERSION": prompt_version,
+            # AWS Region configuration (critical for Strands Agent to use correct region)
+            "AWS_REGION": self.region,
+            "AWS_DEFAULT_REGION": self.region,
+            "BEDROCK_REGION": self.region,
             # Langfuse observability configuration
             "LANGFUSE_PUBLIC_KEY": langfuse_public_key,
             "LANGFUSE_SECRET_KEY": langfuse_secret_key,
