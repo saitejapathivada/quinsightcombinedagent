@@ -203,8 +203,22 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
         
         # Step 1: Generate SQL using QueryExec Agent instance (true "Agent as Tool" pattern)
         # The Agent instance is created in tool.py and handles LLM interaction internally
-        with _child_span(parent_span, "SQL Generation", span_type="generation", 
-                        input={"user_question": payload.get("user_question", "")}) as sql_gen_span:
+        user_question = payload.get("user_question", "")
+        with _child_span(parent_span, "SQL Generation", span_type="generation") as sql_gen_span:
+            if sql_gen_span:
+                # Get model ID for token calculation
+                try:
+                    from shared.model_config import get_sql_generation_model
+                    model_id = get_sql_generation_model()
+                except Exception:
+                    from agents.queryexec.config import Config
+                    model_id = Config.BEDROCK_MODEL_ID
+                
+                sql_gen_span.update(
+                    input={"user_question": user_question},  # User question for token calculation
+                    metadata={"model": model_id}  # Model name for tokenizer
+                )
+            
             sql_gen_start = time.time()
             logger.info("[PERF] Step 1: Generating SQL using QueryExec Agent instance")
             sql_result = await generate_sql(payload, prompts=prompts)
@@ -219,23 +233,31 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
             
             if sql_gen_span:
                 sql_gen_span.update(
-                    output={
-                        "sql_query": sql_query,
-                        "tables_used": tables_used,
-                        "sql_length": len(sql_query),
-                        "tables_count": len(tables_used),
-                        "duration_seconds": sql_gen_time
-                    }
+                    output={"sql_query": sql_query},  # Actual SQL output for token calculation
+                    metadata={"duration_seconds": sql_gen_time}
                 )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
-        with _child_span(parent_span, "SQL Authorization", span_type="generation",
-                        input={"sql_query": sql_query, "user_question": payload.get("user_question", "")}) as auth_span:
+        user_question = payload.get("user_question", "")
+        with _child_span(parent_span, "SQL Authorization", span_type="generation") as auth_span:
+            if auth_span:
+                # Get model ID for token calculation
+                try:
+                    from shared.model_config import get_sql_authorization_model
+                    model_id = get_sql_authorization_model()
+                except Exception:
+                    from agents.queryexec.config import Config
+                    model_id = Config.BEDROCK_MODEL_ID
+                
+                auth_span.update(
+                    input={"sql_query": sql_query, "user_question": user_question},  # Input for token calculation
+                    metadata={"model": model_id}  # Model name for tokenizer
+                )
+            
             auth_start = time.time()
             logger.info("[PERF] Step 2: Authorizing SQL (Python safety + LLM semantic)")
             metadata_ctx = payload.get("metadata_context", {})
             execution_ctx = payload.get("execution_context", {})
-            user_question = payload.get("user_question", "")
             
             auth_result = await authorize_sql_hybrid(
                 sql_query=sql_query,
@@ -252,11 +274,8 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
             
             if auth_span:
                 auth_span.update(
-                    output={
-                        "authorized": auth_result["authorized"],
-                        "authorization_message": auth_result.get("authorization_message", ""),
-                        "duration_seconds": auth_time
-                    }
+                    output={"authorization_message": auth_result.get("authorization_message", "")},  # Actual response for token calculation
+                    metadata={"duration_seconds": auth_time}
                 )
         
         authorized = auth_result["authorized"]

@@ -792,12 +792,9 @@ def visualization_agent_tool(
             with _child_span(executing_span, "Claude Generation - Visualization", span_type="generation") as claude_span:
                 try:
                     if claude_span:
-                        claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
                         claude_span.update(
-                            input={
-                                "message_length": len(enhanced_message),
-                                "model": CLAUDE_MODEL_ID
-                            }
+                            input=enhanced_message,  # Actual prompt text for token calculation
+                            metadata={"model": CLAUDE_MODEL_ID}  # Model name for tokenizer
                         )
                     
                     logger.info("Invoking Claude agent (message length=%d)", len(enhanced_message))
@@ -815,13 +812,9 @@ def visualization_agent_tool(
                         raise ValueError("Empty response from Claude agent - no text content extracted")
                     
                     if claude_span:
-                        claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
                         claude_span.update(
-                            output={
-                                "text_content_length": len(text_content),
-                                "response_type": type(raw_response).__name__,
-                                "duration_seconds": claude_duration
-                            }
+                            output=text_content,  # Actual response text for token calculation
+                            metadata={"duration_seconds": claude_duration}
                         )
                         
                 except Exception as invoke_error:
