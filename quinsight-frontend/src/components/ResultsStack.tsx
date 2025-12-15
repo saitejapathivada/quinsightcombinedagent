@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 // Chart types for future use when API sends different visualization types
 // @ts-expect-error - These imports are kept for future use when API provides different chart types
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ComposedChart, Line, LineChart, ScatterChart, Scatter, AreaChart, Area, Label, LabelList } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ComposedChart, Line, LineChart, ScatterChart, Scatter, AreaChart, Area, Label, LabelList, ReferenceLine } from "recharts";
 // Icons currently in use
 import { Save, FileSpreadsheet, FileImage, Link, Mail, MessageCircle, MessageSquare, ThumbsUp, ThumbsDown, Share2, Info, Code, DollarSign, TrendingDown, Hash, BarChart3, TrendingUp } from "lucide-react";
 // Icons kept for future features (trends, status indicators, metrics, etc.)
@@ -36,6 +36,8 @@ interface ResultsStackProps {
         value: string;
         icon: string;
         trend: string | null;
+        status?: string; // v2: status indicator (e.g., "critical")
+        subtitle?: string; // v2: additional subtitle text
       }>;
       data?: {
         columns: string[];
@@ -45,8 +47,21 @@ interface ResultsStackProps {
         type: string;
         title: string;
         chart_data: {
-          labels: string[];
-          datasets: Array<{
+          // v2 format: data array with dataKeys
+          data?: Array<Record<string, any>>;
+          dataKeys?: Array<{
+            key: string;
+            name: string;
+            stroke?: string;
+            strokeWidth?: number;
+            fill?: string;
+          }>;
+          xAxisKey?: string;
+          xAxisLabel?: string;
+          yAxisLabel?: string;
+          // Legacy format (for backward compatibility)
+          labels?: string[];
+          datasets?: Array<{
             label: string;
             data: number[];
             borderColor?: string;
@@ -60,6 +75,29 @@ interface ResultsStackProps {
             pointBorderWidth?: number;
           }>;
         };
+        // v2: gradients array for chart gradients
+        gradients?: Array<{
+          id: string;
+          type: 'linear' | 'radial';
+          x1?: string;
+          y1?: string;
+          x2?: string;
+          y2?: string;
+          stops: Array<{
+            offset: string;
+            stopColor: string;
+            stopOpacity: number;
+          }>;
+        }>;
+        // v2: reference lines for charts
+        referenceLines?: Array<{
+          type: 'horizontal' | 'vertical';
+          value: number;
+          label?: string;
+          stroke?: string;
+          strokeDasharray?: string;
+          strokeWidth?: number;
+        }>;
         config?: any;
         alternative_views?: Array<{
       type: string;
@@ -72,6 +110,13 @@ interface ResultsStackProps {
           category: string;
           text: string;
           color: string;
+          // v2: enhanced recommendations
+          priority?: 'high' | 'medium' | 'low';
+          metrics?: {
+            impact?: string;
+            deviation?: string;
+          };
+          actions?: string[];
         }>;
       };
       metadata?: {
@@ -231,15 +276,9 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     return null;
   }
 
-  // Require API data - no mock data fallback
+  // Don't show anything if no API data yet - let the processing message show instead
   if (!apiData || !apiData.tableData || apiData.tableData.length === 0) {
-    return (
-      <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
-        <div className="text-center">
-          <div className="text-slate-400 text-lg">Waiting for API response...</div>
-        </div>
-      </div>
-    );
+    return null;
   }
 
   // Extract axis labels from config (supports both new and old formats)
@@ -287,8 +326,110 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       'trending-up': <TrendingUp className="w-5 h-5" />,
       'hash': <Hash className="w-5 h-5" />,
       'bar-chart-2': <BarChart3 className="w-5 h-5" />,
+      'calculator': <Calculator className="w-5 h-5" />,
     };
     return iconMap[iconName] || <BarChart3 className="w-5 h-5" />;
+  };
+
+  // Render gradients from v2 gradients array
+  const renderGradients = () => {
+    const gradients = visualization?.visualization?.gradients;
+    if (!gradients || gradients.length === 0) {
+      return CHART_GRADIENT_DEFINITIONS; // Fallback to default gradients
+    }
+    
+    return (
+      <defs>
+        {gradients.map((gradient) => {
+          if (gradient.type === 'linear') {
+            return (
+              <linearGradient
+                key={gradient.id}
+                id={gradient.id}
+                x1={gradient.x1 || '0'}
+                y1={gradient.y1 || '0'}
+                x2={gradient.x2 || '0'}
+                y2={gradient.y2 || '1'}
+              >
+                {gradient.stops.map((stop, idx) => (
+                  <stop
+                    key={idx}
+                    offset={stop.offset}
+                    stopColor={stop.stopColor}
+                    stopOpacity={stop.stopOpacity}
+                  />
+                ))}
+              </linearGradient>
+            );
+          } else if (gradient.type === 'radial') {
+            return (
+              <radialGradient
+                key={gradient.id}
+                id={gradient.id}
+                cx={gradient.x1 || '50%'}
+                cy={gradient.y1 || '50%'}
+                r={gradient.x2 || '50%'}
+              >
+                {gradient.stops.map((stop, idx) => (
+                  <stop
+                    key={idx}
+                    offset={stop.offset}
+                    stopColor={stop.stopColor}
+                    stopOpacity={stop.stopOpacity}
+                  />
+                ))}
+              </radialGradient>
+            );
+          }
+          return null;
+        })}
+      </defs>
+    );
+  };
+
+  // Render reference lines from v2 referenceLines array
+  const renderReferenceLines = () => {
+    const referenceLines = visualization?.visualization?.referenceLines;
+    if (!referenceLines || referenceLines.length === 0) {
+      return null;
+    }
+    
+    return referenceLines.map((refLine, idx) => {
+      if (refLine.type === 'horizontal') {
+        return (
+          <ReferenceLine
+            key={`ref-${idx}`}
+            y={refLine.value}
+            stroke={refLine.stroke || '#f59e0b'}
+            strokeDasharray={refLine.strokeDasharray || '5 5'}
+            strokeWidth={refLine.strokeWidth || 2}
+            label={{ 
+              value: refLine.label || '', 
+              position: 'right',
+              fill: refLine.stroke || '#f59e0b',
+              fontSize: 11
+            }}
+          />
+        );
+      } else if (refLine.type === 'vertical') {
+        return (
+          <ReferenceLine
+            key={`ref-${idx}`}
+            x={refLine.value}
+            stroke={refLine.stroke || '#f59e0b'}
+            strokeDasharray={refLine.strokeDasharray || '5 5'}
+            strokeWidth={refLine.strokeWidth || 2}
+            label={{ 
+              value: refLine.label || '', 
+              position: 'top',
+              fill: refLine.stroke || '#f59e0b',
+              fontSize: 11
+            }}
+          />
+        );
+      }
+      return null;
+    });
   };
 
   // Generate dynamic chart based on data type and content
@@ -297,8 +438,227 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     if (visualization?.visualization?.chart_data) {
       const chartData = visualization.visualization.chart_data;
       const chartType = visualization.visualization.type;
+      const config = visualization.visualization.config || {};
       
-      // Handle line_chart type
+      // Handle "table" type - show data table instead of chart
+      if (chartType === 'table') {
+        // For table type, show the actual data table
+        // The chart_data contains the data to display
+        const tableRows = chartData.data || apiData.tableData || [];
+        const columns = visualization.data?.columns || Object.keys(tableRows[0] || {});
+        
+        if (tableRows.length === 0) {
+          return <div className="text-slate-400 text-center py-8">No data available</div>;
+        }
+        
+        return (
+          <div className="w-full">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Data Table'}
+            </h3>
+            <div className="bg-slate-800/50 rounded-lg border border-slate-700 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {columns.map((col: string) => (
+                      <TableHead key={col} className="text-slate-300 font-semibold">
+                        {col.charAt(0).toUpperCase() + col.slice(1).replace(/_/g, ' ')}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {tableRows.map((row: any, idx: number) => (
+                    <TableRow key={idx}>
+                      {columns.map((col: string) => (
+                        <TableCell key={col} className="text-slate-200">
+                          {typeof row[col] === 'number' 
+                            ? isCurrencyField(col) 
+                              ? formatCurrency(row[col])
+                              : formatNumber(row[col])
+                            : String(row[col] || '')}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle bar_chart with data array and dataKeys (for single-metric display)
+      if (chartType === 'bar_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+        
+        return (
+          <div className="w-full h-96">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Bar Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart 
+                data={rechartsData} 
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+              >
+                {renderGradients()}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={config.cartesianGrid?.vertical !== false}
+                />
+                <XAxis 
+                  dataKey={xAxisKey}
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <YAxis 
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  domain={config.yAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return '$' + (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return '$' + (value / 1000).toFixed(0) + 'K';
+                    }
+                    return '$' + value.toFixed(0);
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any) => formatCurrency(value)}
+                />
+                {chartData.dataKeys.map((dataKey) => (
+                  <Bar
+                    key={dataKey.key}
+                    dataKey={dataKey.key}
+                    name={dataKey.name}
+                    fill={dataKey.fill || dataKey.stroke || '#3b82f6'}
+                    stroke={dataKey.stroke || '#3b82f6'}
+                    strokeWidth={dataKey.strokeWidth || 2}
+                  />
+                ))}
+                {renderReferenceLines()}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle area_chart with data array and dataKeys
+      if (chartType === 'area_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+        
+        // Get first dataKey for rendering (can be extended for multiple series)
+        const firstDataKey = chartData.dataKeys[0];
+        const gradientId = firstDataKey.fill?.includes('url(') 
+          ? firstDataKey.fill.match(/url\(#([^)]+)\)/)?.[1] 
+          : 'areaBlue';
+        
+        return (
+          <div className="w-full h-96">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Area Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart 
+                data={rechartsData} 
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+              >
+                {renderGradients()}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={config.cartesianGrid?.vertical !== false}
+                />
+                <XAxis 
+                  dataKey={xAxisKey}
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <YAxis 
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  domain={config.yAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return '$' + (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return '$' + (value / 1000).toFixed(0) + 'K';
+                    }
+                    return '$' + value.toFixed(0);
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any) => formatCurrency(value)}
+                />
+                {chartData.dataKeys.map((dataKey) => (
+                  <Area
+                    key={dataKey.key}
+                    type="monotone"
+                    dataKey={dataKey.key}
+                    name={dataKey.name}
+                    stroke={dataKey.stroke || '#3b82f6'}
+                    strokeWidth={dataKey.strokeWidth || 3}
+                    fill={dataKey.fill || `url(#${gradientId})`}
+                    fillOpacity={0.8}
+                  />
+                ))}
+                {renderReferenceLines()}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+      
+      // v1 format: Handle line_chart type (legacy)
       if (chartType === 'line_chart' && chartData.datasets && chartData.datasets.length > 0) {
         const dataset = chartData.datasets[0];
         
@@ -315,7 +675,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           }
         };
 
-        const rechartsData = chartData.labels.map((label, index) => ({
+        const rechartsData = (chartData.labels || []).map((label, index) => ({
           label: formatDateLabel(label),
           [dataset.label]: dataset.data[index],
         }));
@@ -719,21 +1079,53 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                 <h4 className="text-sm font-semibold text-slate-300 mb-3">Key Metrics</h4>
                 <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
                   <div className="flex flex-wrap items-center gap-6 md:gap-8">
-                    {visualization.kpis.map((kpi, index) => (
-                      <div key={index} className="flex items-center gap-3 flex-1 min-w-[150px]">
-                        <div className={`flex-shrink-0 ${kpi.trend === 'down' ? 'text-red-400' : kpi.trend === 'up' ? 'text-green-400' : 'text-slate-400'}`}>
-                          {getKpiIcon(kpi.icon)}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="text-[10px] text-slate-500 uppercase tracking-wide mb-0.5 truncate">
-                            {kpi.label}
+                    {visualization.kpis.map((kpi, index) => {
+                      // Determine status color for v2
+                      const statusColor = kpi.status === 'critical' ? 'text-red-400' 
+                        : kpi.status === 'warning' ? 'text-yellow-400'
+                        : kpi.status === 'success' ? 'text-green-400'
+                        : kpi.trend === 'down' ? 'text-red-400' 
+                        : kpi.trend === 'up' ? 'text-green-400' 
+                        : 'text-slate-400';
+                      
+                      return (
+                        <div key={index} className="flex items-center gap-3 flex-1 min-w-[150px]">
+                          <div className={`flex-shrink-0 ${statusColor}`}>
+                            {getKpiIcon(kpi.icon)}
                           </div>
-                          <div className={`text-lg font-semibold leading-tight ${kpi.trend === 'down' ? 'text-red-400' : kpi.trend === 'up' ? 'text-green-400' : 'text-slate-200'}`}>
-                            {kpi.value}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-0.5">
+                              <div className="text-[10px] text-slate-500 uppercase tracking-wide truncate">
+                                {kpi.label}
+                              </div>
+                              {kpi.status && (
+                                <span className={`text-[9px] px-1.5 py-0.5 rounded ${
+                                  kpi.status === 'critical' ? 'bg-red-500/20 text-red-400'
+                                  : kpi.status === 'warning' ? 'bg-yellow-500/20 text-yellow-400'
+                                  : kpi.status === 'success' ? 'bg-green-500/20 text-green-400'
+                                  : 'bg-slate-700/50 text-slate-400'
+                                }`}>
+                                  {kpi.status}
+                                </span>
+                              )}
+                            </div>
+                            <div className={`text-lg font-semibold leading-tight ${statusColor}`}>
+                              {kpi.value}
+                            </div>
+                            {kpi.subtitle && (
+                              <div className="text-xs text-slate-400 mt-0.5">
+                                {kpi.subtitle}
+                              </div>
+                            )}
+                            {kpi.trend && (
+                              <div className={`text-xs mt-0.5 ${kpi.trend.includes('-') ? 'text-red-400' : kpi.trend.includes('+') ? 'text-green-400' : 'text-slate-400'}`}>
+                                {kpi.trend}
+                              </div>
+                            )}
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -761,29 +1153,77 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               <div className="mt-6">
                 <h4 className="text-sm font-semibold text-slate-300 mb-3">Recommendations</h4>
                 <div className="space-y-3">
-                  {generateRecommendations().map((rec, index) => (
-                    <div key={index} className="flex items-start gap-3 p-4 bg-slate-800/50 rounded-lg border border-slate-700">
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${
-                        rec.color === 'blue' ? 'bg-blue-500/20' : 
-                        rec.color === 'orange' ? 'bg-orange-500/20' : 
-                        rec.color === 'green' ? 'bg-green-500/20' : 
-                        'bg-cyan-500/20'
-                      }`}>
-                        <Info className={`w-3 h-3 ${
-                          rec.color === 'blue' ? 'text-blue-400' : 
-                          rec.color === 'orange' ? 'text-orange-400' : 
-                          rec.color === 'green' ? 'text-green-400' : 
-                          'text-cyan-400'
-                        }`} />
-                      </div>
-                      <div className="flex-1">
-                        <div className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1">
-                          {rec.category}
+                  {generateRecommendations().map((rec, index) => {
+                    // Determine priority badge styling
+                    const priorityBadgeClass = rec.priority === 'high' 
+                      ? 'bg-red-500/20 text-red-400 border-red-500/30'
+                      : rec.priority === 'medium'
+                      ? 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30'
+                      : rec.priority === 'low'
+                      ? 'bg-blue-500/20 text-blue-400 border-blue-500/30'
+                      : '';
+                    
+                    return (
+                      <div key={index} className="flex items-start gap-3 p-4 bg-slate-800/50 rounded-lg border border-slate-700">
+                        <div className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                          rec.color === 'blue' ? 'bg-blue-500/20' : 
+                          rec.color === 'orange' ? 'bg-orange-500/20' : 
+                          rec.color === 'green' ? 'bg-green-500/20' : 
+                          'bg-cyan-500/20'
+                        }`}>
+                          <Info className={`w-3 h-3 ${
+                            rec.color === 'blue' ? 'text-blue-400' : 
+                            rec.color === 'orange' ? 'text-orange-400' : 
+                            rec.color === 'green' ? 'text-green-400' : 
+                            'text-cyan-400'
+                          }`} />
                         </div>
-                        <p className="text-slate-200 leading-relaxed">{rec.text}</p>
+                        <div className="flex-1 space-y-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wide">
+                              {rec.category}
+                            </div>
+                            {rec.priority && (
+                              <span className={`text-[10px] px-2 py-0.5 rounded border ${priorityBadgeClass}`}>
+                                {rec.priority.toUpperCase()}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-slate-200 leading-relaxed">{rec.text}</p>
+                          
+                          {/* v2: Metrics display */}
+                          {rec.metrics && (rec.metrics.impact || rec.metrics.deviation) && (
+                            <div className="flex items-center gap-4 text-xs text-slate-400 pt-1 border-t border-slate-700/50">
+                              {rec.metrics.impact && (
+                                <span>
+                                  <span className="text-slate-500">Impact: </span>
+                                  <span className="text-slate-300 font-medium">{rec.metrics.impact}</span>
+                                </span>
+                              )}
+                              {rec.metrics.deviation && (
+                                <span>
+                                  <span className="text-slate-500">Deviation: </span>
+                                  <span className="text-slate-300 font-medium">{rec.metrics.deviation}</span>
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          
+                          {/* v2: Actions list */}
+                          {rec.actions && rec.actions.length > 0 && (
+                            <div className="pt-2 space-y-1">
+                              <div className="text-xs text-slate-500 uppercase tracking-wide mb-1">Actions:</div>
+                              <ul className="list-disc list-inside space-y-1 text-sm text-slate-300">
+                                {rec.actions.map((action, actionIdx) => (
+                                  <li key={actionIdx} className="leading-relaxed">{action}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

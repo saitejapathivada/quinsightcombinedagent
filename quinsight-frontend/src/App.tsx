@@ -34,7 +34,10 @@ import {
   executeFaqById,
   generateSessionId,
   type QueryResponse,
+  type PipelineProgressEvent,
+  type PipelineProgressCallback,
 } from "./services/api";
+import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
 // import logoImage from 'figma:asset/e8407959466fc3dfc24991fc33f93d75f5149e73.png';
 // TODO: Replace with actual logo image
 const logoImage = '/vite.svg'; // Placeholder - replace with your logo
@@ -458,6 +461,32 @@ export default function App() {
     setConversationSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
   };
 
+  // Handle pipeline progress events from backend
+  const handlePipelineProgress: PipelineProgressCallback = (progress: PipelineProgressEvent) => {
+    console.log('Pipeline progress received:', progress);
+    
+    // Update steps sequentially (forward-only progression)
+    setSteps(prevSteps => {
+      const updated = updateStepsSequentially(prevSteps, progress);
+      console.log('Updated steps:', updated.map((s: ExecutionStep) => `${s.id}:${s.status}`).join(', '));
+      return updated;
+    });
+    
+    // Also update conversation steps if in conversation mode
+    if (viewMode === 'conversation') {
+      setConversationSteps(prevSteps => updateStepsSequentially(prevSteps, progress));
+    }
+    
+    // Update app state to 'running' when we receive progress updates
+    if (appState === 'tracing' || appState === 'empty') {
+      setAppState('running');
+    }
+  };
+  
+  // Get current processing stage for display
+  const currentProcessingStage = getCurrentActiveStage(steps);
+  const currentStageName = currentProcessingStage ? getCurrentStageName(currentProcessingStage) : null;
+
   // Toggle sidebar functions
   const toggleLeftSidebar = () => {
     setIsLeftSidebarCollapsed(prev => !prev);
@@ -838,49 +867,8 @@ export default function App() {
   };
 
   const handleLogsComplete = () => {
-    setAppState('running');
-    clearAllTimers();
-    setIsAnimating(true);
-    
-    let currentStepIndex = 0;
-    
-    stepIntervalRef.current = setInterval(() => {
-      if (currentStepIndex >= executionSteps.length) {
-        clearAllTimers();
-        return;
-      }
-
-      setSteps(prevSteps => {
-        const newSteps = [...prevSteps];
-        if (currentStepIndex < newSteps.length) {
-          newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'running' };
-        }
-        return newSteps;
-      });
-
-      const stepTimeout = setTimeout(() => {
-        setSteps(prevSteps => {
-          const newSteps = [...prevSteps];
-          if (currentStepIndex < newSteps.length) {
-            newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'completed' };
-          }
-          return newSteps;
-        });
-
-        currentStepIndex++;
-        
-        if (currentStepIndex >= executionSteps.length) {
-          clearAllTimers();
-          const resultsTimeout = setTimeout(() => {
-            setAppState('results');
-            setIsAnimating(false);
-          }, 250);
-          stepTimeoutRefs.current.add(resultsTimeout);
-        }
-      }, 200);
-      
-      stepTimeoutRefs.current.add(stepTimeout);
-    }, 250);
+    // Session tracing logs completed - pipeline updates now come from backend events via handlePipelineProgress
+    // No longer need to manually animate steps here
   };
 
   const executeQuery = async (queryText: string, isRetry = false) => {
@@ -889,6 +877,8 @@ export default function App() {
       return;
     }
 
+    // Clear old results immediately when new query starts
+    setQueryResult(null);
     clearAllTimers();
     setCurrentQuery(queryText);
     setQuery('');
@@ -924,19 +914,20 @@ export default function App() {
       setSessionId(currentSessionId);
     }
 
-    // Start pipeline animation
-    handleLogsComplete();
-    
-    // Call API to execute query with the session ID
+    // Call API to execute query with the session ID and progress callback
     try {
       const response = await apiExecuteQuery({ 
         query: queryText, 
-        sessionId: currentSessionId 
+        sessionId: currentSessionId,
+        onProgress: handlePipelineProgress
       });
       
       if (response.success && response.data) {
         setQueryResult(response);
         setApiError(null);
+        setIsAnimating(false);
+        setAppState('results');
+        // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
         throw new Error(response.error || 'Failed to execute query');
       }
@@ -1042,6 +1033,8 @@ export default function App() {
     
     // Dashboard mode handling
     // Execute FAQ query using the ID-based endpoint
+    // Clear old results immediately when new query starts
+    setQueryResult(null);
     clearAllTimers();
     setCurrentQuery(questionText);
     setQuery('');
@@ -1074,13 +1067,10 @@ export default function App() {
       setSessionId(currentSessionId);
     }
 
-    // Start pipeline animation
-    handleLogsComplete();
-    
-    // Call FAQ API endpoint
+    // Call FAQ API endpoint with progress callback
     try {
       console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
-      const response = await executeFaqById(questionId, currentSessionId);
+      const response = await executeFaqById(questionId, currentSessionId, 0, handlePipelineProgress);
       console.log('FAQ execution response:', response);
       
       if (response.success && response.data) {
@@ -1088,6 +1078,7 @@ export default function App() {
         setApiError(null);
         setIsAnimating(false);
         setAppState('results');
+        // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
         throw new Error(response.error || 'Failed to execute FAQ query');
       }
@@ -1270,9 +1261,9 @@ export default function App() {
   const getCurrentStatus = () => {
     if (appState === 'results') return { text: 'Complete', icon: CheckCircle, color: 'text-green-400' };
     if (appState === 'running') {
-      const runningStep = steps.find(step => step.status === 'running');
+      // Use the current stage name from pipeline progress
       return { 
-        text: runningStep ? `Processing: ${runningStep.label}` : 'Processing...', 
+        text: currentStageName ? `Processing: ${currentStageName}` : 'Processing...', 
         icon: Loader2, 
         color: 'text-primary',
         spinning: true
@@ -1726,15 +1717,40 @@ export default function App() {
 
             <div className="flex-1 overflow-y-auto relative z-10 scroll-thin">
               <div className="max-w-6xl mx-auto p-6 space-y-6">
+                {/* Show pipeline as soon as query starts (tracing state shows all grey) */}
                 <ExecutionStepper
                   steps={steps}
-                  isVisible={appState === 'running' || appState === 'results'}
+                  isVisible={appState === 'tracing' || appState === 'running' || appState === 'results'}
                   isCompleted={appState === 'results'}
                 />
 
+                {/* Show processing message below pipeline when tracing (before first pipeline event) */}
+                {appState === 'tracing' && (
+                  <div className="flex items-center justify-center py-4 relative z-10">
+                    <div className="text-center">
+                      <Loader2 className="w-5 h-5 animate-spin text-primary mx-auto mb-2" />
+                      <p className="text-sm text-muted-foreground">
+                        Processing your question...
+                      </p>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Show processing message below pipeline when running (with current stage) */}
+                {appState === 'running' && currentStageName && (
+                  <div className="flex items-center justify-center py-4 relative z-10">
+                    <div className="text-center">
+                      <Loader2 className="w-5 h-5 animate-spin text-primary mx-auto mb-2" />
+                      <p className="text-sm text-muted-foreground">
+                        Processing: {currentStageName}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <div className="relative z-10">
                   <ResultsStack
-                    isVisible={appState === 'results'}
+                    isVisible={appState === 'running' || appState === 'results'}
                     query={currentQuery}
                     onSaveQuery={handleSaveQuery}
                     apiData={queryResult?.data}
@@ -1798,19 +1814,6 @@ export default function App() {
                         <h3 className="text-primary mb-2">Demographics Impact</h3>
                         <p className="text-sm text-muted-foreground">Understand demographic effects on margins</p>
                       </Card>
-                    </div>
-                  </div>
-                )}
-
-                {(appState === 'tracing' || appState === 'running') && (
-                  <div className="flex items-center justify-center py-24 relative z-10">
-                    <div className="text-center">
-                      <Loader2 className="w-8 h-8 animate-spin text-primary mx-auto mb-4" />
-                      <h3 className="text-lg mb-2">Processing your question</h3>
-                      <p className="text-muted-foreground">
-                        {appState === 'tracing' ? 'Understanding your query...' : 
-                         currentStatus ? currentStatus.text : 'Analyzing data...'}
-                      </p>
                     </div>
                   </div>
                 )}

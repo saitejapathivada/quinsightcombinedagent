@@ -85,7 +85,7 @@ function addBedrockHeaders(headers: Record<string, string>, sessionId: string, t
 }
 
 // Helper function to read Server-Sent Events (SSE) stream
-async function readSSEStream(response: Response): Promise<QueryResponse> {
+async function readSSEStream(response: Response, onProgress?: PipelineProgressCallback): Promise<QueryResponse> {
   // Check if body exists and is readable
   if (!response.body) {
     throw new Error('Response body is null or undefined');
@@ -167,41 +167,84 @@ async function readSSEStream(response: Response): Promise<QueryResponse> {
           const jsonStr = trimmed.substring(6).trim(); // Remove "data: " prefix
           
           if (jsonStr) {
-            accumulatedData += jsonStr;
             console.log('Extracted JSON from data line:', jsonStr.substring(0, 200));
             
             // Try to parse if it looks like complete JSON
             try {
               const parsed = JSON.parse(jsonStr);
-              console.log('Successfully parsed SSE JSON:', {
-                hasQuery: !!parsed.query,
-                hasData: !!parsed.data,
-                hasVisualization: !!parsed.visualization,
-                keys: Object.keys(parsed),
-              });
-              console.log('Full SSE Response:', parsed);
-              // Check if this is a valid Bedrock response
-              if (parsed.query !== undefined || parsed.data !== undefined) {
+              
+              // Check the event type
+              if (parsed.type === 'pipeline_progress') {
+                // Handle pipeline progress event
+                console.log('Pipeline progress event:', parsed);
+                if (onProgress) {
+                  onProgress(parsed as PipelineProgressEvent);
+                }
+                // Continue reading stream
+                continue;
+              } else if (parsed.type === 'final_response') {
+                // Handle final response event
+                console.log('Final response event received:', {
+                  hasQuery: !!parsed.query,
+                  hasData: !!parsed.data,
+                  hasVisualization: !!parsed.visualization,
+                });
+                // Transform the final response to QueryResponse format
+                const bedrockResponse: BedrockAgentCoreResponse = {
+                  query: parsed.query,
+                  data: parsed.data || [],
+                  visualization: parsed.visualization,
+                };
+                const transformed = transformBedrockResponse(bedrockResponse);
+                console.log('Transformed Response:', transformed);
+                return transformed;
+              } else if (parsed.query !== undefined || parsed.data !== undefined) {
+                // Legacy format (backward compatibility)
+                console.log('Legacy Bedrock response format detected');
                 const transformed = transformBedrockResponse(parsed);
                 console.log('Transformed Response:', transformed);
                 return transformed;
               }
+              
+              // If it's not a recognized type, accumulate for later parsing
+              accumulatedData += jsonStr;
             } catch (e) {
               console.log('JSON parse failed for single line, will try accumulated:', e);
               // Not complete JSON in this line, might be chunked
+              accumulatedData += jsonStr;
             }
           }
         } else if (trimmed.startsWith('{')) {
-          // JSON without "data: " prefix
-          accumulatedData += trimmed;
+          // JSON without "data: " prefix (legacy format)
           console.log('Found JSON line without data prefix:', trimmed.substring(0, 200));
           try {
             const parsed = JSON.parse(trimmed);
-            if (parsed.query !== undefined || parsed.data !== undefined) {
+            
+            // Check the event type
+            if (parsed.type === 'pipeline_progress') {
+              console.log('Pipeline progress event (no data prefix):', parsed);
+              if (onProgress) {
+                onProgress(parsed as PipelineProgressEvent);
+              }
+              continue;
+            } else if (parsed.type === 'final_response') {
+              console.log('Final response event (no data prefix) received');
+              const bedrockResponse: BedrockAgentCoreResponse = {
+                query: parsed.query,
+                data: parsed.data || [],
+                visualization: parsed.visualization,
+              };
+              return transformBedrockResponse(bedrockResponse);
+            } else if (parsed.query !== undefined || parsed.data !== undefined) {
+              // Legacy format
               return transformBedrockResponse(parsed);
             }
+            
+            // Accumulate if not recognized
+            accumulatedData += trimmed;
           } catch (e) {
             console.log('JSON parse failed, will try accumulated:', e);
+            accumulatedData += trimmed;
           }
         }
       }
@@ -244,11 +287,22 @@ async function readSSEStream(response: Response): Promise<QueryResponse> {
       try {
         const parsed = JSON.parse(accumulatedData.trim());
         console.log('Successfully parsed final accumulated SSE data:', {
+          type: parsed.type,
           hasQuery: !!parsed.query,
           hasData: !!parsed.data,
           keys: Object.keys(parsed),
         });
-        if (parsed.query !== undefined || parsed.data !== undefined) {
+        
+        // Check the event type
+        if (parsed.type === 'final_response') {
+          const bedrockResponse: BedrockAgentCoreResponse = {
+            query: parsed.query,
+            data: parsed.data || [],
+            visualization: parsed.visualization,
+          };
+          return transformBedrockResponse(bedrockResponse);
+        } else if (parsed.query !== undefined || parsed.data !== undefined) {
+          // Legacy format
           return transformBedrockResponse(parsed);
         }
       } catch (e) {
@@ -363,10 +417,128 @@ export function generateTraceId(): string {
   return `trace-${timestamp}-${random1}-${random2}-${random3}`.substring(0, 50); // Ensure at least 33 chars
 }
 
+// Pipeline Progress Event Type
+export interface PipelineProgressEvent {
+  type: "pipeline_progress";
+  stage: "router" | "guardrails" | "metadata" | "sql" | "execution" | "results";
+  status: "pending" | "in_progress" | "completed" | "error";
+  message: string;
+  query?: string;        // Present for "sql" stage when completed
+  rows?: number;         // Present for "execution" stage when completed
+  error?: string;        // Present when status is "error"
+}
+
+// Final Response Event Type
+export interface FinalResponseEvent {
+  type: "final_response";
+  query: string;
+  data: Array<Record<string, any>>;
+  visualization?: {
+    status: string;
+    kpis?: Array<{
+      label: string;
+      value: string;
+      icon: string;
+      trend: string | null;
+      status?: string;
+      subtitle?: string;
+    }>;
+    data?: {
+      columns: string[];
+      rows: any[];
+    };
+    visualization?: {
+      type: string;
+      title: string;
+      chart_data: {
+        data?: Array<Record<string, any>>;
+        dataKeys?: Array<{
+          key: string;
+          name: string;
+          stroke?: string;
+          strokeWidth?: number;
+          fill?: string;
+        }>;
+        xAxisKey?: string;
+        xAxisLabel?: string;
+        yAxisLabel?: string;
+        labels?: string[];
+        datasets?: Array<{
+          label: string;
+          data: number[];
+          borderColor?: string;
+          backgroundColor?: string;
+          fill?: boolean;
+          tension?: number;
+          pointRadius?: number;
+          pointHoverRadius?: number;
+          pointBackgroundColor?: string;
+          pointBorderColor?: string;
+          pointBorderWidth?: number;
+        }>;
+      };
+      gradients?: Array<{
+        id: string;
+        type: 'linear' | 'radial';
+        x1?: string;
+        y1?: string;
+        x2?: string;
+        y2?: string;
+        stops: Array<{
+          offset: string;
+          stopColor: string;
+          stopOpacity: number;
+        }>;
+      }>;
+      referenceLines?: Array<{
+        type: 'horizontal' | 'vertical';
+        value: number;
+        label?: string;
+        stroke?: string;
+        strokeDasharray?: string;
+        strokeWidth?: number;
+      }>;
+      config?: any;
+      alternative_views?: Array<{
+        type: string;
+        description: string;
+      }>;
+    };
+    insights?: {
+      key_findings?: string[];
+      recommendations?: Array<{
+        category: string;
+        text: string;
+        color: string;
+        priority?: 'high' | 'medium' | 'low';
+        metrics?: {
+          impact?: string;
+          deviation?: string;
+        };
+        actions?: string[];
+      }>;
+    };
+    metadata?: {
+      row_count?: number;
+      column_count?: number;
+      columns?: string[];
+      chart_reasoning?: string;
+      question_id?: string;
+      source?: string;
+      total_rows?: number;
+      visualization_rows?: number;
+    };
+  };
+}
+
+// Progress callback type
+export type PipelineProgressCallback = (progress: PipelineProgressEvent) => void;
+
 // Types for API requests and responses
 export interface QueryRequest {
   query: string;
   sessionId?: string;
+  onProgress?: PipelineProgressCallback;
 }
 
 export interface QueryResponse {
@@ -382,6 +554,8 @@ export interface QueryResponse {
         value: string;
         icon: string;
         trend: string | null;
+        status?: string; // v2: status indicator
+        subtitle?: string; // v2: additional subtitle
       }>;
       data?: {
         columns: string[];
@@ -391,8 +565,21 @@ export interface QueryResponse {
         type: string;
         title: string;
         chart_data: {
-          labels: string[];
-          datasets: Array<{
+          // v2 format
+          data?: Array<Record<string, any>>;
+          dataKeys?: Array<{
+            key: string;
+            name: string;
+            stroke?: string;
+            strokeWidth?: number;
+            fill?: string;
+          }>;
+          xAxisKey?: string;
+          xAxisLabel?: string;
+          yAxisLabel?: string;
+          // Legacy format
+          labels?: string[];
+          datasets?: Array<{
             label: string;
             data: number[];
             borderColor?: string;
@@ -406,6 +593,28 @@ export interface QueryResponse {
             pointBorderWidth?: number;
           }>;
         };
+        // v2: gradients and referenceLines
+        gradients?: Array<{
+          id: string;
+          type: 'linear' | 'radial';
+          x1?: string;
+          y1?: string;
+          x2?: string;
+          y2?: string;
+          stops: Array<{
+            offset: string;
+            stopColor: string;
+            stopOpacity: number;
+          }>;
+        }>;
+        referenceLines?: Array<{
+          type: 'horizontal' | 'vertical';
+          value: number;
+          label?: string;
+          stroke?: string;
+          strokeDasharray?: string;
+          strokeWidth?: number;
+        }>;
         config?: any;
         alternative_views?: Array<{
       type: string;
@@ -418,6 +627,13 @@ export interface QueryResponse {
           category: string;
           text: string;
           color: string;
+          // v2: enhanced recommendations
+          priority?: 'high' | 'medium' | 'low';
+          metrics?: {
+            impact?: string;
+            deviation?: string;
+          };
+          actions?: string[];
         }>;
       };
       metadata?: {
@@ -427,6 +643,9 @@ export interface QueryResponse {
         chart_reasoning?: string;
         question_id?: string;
         source?: string;
+        // v2: additional metadata
+        total_rows?: number;
+        visualization_rows?: number;
       };
     };
     insights?: string[];
@@ -594,7 +813,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
         try {
           // Add a small delay to allow stream to initialize (some backends need this)
           await new Promise(resolve => setTimeout(resolve, 100));
-          return await readSSEStream(response);
+          return await readSSEStream(response, request.onProgress);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
           const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -891,89 +1110,86 @@ export interface FaqQuestion {
 
 /**
  * Bedrock AgentCore API Response (raw format from backend)
+ * Supports both v1 and v2 response formats
  */
 interface BedrockAgentCoreResponse {
   query: string;
   data: any[];
   visualization?: {
     query?: string; // Optional query string in visualization wrapper
-    visualization?: {
-      status: string;
-      kpis?: Array<{
-        label: string;
-        value: string;
-        icon: string;
-        trend: string | null;
-      }>;
-      data?: {
-        columns: string[];
-        rows: any[];
-      };
-      visualization?: {
-        type: string;
-        title: string;
-        chart_data?: {
-          // New format from Bedrock AgentCore
-          data?: Array<Record<string, any>>;
-          dataKeys?: Array<{
-            key: string;
-            name: string;
-            stroke?: string;
-            fill?: string;
-          }>;
-          xAxisKey?: string;
-          xAxisLabel?: string;
-          yAxisLabel?: string;
-          // Legacy format (for backward compatibility)
-          labels?: string[];
-          datasets?: Array<{
-            label: string;
-            data: number[];
-            borderColor?: string;
-            backgroundColor?: string;
-            fill?: boolean;
-            tension?: number;
-            pointRadius?: number;
-            pointHoverRadius?: number;
-            pointBackgroundColor?: string;
-            pointBorderColor?: string;
-            pointBorderWidth?: number;
-          }>;
-        };
-        config?: any;
-        alternative_views?: Array<{
-          type: string;
-          description: string;
-        }>;
-      };
-      insights?: {
-        key_findings?: string[];
-        recommendations?: Array<{
-          category: string;
-          text: string;
-          color: string;
-        }>;
-      };
-      metadata?: {
-        row_count?: number;
-        column_count?: number;
-        columns?: string[];
-        chart_reasoning?: string;
-        question_id?: string;
-        source?: string;
-      };
-    };
-    // For backward compatibility - direct properties on visualization wrapper
     status?: string;
     kpis?: Array<{
       label: string;
       value: string;
       icon: string;
       trend: string | null;
+      status?: string; // v2: status indicator (e.g., "critical")
+      subtitle?: string; // v2: additional subtitle text
     }>;
     data?: {
       columns: string[];
       rows: any[];
+    };
+    visualization?: {
+      type: string;
+      title: string;
+      chart_data?: {
+        // v2 format: data array with dataKeys
+        data?: Array<Record<string, any>>;
+        dataKeys?: Array<{
+          key: string;
+          name: string;
+          stroke?: string;
+          strokeWidth?: number;
+          fill?: string;
+        }>;
+        xAxisKey?: string;
+        xAxisLabel?: string;
+        yAxisLabel?: string;
+        // Legacy format (for backward compatibility)
+        labels?: string[];
+        datasets?: Array<{
+          label: string;
+          data: number[];
+          borderColor?: string;
+          backgroundColor?: string;
+          fill?: boolean;
+          tension?: number;
+          pointRadius?: number;
+          pointHoverRadius?: number;
+          pointBackgroundColor?: string;
+          pointBorderColor?: string;
+          pointBorderWidth?: number;
+        }>;
+      };
+      // v2: gradients array for chart gradients
+      gradients?: Array<{
+        id: string;
+        type: 'linear' | 'radial';
+        x1?: string;
+        y1?: string;
+        x2?: string;
+        y2?: string;
+        stops: Array<{
+          offset: string;
+          stopColor: string;
+          stopOpacity: number;
+        }>;
+      }>;
+      // v2: reference lines for charts
+      referenceLines?: Array<{
+        type: 'horizontal' | 'vertical';
+        value: number;
+        label?: string;
+        stroke?: string;
+        strokeDasharray?: string;
+        strokeWidth?: number;
+      }>;
+      config?: any;
+      alternative_views?: Array<{
+        type: string;
+        description: string;
+      }>;
     };
     insights?: {
       key_findings?: string[];
@@ -981,6 +1197,13 @@ interface BedrockAgentCoreResponse {
         category: string;
         text: string;
         color: string;
+        // v2: enhanced recommendations
+        priority?: 'high' | 'medium' | 'low';
+        metrics?: {
+          impact?: string;
+          deviation?: string;
+        };
+        actions?: string[];
       }>;
     };
     metadata?: {
@@ -990,6 +1213,9 @@ interface BedrockAgentCoreResponse {
       chart_reasoning?: string;
       question_id?: string;
       source?: string;
+      // v2: additional metadata
+      total_rows?: number;
+      visualization_rows?: number;
     };
   };
 }
@@ -1080,18 +1306,22 @@ export async function getFaqQueries(activeRole?: string): Promise<FaqQuestion[]>
 
 /**
  * Transform Bedrock AgentCore response to QueryResponse format
- * Handles nested visualization structure from backend
+ * Handles both v1 and v2 nested visualization structures from backend
  */
 function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): QueryResponse {
   // The backend returns visualization with a nested structure:
-  // visualization.visualization contains the actual visualization data
-  // We need to extract from the nested structure if it exists
+  // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
+  // v1 format: visualization.visualization contains everything
   const visWrapper = bedrockResponse.visualization;
-  const visData = visWrapper?.visualization || visWrapper;
   
-  // Extract the inner visualization object if it exists
-  // Use type assertion since the structure can vary
-  const innerVisualization = (visData as any)?.visualization;
+  // Extract visualization data - handle both v1 and v2 formats
+  // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
+  // v1 format: visualization.visualization contains everything
+  const visData = visWrapper?.visualization || visWrapper;
+  const innerVisualization = (visWrapper?.visualization as any)?.visualization || visWrapper?.visualization;
+  
+  // Extract the actual chart visualization (supports nested structure)
+  const chartVisualization = innerVisualization || visData;
   
   return {
       success: true,
@@ -1099,24 +1329,27 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
       sqlQuery: bedrockResponse.query || '',
       tableData: bedrockResponse.data || [],
         summary: {},
-      visualization: visData ? {
-        status: visData.status || 'complete',
-        kpis: visData.kpis,
-        data: visData.data,
-        visualization: innerVisualization ? {
-          type: innerVisualization.type || '',
-          title: innerVisualization.title || '',
-          chart_data: innerVisualization.chart_data || {
+      visualization: visWrapper ? {
+        status: visWrapper.status || (visData as any)?.status || 'complete',
+        kpis: visWrapper.kpis || (visData as any)?.kpis,
+        data: visWrapper.data || (visData as any)?.data,
+        visualization: chartVisualization ? {
+          type: chartVisualization.type || '',
+          title: chartVisualization.title || '',
+          chart_data: chartVisualization.chart_data || {
             labels: [],
             datasets: [],
           },
-          config: innerVisualization.config,
-          alternative_views: innerVisualization.alternative_views,
+          // v2: include gradients and referenceLines
+          gradients: (chartVisualization as any).gradients,
+          referenceLines: (chartVisualization as any).referenceLines,
+          config: chartVisualization.config,
+          alternative_views: chartVisualization.alternative_views,
         } : undefined,
-        insights: visData.insights,
-        metadata: visData.metadata,
+        insights: visWrapper.insights || (visData as any)?.insights,
+        metadata: visWrapper.metadata || (visData as any)?.metadata,
       } : undefined,
-      insights: visData?.insights?.key_findings || [],
+      insights: visWrapper?.insights?.key_findings || (visData as any)?.insights?.key_findings || [],
       },
       metadata: {
         executionTime: 0,
@@ -1134,7 +1367,7 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
  * @param sessionId - Optional session ID to use (if not provided, will generate one)
  * @param retryCount - Internal retry counter for empty SSE stream handling
  */
-export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0): Promise<QueryResponse> {
+export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0, onProgress?: PipelineProgressCallback): Promise<QueryResponse> {
   // Use provided sessionId or generate a new one (for backward compatibility)
   const currentSessionId = sessionId || generateSessionId();
   const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
@@ -1230,7 +1463,7 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
         const responseClone = response.clone();
         
         try {
-          return await readSSEStream(response);
+          return await readSSEStream(response, onProgress);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
           const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -1289,8 +1522,8 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
             // Wait before retrying to allow backend to initialize
             await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
             
-            // Retry the FAQ query with same sessionId
-            return executeFaqById(questionId, currentSessionId, retryCount + 1);
+            // Retry the FAQ query with same sessionId and onProgress callback
+            return executeFaqById(questionId, currentSessionId, retryCount + 1, onProgress);
           }
           
           // Provide more helpful error message with AWS Request ID for backend team
