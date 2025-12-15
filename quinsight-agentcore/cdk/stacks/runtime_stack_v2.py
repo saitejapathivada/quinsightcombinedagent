@@ -52,10 +52,10 @@ try:
         get_model_arns
     )
     MODELS_IMPORTED = True
-    print(f"✅ Successfully imported model config from {project_root}/shared/model_config.py")
+    print(f"[OK] Successfully imported model config from {project_root}/shared/model_config.py")
 except ImportError as e:
     MODELS_IMPORTED = False
-    print(f"⚠️  Warning: Could not import model config from {project_root}/shared/model_config.py: {e}")
+    print(f"[WARN] Warning: Could not import model config from {project_root}/shared/model_config.py: {e}")
     print("   Using fallback configuration")
 
 
@@ -863,7 +863,7 @@ def handler(event, context):
                 sql_authorization_model = "qwen.qwen3-coder-30b-a3b-v1:0"
                 metadata_model = "qwen.qwen3-32b-v1:0"
                 visualization_model = "qwen.qwen3-32b-v1:0"
-                print("⚠️  Warning: Using hardcoded default model IDs (model_config.py import failed)")
+                print("[WARN] Warning: Using hardcoded default model IDs (model_config.py import failed)")
                 print("   These defaults match model_config.py MODELS dict:")
                 print(f"     Supervisor: {supervisor_model}")
                 print(f"     SQL Generation: {sql_generation_model}")

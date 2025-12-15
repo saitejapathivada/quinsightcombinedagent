@@ -790,9 +790,11 @@ async def handler(payload: Dict[str, Any]):
         yield _emit_pipeline_progress("router", "completed", message=f"Request routed to {routing_decision}")
         
         # Stage 2: Guardrails - Request validation
+        # Note: Guardrails validation is skipped, but we still validate basic request parameters for error handling
         if not question_id and not question:
             # Validation failed - missing required parameters
-            yield _emit_pipeline_progress("guardrails", "error", error="Either question_id or question must be provided")
+            # Commented out: Guardrails error emission since guardrails are skipped
+            # yield _emit_pipeline_progress("guardrails", "error", error="Either question_id or question must be provided")
             result = {
                 "query": None,
                 "data": [],
@@ -804,7 +806,7 @@ async def handler(payload: Dict[str, Any]):
             yield result
             return
         
-        yield _emit_pipeline_progress("guardrails", "completed", message="Request validated successfully")
+        yield _emit_pipeline_progress("guardrails", "skipped", message="Guardrails validation skipped - not yet implemented")
         
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
@@ -851,6 +853,12 @@ async def handler(payload: Dict[str, Any]):
                 # Step 2: Execute FAQ path
                 with _child_span(obs, "execute_faq_path", span_type="chain") as faq_path_span:
                     
+                    # Stage 3: Metadata - Skipped for FAQ path (using pre-configured SQL)
+                    yield _emit_pipeline_progress("metadata", "skipped", message="Metadata discovery skipped - using pre-configured SQL query")
+                    
+                    # Stage 4: SQL - Start retrieving pre-configured SQL query
+                    yield _emit_pipeline_progress("sql", "in_progress", message="Retrieving pre-configured SQL query from FAQ")
+                    
                     # Step 2a: Fetch FAQ data by invoking FAQ Lambda
                     # The Lambda retrieves SQL template from DynamoDB and executes on Redshift
                     faq_start = time.time()
@@ -872,8 +880,8 @@ async def handler(payload: Dict[str, Any]):
                 
                 # Check for errors in FAQ Lambda response
                 if "error" in faq_result:
-                    # Execution stage error
-                    yield _emit_pipeline_progress("execution", "error", error=faq_result["error"])
+                    # SQL stage error (failed to retrieve SQL)
+                    yield _emit_pipeline_progress("sql", "error", error=faq_result["error"])
                     total_time = time.time() - request_start
                     logger.error(
                         "[PERF] FAQ processing failed - id=%s, faq_lambda_time=%.3fs, total_time=%.3fs, error=%s",
@@ -897,13 +905,13 @@ async def handler(payload: Dict[str, Any]):
                         request_id, row_count, query_length, faq_time
                     )
                     
-                    # Stage 3: Metadata - Schema discovered automatically when FAQ SQL is received
-                    yield _emit_pipeline_progress("metadata", "completed", message=f"Schema discovered from FAQ SQL query")
-                    
-                    # Stage 4: SQL - SQL query received from FAQ (pre-configured)
+                    # Stage 4: SQL - SQL query retrieved successfully (fast - DynamoDB fetch completed quickly)
                     yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="Pre-configured SQL query retrieved from FAQ")
                     
-                    # Stage 5: Execution - Query executed successfully
+                    # Stage 5: Execution - Execution happened during Lambda (slower - Redshift query execution)
+                    yield _emit_pipeline_progress("execution", "in_progress", message="Executing query on Redshift")
+                    
+                    # Execution already completed in Lambda, so we acknowledge completion
                     yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
                     
                     # Step 2b: Generate visualization if we have data and visualization tool is available
@@ -1299,7 +1307,10 @@ async def handler(payload: Dict[str, Any]):
                                             columns = query_exec_result.get("columns", [])
                                             row_count = len(full_data)
                                             
-                                            # Stage 5: Execution - Query executed successfully
+                                            # Stage 5: Execution - Start execution acknowledgment (execution already happened in QueryExec)
+                                            yield _emit_pipeline_progress("execution", "in_progress", message="Executing query on Redshift")
+                                            
+                                            # Execution already completed in QueryExec agent, so we acknowledge completion
                                             yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
                                             
                                             logger.info(
