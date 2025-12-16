@@ -62,6 +62,13 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from contextlib import contextmanager
 
+# Import shared metrics utility
+try:
+    from shared.metrics import extract_agent_metrics
+except ImportError:
+    # Fallback if shared module not available
+    extract_agent_metrics = None
+
 try:
     from strands import Agent, tool
 except ImportError:
@@ -446,6 +453,20 @@ Return ONLY valid JSON matching the grounding payload structure - no explanation
     return _metadata_agent_singleton
 
 
+# Use shared metrics utility (imported at top of file)
+def _extract_agent_metrics(response: Any) -> Dict[str, Any]:
+    """
+    Extract metrics from AgentResult using shared utility.
+    
+    Falls back to empty dict if shared utility is not available.
+    """
+    if extract_agent_metrics:
+        return extract_agent_metrics(response)
+    else:
+        logger.warning("Shared metrics utility not available, returning empty metrics")
+        return {}
+
+
 def _parse_agent_response(response: Any) -> str:
     """
     Parse and format agent response into grounding payload JSON format.
@@ -745,13 +766,40 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             # Log response type for debugging
             logger.info(f"Agent response type: {type(response)}")
             
+            # Extract metrics from AgentResult
+            agent_metrics = _extract_agent_metrics(response)
+            
+            # Log metrics for observability
+            if agent_metrics:
+                logger.info(
+                    "[METRICS] Metadata Agent - duration=%.3fs, cycles=%d, tokens=%d (in=%d, out=%d), latency=%.1fms",
+                    agent_metrics.get('total_duration', claude_duration),
+                    agent_metrics.get('cycle_count', 0),
+                    agent_metrics.get('tokens', {}).get('total', 0),
+                    agent_metrics.get('tokens', {}).get('input', 0),
+                    agent_metrics.get('tokens', {}).get('output', 0),
+                    agent_metrics.get('latency_ms', 0)
+                )
+            
             # Extract response text for token calculation
             response_text = _parse_agent_response(response)
             
             if claude_span:
+                # Update span with both manual timing and Strands metrics
+                span_metadata = {"duration_seconds": claude_duration}
+                if agent_metrics:
+                    span_metadata.update({
+                        "strands_total_duration": agent_metrics.get('total_duration', 0),
+                        "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                        "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                        "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                        "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                        "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                    })
+                
                 claude_span.update(
                     output=response_text,  # Actual response text for token calculation
-                    metadata={"duration_seconds": claude_duration}
+                    metadata=span_metadata
                 )
         
         # Step 5: metadata_parse_response - parse grounding payload
@@ -767,12 +815,21 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                     }
                 )
         
-        # Ensure question is included in payload
+        # Ensure question is included in payload and add agent metrics
         try:
             parsed_result = json.loads(result)
             if "question" not in parsed_result or not parsed_result["question"]:
                 parsed_result["question"] = question
-                result = json.dumps(parsed_result, default=str, indent=2)
+            # Add agent metrics to the response (will be extracted by supervisor)
+            if agent_metrics:
+                parsed_result["_agent_metrics"] = {
+                    "agent_name": "metadata",
+                    "duration": agent_metrics.get('total_duration', 0),
+                    "cycles": agent_metrics.get('cycle_count', 0),
+                    "tokens": agent_metrics.get('tokens', {}),
+                    "latency_ms": agent_metrics.get('latency_ms', 0)
+                }
+            result = json.dumps(parsed_result, default=str, indent=2)
         except json.JSONDecodeError:
             # If result is not valid JSON, it's already an error payload
             pass

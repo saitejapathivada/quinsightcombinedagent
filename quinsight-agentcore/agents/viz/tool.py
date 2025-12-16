@@ -19,6 +19,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from contextlib import contextmanager
 
+# Import shared metrics utility
+try:
+    from shared.metrics import extract_agent_metrics
+except ImportError:
+    # Fallback if shared module not available
+    extract_agent_metrics = None
+
 try:
     from strands import Agent, tool
     try:
@@ -44,6 +51,12 @@ try:
 except ImportError:
     from .heuristics import analyze_data
 
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
 # Import Langfuse for observability
 try:
     from observability.langfuse_config import get_langfuse_client
@@ -51,12 +64,6 @@ try:
 except ImportError:
     logger.warning("Failed to import Langfuse, tracing will be disabled")
     langfuse_client = None
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 # Configure boto3 default session to use correct region for Bedrock
 # This ensures Strands Agent's BedrockModel uses the correct region
@@ -574,14 +581,30 @@ def _parse_agent_response(text_content: str, sql_query: str, results: List[Dict[
         return _create_error_response(sql_query, results, f"Failed to process visualization: {str(e)}")
 
 
-def _invoke_viz_agent(enhanced_message: str, system_prompt: str) -> Tuple[str, Any]:
-    """Invoke Claude using Strands Agent for visualization generation."""
+def _invoke_viz_agent(enhanced_message: str, system_prompt: str) -> Tuple[str, Any, Dict[str, Any]]:
+    """
+    Invoke Claude using Strands Agent for visualization generation.
+    
+    Returns:
+        Tuple of (text_content, raw_response, metrics_dict)
+        - text_content: Extracted JSON text content
+        - raw_response: Raw AgentResult object
+        - metrics_dict: Extracted metrics from AgentResult
+    """
     try:
         agent = _create_viz_agent()
         response = agent(enhanced_message)
         content = _extract_content_from_response(response)
         text_content = _extract_json_from_content(content)
-        return text_content or "", response
+        
+        # Extract metrics from AgentResult
+        metrics_dict = {}
+        if extract_agent_metrics:
+            metrics_dict = extract_agent_metrics(response)
+        else:
+            logger.warning("Shared metrics utility not available for Viz Agent")
+        
+        return text_content or "", response, metrics_dict
     except Exception as e:
         logger.error(f"Error in _invoke_viz_agent: {str(e)}")
         raise
@@ -817,10 +840,22 @@ def visualization_agent_tool(
                     
                     logger.info("Invoking Claude agent (message length=%d)", len(enhanced_message))
                     claude_start = time.time()
-                    text_content, raw_response = _invoke_viz_agent(
+                    text_content, raw_response, agent_metrics = _invoke_viz_agent(
                         enhanced_message, system_prompt
                     )
                     claude_duration = time.time() - claude_start
+                    
+                    # Log metrics for observability
+                    if agent_metrics:
+                        logger.info(
+                            "[METRICS] Viz Agent - duration=%.3fs, cycles=%d, tokens=%d (in=%d, out=%d), latency=%.1fms",
+                            agent_metrics.get('total_duration', claude_duration),
+                            agent_metrics.get('cycle_count', 0),
+                            agent_metrics.get('tokens', {}).get('total', 0),
+                            agent_metrics.get('tokens', {}).get('input', 0),
+                            agent_metrics.get('tokens', {}).get('output', 0),
+                            agent_metrics.get('latency_ms', 0)
+                        )
                     
                     # Validate response
                     if not text_content:
@@ -830,15 +865,25 @@ def visualization_agent_tool(
                         raise ValueError("Empty response from Claude agent - no text content extracted")
                     
                     if claude_span:
+                        # Update span with both manual timing and Strands metrics
+                        span_metadata = {"duration_seconds": claude_duration}
+                        if agent_metrics:
+                            span_metadata.update({
+                                "strands_total_duration": agent_metrics.get('total_duration', 0),
+                                "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                                "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                                "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                                "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                                "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                            })
                         claude_span.update(
                             output=text_content,  # Actual response text for token calculation
-                            metadata={"duration_seconds": claude_duration}
+                            metadata=span_metadata
                         )
                         
                 except Exception as invoke_error:
                     logger.error(f"Error invoking Claude: {str(invoke_error)}", exc_info=True)
                     if claude_span:
-                        claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
                         claude_duration = time.time() - claude_start if 'claude_start' in locals() else 0
                         claude_span.update(output={"error": str(invoke_error), "duration_seconds": claude_duration})
                     # Re-raise to be caught by outer exception handler
@@ -890,6 +935,22 @@ def visualization_agent_tool(
                     parsed_results,
                     parsed_metadata
                 )
+                
+                # Add agent metrics to the response (will be extracted by supervisor)
+                if agent_metrics:
+                    try:
+                        result_dict = json.loads(result)
+                        result_dict["_agent_metrics"] = {
+                            "agent_name": "viz",
+                            "duration": agent_metrics.get('total_duration', 0),
+                            "cycles": agent_metrics.get('cycle_count', 0),
+                            "tokens": agent_metrics.get('tokens', {}),
+                            "latency_ms": agent_metrics.get('latency_ms', 0)
+                        }
+                        result = json.dumps(result_dict, default=str, indent=2)
+                    except json.JSONDecodeError:
+                        # If result is not valid JSON, skip adding metrics
+                        pass
                 
                 if parse_span:
                     parse_span.update(

@@ -1,5 +1,5 @@
 {
-  "priority": "priority1",
+  "priority": "qwen3",
   "model_config": {
     "supervisor": "qwen.qwen3-32b-v1:0",
     "metadata": "qwen.qwen3-32b-v1:0",

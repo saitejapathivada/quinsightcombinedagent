@@ -2,7 +2,14 @@
 
 These examples demonstrate how to convert grounding payloads into SQL queries following Redshift best practices.
 
-## Example 1: Simple Revenue Aggregation with Date Filter (Data-Aware)
+**CRITICAL: Date Handling (MANDATORY FOR ALL QUERIES)**
+- For ALL queries, you MUST always use `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations
+- This is equivalent to `IFNULL(be_conversion_created_date, traffic_day)` (using Redshift's COALESCE syntax)
+- Always include both `be_conversion_created_date` and `traffic_day` columns in your FROM clause if the table contains them
+- Never use the individual date columns directly - always use the COALESCE calculation
+- This applies to SELECT, WHERE, GROUP BY, and ORDER BY clauses
+
+## Example 1: Simple Revenue Aggregation with Date Filter (CURRENT_DATE)
 
 **Input:**
 ```
@@ -30,20 +37,16 @@ Grounding Payload:
 
 **Output:**
 ```sql
-WITH current_month AS (
-    SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month
-    FROM quinsight.bt_pl_summary_13mo_ctas
-)
 SELECT 
     DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week_start,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = (SELECT max_month FROM current_month)
+WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = DATE_TRUNC('month', CURRENT_DATE)
 GROUP BY DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))
 ORDER BY week_start ASC
 ```
 
-## Example 2: Revenue with Relative Date Range (Data-Aware)
+## Example 2: Revenue with Relative Date Range (CURRENT_DATE)
 
 **Input:**
 ```
@@ -67,25 +70,17 @@ Grounding Payload:
 
 **Output:**
 ```sql
-WITH data_range AS (
-    SELECT 
-        DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month,
-        DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_month
-    FROM quinsight.bt_pl_summary_13mo_ctas
-)
 SELECT 
     DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN 
-    (SELECT min_month FROM data_range) AND 
-    (SELECT max_month FROM data_range)
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
 GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
 ORDER BY month ASC
 LIMIT 5000
 ```
 
-## Example 3: Multi-Metric with Formula (RPI) - Data-Aware
+## Example 3: Multi-Metric with Formula (RPI) - CURRENT_DATE
 
 **Input:**
 ```
@@ -118,21 +113,13 @@ Grounding Payload:
 
 **Output:**
 ```sql
-WITH data_range AS (
-    SELECT 
-        DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month,
-        DATE_TRUNC('month', DATEADD(month, -12, MAX(COALESCE(be_conversion_created_date, traffic_day)))) AS min_month
-    FROM quinsight.bt_pl_summary_13mo_ctas
-)
 SELECT 
     DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
     SUM(COALESCE(true_inquiry, 0)) AS inquiries,
     SUM(COALESCE(revenue, 0)) AS revenue,
     SUM(COALESCE(revenue, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS rpi
 FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN 
-    (SELECT min_month FROM data_range) AND 
-    (SELECT max_month FROM data_range)
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -13, CURRENT_DATE)
 GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
 ORDER BY month ASC
 LIMIT 5000
@@ -171,12 +158,6 @@ Grounding Payload:
 
 **Output:**
 ```sql
-WITH date_range AS (
-    SELECT 
-        DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month,
-        DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month
-    FROM quinsight.bt_pl_summary_13mo_ctas
-)
 SELECT 
     CASE 
         WHEN ld_vendor_name = 'AmOne' THEN be_lead_buyer_name
@@ -186,9 +167,7 @@ SELECT
     END AS vendor_derived,
     SUM(COALESCE(revenue,0)) as revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN 
-    (SELECT min_month FROM date_range) AND 
-    (SELECT max_month FROM date_range)
+WHERE COALESCE(be_conversion_created_date,traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
 GROUP BY 1
 HAVING SUM(COALESCE(revenue,0)) > 0
 ORDER BY 2 DESC
@@ -237,21 +216,13 @@ Grounding Payload:
 
 **Output:**
 ```sql
-WITH date_range AS (
-    SELECT 
-        DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_month,
-        DATE_TRUNC('month', DATEADD(month, -2, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_month
-    FROM quinsight.bt_pl_summary_13mo_ctas
-)
 SELECT 
     ld_publisher,
     SUM(COALESCE(revenue,0)) as revenue,
     SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) as media_cost,
     SUM(COALESCE(revenue,0)) - SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) as media_margin
 FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN 
-    (SELECT min_month FROM date_range) AND 
-    (SELECT max_month FROM date_range)
+WHERE COALESCE(be_conversion_created_date,traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
 GROUP BY 1
 HAVING SUM(COALESCE(revenue,0)) - SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) > 0
 ORDER BY 4 DESC
@@ -282,19 +253,11 @@ Grounding Payload:
 
 **Output:**
 ```sql
-WITH date_range AS (
-    SELECT 
-        DATE_TRUNC('week', MAX(COALESCE(be_conversion_created_date,traffic_day))) as max_week,
-        DATE_TRUNC('week', DATEADD(week, -3, MAX(COALESCE(be_conversion_created_date,traffic_day)))) as min_week
-    FROM quinsight.bt_pl_summary_13mo_ctas
-)
 SELECT 
     DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week,
     SUM(COALESCE(revenue,0)) as revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) BETWEEN 
-    (SELECT min_week FROM date_range) AND 
-    (SELECT max_week FROM date_range)
+WHERE COALESCE(be_conversion_created_date,traffic_day) >= DATEADD(week, -4, CURRENT_DATE)
 GROUP BY 1
 ORDER BY 1
 ```
@@ -304,45 +267,61 @@ ORDER BY 1
 1. **Column names are CASE-SENSITIVE**: Use column names exactly as provided in grounding payload (e.g., `be_conversion_created_date` not `BE_CONVERSION_CREATED_DATE`)
 2. **Always use COALESCE**: Every aggregation must wrap the column in COALESCE
 3. **Always use NULLIF**: Every division must use NULLIF for denominator
-4. **Date handling**: Use `COALESCE(be_conversion_created_date, traffic_day)` for all date operations
-5. **Data-aware dates**: Use CTE with `MAX(date)` from data for relative date filters (not CURRENT_DATE)
+4. **Date handling (MANDATORY)**: ALWAYS use `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations (SELECT, WHERE, GROUP BY, ORDER BY). This is equivalent to `IFNULL(be_conversion_created_date, traffic_day)`. Never use the individual date columns directly. Always include both columns in FROM clause if the table contains them, even if grounding payload doesn't explicitly mention both.
+5. **Relative dates**: Always use CURRENT_DATE with DATEADD for relative date filters (not MAX date from data)
 6. **Formulas**: Use exact formula expressions from grounding payload
-7. **Table names**: Use table name only, no schema prefix
+7. **Table names**: Always include schema prefix `quinsight.` for table names
 8. **Column aliases**: Simple names, no spaces, no quotes
 9. **Order**: Include ORDER BY for consistent results (especially for time series)
 10. **Limit**: Only include LIMIT when user asks for Top N queries (Top 5, Top 10, etc.)
    - For general queries, do NOT include LIMIT clause - return all data
    - For Top N queries, include LIMIT N matching user request
 
-## When to Use Data-Aware vs Absolute Dates
+## Date Calculation Guidelines
 
-**Use Data-Aware (WITH CTE):**
-- Relative dates: "last 3 months", "this month", "past 13 months"
-- "Current" time periods: "this week", "this year"
-- When user doesn't specify exact dates
+**MANDATORY: trx_Date Calculation for ALL Queries**
+- For ALL queries, you MUST use `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations
+- This is equivalent to `IFNULL(be_conversion_created_date, traffic_day)` (using Redshift's COALESCE syntax)
+- Always include both `be_conversion_created_date` and `traffic_day` columns in FROM clause if table contains them
+- Never use `be_conversion_created_date` or `traffic_day` directly - always use the COALESCE calculation
+- This applies to: SELECT (when showing dates), WHERE (date filters), GROUP BY (date grouping), ORDER BY (date ordering)
 
-**Use Absolute Dates:**
-- User specifies exact dates: "January 2025", "Q1 2025"
-- Grounding payload has absolute date values: "2025-01-01"
+**Use CURRENT_DATE for Relative Dates:**
+- Relative dates: "last 3 months", "this month", "past 13 months" → Use `DATEADD(month, -3, CURRENT_DATE)` with `COALESCE(be_conversion_created_date, traffic_day)`
+- "Current" time periods: "this week", "this year" → Use `DATE_TRUNC('week', CURRENT_DATE)` or `DATE_TRUNC('year', CURRENT_DATE)` with `COALESCE(be_conversion_created_date, traffic_day)`
+- Always calculate from CURRENT_DATE, not from MAX date in data
+
+**Use Absolute Dates When Specified:**
+- User specifies exact dates: "January 2025", "Q1 2025" → Use literal date values with `COALESCE(be_conversion_created_date, traffic_day)`
+- Grounding payload has absolute date values: "2025-01-01" → Use as provided with `COALESCE(be_conversion_created_date, traffic_day)`
 
 ## Common Mistakes to Avoid
+
+❌ **Don't use individual date columns directly:**
+```sql
+WHERE be_conversion_created_date >= DATEADD(month, -3, CURRENT_DATE)  -- WRONG (using individual column)
+WHERE traffic_day >= DATEADD(month, -3, CURRENT_DATE)  -- WRONG (using individual column)
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)  -- CORRECT (always use COALESCE)
+```
 
 ❌ **Don't change column name casing:**
 ```sql
 WHERE BE_CONVERSION_CREATED_DATE >= ...  -- WRONG (changed casing)
-WHERE be_conversion_created_date >= ...  -- CORRECT (exact casing from grounding payload)
+WHERE be_conversion_created_date >= ...  -- WRONG (should use COALESCE, not individual column)
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= ...  -- CORRECT (exact casing + COALESCE)
 ```
 
-❌ **Don't use CURRENT_DATE for relative dates:**
+❌ **Don't use MAX date from data for relative dates:**
 ```sql
-WHERE date >= DATEADD(month, -3, CURRENT_DATE)  -- WRONG (not data-aware)
-
--- CORRECT (data-aware - finds max date in data)
+-- WRONG (using data-aware approach with MAX date)
 WITH data_range AS (
     SELECT MAX(COALESCE(be_conversion_created_date, traffic_day)) AS max_date
     FROM bt_pl_summary_13mo_ctas
 )
 WHERE date >= DATEADD(month, -3, (SELECT max_date FROM data_range))
+
+-- CORRECT (use CURRENT_DATE)
+WHERE date >= DATEADD(month, -3, CURRENT_DATE)
 ```
 
 **Always use schema prefix:**

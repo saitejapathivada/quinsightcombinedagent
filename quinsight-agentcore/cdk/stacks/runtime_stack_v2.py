@@ -635,7 +635,7 @@ def handler(event, context):
             "us.amazon.nova-micro-v1:0",
             "us.amazon.nova-lite-v1:0",
             "us.amazon.nova-pro-v1:0",
-            # Llama models (for priority1 and other configurations)
+            # Llama models (for llama4-scout and other configurations)
             "us.meta.llama4-scout-17b-instruct-v1:0",
             "us.meta.llama4-maverick-17b-instruct-v1:0",
         }

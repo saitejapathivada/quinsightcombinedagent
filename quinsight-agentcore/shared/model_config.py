@@ -12,11 +12,11 @@ import os
 # =============================================================================
 
 MODELS = {
-    "supervisor": "qwen.qwen3-32b-v1:0",
-    "sql_generation": "qwen.qwen3-32b-v1:0",
-    "sql_authorization": "qwen.qwen3-coder-30b-a3b-v1:0",
-    "metadata": "qwen.qwen3-32b-v1:0",
-    "visualization": "qwen.qwen3-32b-v1:0",
+    "supervisor": "us.amazon.nova-micro-v1:0",
+    "sql_generation": "us.amazon.nova-micro-v1:0",
+    "sql_authorization": "us.amazon.nova-micro-v1:0",
+    "metadata": "us.amazon.nova-micro-v1:0",
+    "visualization": "us.amazon.nova-micro-v1:0",
 }
 
 # Alternative models (for easy switching)

@@ -226,15 +226,28 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
             
             sql_query = sql_result["query"]
             tables_used = sql_result["tables_used"]
+            agent_metrics = sql_result.get("agent_metrics", {})
+            
             logger.info(
                 "[PERF] SQL generation complete - sql_length=%d, tables_used=%d, time=%.3fs",
                 len(sql_query), len(tables_used), sql_gen_time
             )
             
             if sql_gen_span:
+                # Update span with both manual timing and Strands metrics
+                span_metadata = {"duration_seconds": sql_gen_time}
+                if agent_metrics:
+                    span_metadata.update({
+                        "strands_total_duration": agent_metrics.get('total_duration', 0),
+                        "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                        "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                        "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                        "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                        "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                    })
                 sql_gen_span.update(
                     output={"sql_query": sql_query},  # Actual SQL output for token calculation
-                    metadata={"duration_seconds": sql_gen_time}
+                    metadata=span_metadata
                 )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
@@ -453,7 +466,8 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                 "columns_accessed": columns if authorized else [],
                 "request_id": payload.get("request_id", "N/A"),
                 "authorized": authorized
-            }
+            },
+            "agent_metrics": agent_metrics  # Include Strands agent metrics from SQL generation
         }
         
         return output

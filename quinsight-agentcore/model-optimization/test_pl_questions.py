@@ -6,7 +6,7 @@ Tests all Personal Loan non-FAQ questions with component timing tracking and out
 Extracts ACTUAL component timings from CloudWatch logs.
 
 Usage:
-    python model-optimization/test_pl_questions.py priority1 [--token TOKEN]
+    python model-optimization/test_pl_questions.py llama4-scout [--token TOKEN]
 """
 
 import requests
@@ -280,19 +280,20 @@ def extract_all_timings_from_cloudwatch(
     end_time: datetime,
     test_results: List[Dict[str, Any]],
     stack_name: str = "QuinstreetAgentCoreRuntimeV2"
-) -> Dict[str, Dict[str, float]]:
+) -> Dict[str, Dict[str, Any]]:
     """
-    Extract ALL component timings from CloudWatch logs for all test results.
-    Returns a dict mapping request_timestamp to component timings.
+    Extract ALL component timings and Strands metrics from CloudWatch logs for all test results.
+    Returns a dict mapping request_timestamp to component timings and agent metrics.
     """
     logs_client = boto3.client('logs')
     
-    # Query for Non-FAQ path complete logs
+    # Query for both PERF and METRICS logs (FAQ and Non-FAQ paths)
     query = """
 fields @timestamp, @message
 | parse @message /"body":"(?<body>[^"]+)"/
 | fields @timestamp, coalesce(body, @message) as log_body
-| filter log_body like /\\[PERF\\].*Non-FAQ path complete.*total_time/
+| filter log_body like /\\[PERF\\]/ 
+    or log_body like /\\[METRICS\\]/
 | sort @timestamp asc
 """
     
@@ -309,14 +310,16 @@ fields @timestamp, @message
         query_id = start_query_response['queryId']
         
         # Wait for query to complete (with timeout)
-        max_wait = 60
+        max_wait = 90  # Increased from 60 to 90 seconds for better reliability
         wait_time = 0
+        print_info(f"Started CloudWatch query: {query_id}")
         while wait_time < max_wait:
             time.sleep(2)
             wait_time += 2
             
             response = logs_client.get_query_results(queryId=query_id)
             if response['status'] == 'Complete':
+                print_success(f"CloudWatch query completed in {wait_time}s")
                 break
             elif response['status'] == 'Failed':
                 print_warning(f"CloudWatch query failed: {response.get('statistics', {})}")
@@ -328,6 +331,7 @@ fields @timestamp, @message
         
         # Parse results - match logs to tests by request ID
         results = response.get('results', [])
+        print_info(f"Found {len(results)} log entries in CloudWatch query")
         matched_timings = {}
         
         # Extract all log entries with timestamps
@@ -363,7 +367,7 @@ fields @timestamp, @message
                     
                     # Clean up message
                     if message.startswith('2025-') or message.startswith('2024-'):
-                        perf_match = re.search(r'\[PERF\].*', message)
+                        perf_match = re.search(r'\[(?:PERF|METRICS)\].*', message)
                         if perf_match:
                             message = perf_match.group(0)
                     
@@ -380,9 +384,8 @@ fields @timestamp, @message
             # Generate request ID pattern (server-side format: req-{timestamp_ms})
             request_id_pattern = f"req-{int(request_timestamp * 1000)}"
             
-            # Find matching log entry (within 2 seconds tolerance)
-            best_match = None
-            best_diff = float('inf')
+            # Find matching log entries (within 2 seconds tolerance) - collect all related logs
+            matching_logs = []
             
             for log_time, log_message in log_entries:
                 # Extract request ID from log message
@@ -396,17 +399,41 @@ fields @timestamp, @message
                             log_id_ts = int(log_request_id[4:]) / 1000
                             diff_ms = abs((log_id_ts - request_timestamp) * 1000)
                             if diff_ms < 2000:  # 2 second tolerance
-                                if diff_ms < best_diff:
-                                    best_diff = diff_ms
-                                    best_match = (log_time, log_message)
+                                matching_logs.append((log_time, log_message))
                     except:
                         pass
             
-            if best_match:
-                _, log_message = best_match
-                timings = parse_timings_from_log(log_message)
-                if timings:
-                    matched_timings[request_timestamp] = timings
+            if matching_logs:
+                # Parse all matching logs to extract timings and metrics
+                timings = {}
+                agent_metrics = {}
+                
+                for _, log_message in matching_logs:
+                    # Parse PERF logs for component timings (both FAQ and Non-FAQ paths)
+                    if '[PERF]' in log_message:
+                        perf_timings = parse_timings_from_log(log_message)
+                        if perf_timings:
+                            timings.update(perf_timings)
+                            path_type = perf_timings.get('path_type', 'unknown')
+                            # Log which path type was detected (for debugging)
+                            if len(matching_logs) <= 3:  # Only log for small sets to avoid spam
+                                print_info(f"Parsed {path_type.upper()} path timings for request {request_id_pattern}")
+                    
+                    # Parse METRICS logs for Strands agent metrics
+                    if '[METRICS]' in log_message:
+                        metrics = parse_strands_metrics_from_log(log_message)
+                        if metrics:
+                            agent_name = metrics.pop('agent_name', 'unknown')
+                            agent_metrics[agent_name] = metrics
+                            # Log which agent metrics were found (for debugging)
+                            if len(matching_logs) <= 3:  # Only log for small sets to avoid spam
+                                print_info(f"Found {agent_name.capitalize()} Agent metrics for request {request_id_pattern}")
+                
+                if timings or agent_metrics:
+                    matched_timings[request_timestamp] = {
+                        'component_timings': timings,
+                        'agent_metrics': agent_metrics
+                    }
                     test_result['actual_timings_used'] = True
         
         print_info(f"Matched {len(matched_timings)}/{len(test_results)} CloudWatch timing entries")
@@ -417,27 +444,98 @@ fields @timestamp, @message
         return {}
 
 def parse_timings_from_log(log_message: str) -> Optional[Dict[str, float]]:
-    """Parse component timings from a [PERF] log message."""
+    """Parse component timings from a [PERF] log message (both FAQ and Non-FAQ paths)."""
     try:
-        # Pattern: [PERF] Non-FAQ path complete: total_time=X.XXX, metadata_time=Y.YYY, queryexec_time=Z.ZZZ, viz_time=W.WWW
-        pattern = r'total_time=([\d.]+).*?metadata_time=([\d.]+).*?queryexec_time=([\d.]+).*?viz_time=([\d.]+)'
-        match = re.search(pattern, log_message)
+        # Pattern 1: Non-FAQ path complete - total_time=X.XXXs, metadata_time=Y.YYYs, queryexec_time=Z.ZZZs, viz_time=W.WWWs, overhead=U.UUUs
+        pattern1 = r'Non-FAQ path complete.*?total_time=([\d.]+)s.*?metadata_time=([\d.]+)s.*?queryexec_time=([\d.]+)s.*?viz_time=([\d.]+)s.*?overhead=([\d.]+)s'
+        match1 = re.search(pattern1, log_message)
+        if match1:
+            return {
+                'total': float(match1.group(1)),
+                'metadata_time': float(match1.group(2)),
+                'queryexec_time': float(match1.group(3)),
+                'viz_time': float(match1.group(4)),
+                'overhead': float(match1.group(5)),
+                'path_type': 'non-faq'
+            }
         
-        if match:
-            total = float(match.group(1))
-            metadata_time = float(match.group(2))
-            queryexec_time = float(match.group(3))
-            viz_time = float(match.group(4))
+        # Pattern 2: Non-FAQ path complete (without overhead) - total_time=X.XXX, metadata_time=Y.YYY, queryexec_time=Z.ZZZ, viz_time=W.WWW
+        pattern2 = r'Non-FAQ path complete.*?total_time=([\d.]+).*?metadata_time=([\d.]+).*?queryexec_time=([\d.]+).*?viz_time=([\d.]+)'
+        match2 = re.search(pattern2, log_message)
+        if match2:
+            total = float(match2.group(1))
+            metadata_time = float(match2.group(2))
+            queryexec_time = float(match2.group(3))
+            viz_time = float(match2.group(4))
             overhead = total - metadata_time - queryexec_time - viz_time
             if overhead < 0:
                 overhead = 0
-            
             return {
                 'total': total,
                 'metadata_time': metadata_time,
                 'queryexec_time': queryexec_time,
                 'viz_time': viz_time,
-                'overhead': overhead
+                'overhead': overhead,
+                'path_type': 'non-faq'
+            }
+        
+        # Pattern 3: FAQ path complete - total_time=X.XXXs, faq_lambda_time=Y.YYYs, viz_time=Z.ZZZs
+        pattern3 = r'FAQ path complete.*?total_time=([\d.]+)s.*?faq_lambda_time=([\d.]+)s.*?viz_time=([\d.]+)s'
+        match3 = re.search(pattern3, log_message)
+        if match3:
+            total = float(match3.group(1))
+            faq_lambda_time = float(match3.group(2))
+            viz_time = float(match3.group(3))
+            overhead = total - faq_lambda_time - viz_time
+            if overhead < 0:
+                overhead = 0
+            return {
+                'total': total,
+                'faq_lambda_time': faq_lambda_time,
+                'queryexec_time': faq_lambda_time,  # FAQ lambda includes query execution
+                'viz_time': viz_time,
+                'metadata_time': 0.0,  # FAQ path skips metadata
+                'overhead': overhead,
+                'path_type': 'faq'
+            }
+    except Exception as e:
+        pass
+    
+    return None
+
+def parse_strands_metrics_from_log(log_message: str) -> Optional[Dict[str, Any]]:
+    """
+    Parse Strands agent metrics from a [METRICS] log message.
+    
+    Format: [METRICS] <Agent Name> - duration=X.XXXs, cycles=N, tokens=T (in=I, out=O), latency=X.Xms
+    """
+    try:
+        # Pattern: [METRICS] <Agent Name> - duration=X.XXXs, cycles=N, tokens=T (in=I, out=O), latency=X.Xms
+        pattern = r'\[METRICS\]\s+(\w+\s+Agent)\s+-\s+duration=([\d.]+)s,\s+cycles=(\d+),\s+tokens=(\d+)\s+\(in=(\d+),\s+out=(\d+)\),\s+latency=([\d.]+)ms'
+        match = re.search(pattern, log_message)
+        
+        if match:
+            agent_name = match.group(1).strip()  # e.g., "Metadata Agent", "QueryExec Agent", "Viz Agent"
+            duration = float(match.group(2))
+            cycles = int(match.group(3))
+            total_tokens = int(match.group(4))
+            input_tokens = int(match.group(5))
+            output_tokens = int(match.group(6))
+            latency_ms = float(match.group(7))
+            
+            # Normalize agent name
+            agent_name = agent_name.replace(' Agent', '').lower()  # "metadata", "queryexec", "viz"
+            
+            return {
+                'agent_name': agent_name,
+                'duration': duration,
+                'cycles': cycles,
+                'tokens': {
+                    'total': total_tokens,
+                    'input': input_tokens,
+                    'output': output_tokens
+                },
+                'latency_ms': latency_ms
             }
     except Exception as e:
         pass
@@ -465,7 +563,7 @@ def test_pl_question(endpoint: str, auth_token: str, question: str, question_inf
             json=payload,
             headers=headers,
             stream=True,
-            timeout=300
+            timeout=120  # 2 minute timeout per question
         )
         
         if response.status_code != 200:
@@ -478,13 +576,50 @@ def test_pl_question(endpoint: str, auth_token: str, question: str, question_inf
             }
         
         # Parse streaming response
+        # The supervisor sends multiple data: lines (pipeline_progress, final_response)
+        # We need to find the final_response which contains query, data, and visualization
+        # The final_response is the LAST message with type='final_response'
         response_data = None
-        for line in response.iter_lines():
-            if line:
-                line_str = line.decode('utf-8')
-                if line_str.startswith('data: '):
-                    response_data = json.loads(line_str[6:])
-                    break
+        last_progress = None
+        line_count = 0
+        
+        try:
+            for line in response.iter_lines(decode_unicode=True):
+                if line:
+                    line_count += 1
+                    if line.startswith('data: '):
+                        try:
+                            data = json.loads(line[6:])
+                            # Look for final_response message which contains the actual results
+                            # Keep updating to get the LAST final_response (in case there are multiple)
+                            if data.get('type') == 'final_response':
+                                response_data = data
+                            elif data.get('type') == 'pipeline_progress':
+                                # Keep track of last progress message for debugging
+                                last_progress = data
+                        except json.JSONDecodeError as e:
+                            # Log but continue - might be partial JSON
+                            continue
+        except requests.exceptions.Timeout:
+            duration = time.time() - start_time
+            print_warning(f"Request timeout after {duration:.1f}s for question: {question[:50]}...")
+            return {
+                'success': False,
+                'error': f'Request timeout after {duration:.1f}s',
+                'duration': duration,
+                'question': question,
+                'question_info': question_info
+            }
+        except Exception as e:
+            print_warning(f"Error reading stream: {e} for question: {question[:50]}...")
+        
+        # If we didn't find final_response, that's an error - we should always get one
+        if not response_data:
+            # Log what we did receive for debugging
+            if last_progress:
+                print_warning(f"No final_response found in stream (received {line_count} lines, last progress: {last_progress.get('stage', 'unknown')}) for question: {question[:50]}...")
+            else:
+                print_warning(f"No final_response found in stream (received {line_count} lines) for question: {question[:50]}...")
         
         duration = time.time() - start_time
         
@@ -497,7 +632,24 @@ def test_pl_question(endpoint: str, auth_token: str, question: str, question_inf
                 'question_info': question_info
             }
         
-        # Store request timestamp for later CloudWatch extraction
+        # Extract agent metrics directly from response (if available)
+        # The supervisor now includes agent_metrics in the final_response
+        agent_metrics = {}
+        if response_data and 'agent_metrics' in response_data:
+            # Convert from supervisor format to test script format
+            # Supervisor format: {"metadata": {...}, "queryexec": {...}, "viz": {...}}
+            # Test script format: {"metadata": {...}, "queryexec": {...}, "viz": {...}}
+            supervisor_metrics = response_data.get('agent_metrics', {})
+            for agent_name, metrics in supervisor_metrics.items():
+                # Convert supervisor format to test script format
+                agent_metrics[agent_name] = {
+                    'duration': metrics.get('duration', 0),
+                    'cycles': metrics.get('cycles', 0),
+                    'tokens': metrics.get('tokens', {}),
+                    'latency_ms': metrics.get('latency_ms', 0)
+                }
+        
+        # Store request timestamp for later CloudWatch extraction (for PERF logs only)
         component_timings = {
             'total': duration,  # Client-side duration (will be replaced with CloudWatch timing)
             'metadata_time': 0,  # Will be filled from CloudWatch
@@ -511,8 +663,9 @@ def test_pl_question(endpoint: str, auth_token: str, question: str, question_inf
             'question': question,
             'question_info': question_info,
             'duration': duration,
-            'request_timestamp': request_timestamp,  # Store for CloudWatch matching
+            'request_timestamp': request_timestamp,  # Store for CloudWatch matching (PERF logs only)
             'component_timings': component_timings,
+            'agent_metrics': agent_metrics,  # Extracted directly from response
             'actual_timings_used': False,  # Will be set to True after CloudWatch extraction
             'row_count': len(response_data.get('data', [])),
             'has_viz': 'visualization' in response_data,
@@ -558,6 +711,51 @@ def generate_report(priority: str, model_config: Dict[str, str], test_results: L
                 'overhead': sum(t.get('overhead', 0) for t in valid_timings) / len(valid_timings),
             }
     
+    # Calculate average Strands agent metrics
+    agent_metrics_avg = {}
+    if actual_timings_count > 0:
+        valid_metrics = [r.get('agent_metrics', {}) for r in test_results if r.get('actual_timings_used') and r.get('agent_metrics')]
+        if valid_metrics:
+            # Aggregate metrics by agent
+            agent_totals = {}
+            agent_counts = {}
+            
+            for metrics_dict in valid_metrics:
+                for agent_name, metrics in metrics_dict.items():
+                    if agent_name not in agent_totals:
+                        agent_totals[agent_name] = {
+                            'duration': 0,
+                            'cycles': 0,
+                            'tokens_total': 0,
+                            'tokens_input': 0,
+                            'tokens_output': 0,
+                            'latency_ms': 0
+                        }
+                        agent_counts[agent_name] = 0
+                    
+                    agent_totals[agent_name]['duration'] += metrics.get('duration', 0)
+                    agent_totals[agent_name]['cycles'] += metrics.get('cycles', 0)
+                    agent_totals[agent_name]['tokens_total'] += metrics.get('tokens', {}).get('total', 0)
+                    agent_totals[agent_name]['tokens_input'] += metrics.get('tokens', {}).get('input', 0)
+                    agent_totals[agent_name]['tokens_output'] += metrics.get('tokens', {}).get('output', 0)
+                    agent_totals[agent_name]['latency_ms'] += metrics.get('latency_ms', 0)
+                    agent_counts[agent_name] += 1
+            
+            # Calculate averages
+            for agent_name in agent_totals:
+                count = agent_counts[agent_name]
+                if count > 0:
+                    agent_metrics_avg[agent_name] = {
+                        'duration': agent_totals[agent_name]['duration'] / count,
+                        'cycles': agent_totals[agent_name]['cycles'] / count,
+                        'tokens': {
+                            'total': agent_totals[agent_name]['tokens_total'] / count,
+                            'input': agent_totals[agent_name]['tokens_input'] / count,
+                            'output': agent_totals[agent_name]['tokens_output'] / count
+                        },
+                        'latency_ms': agent_totals[agent_name]['latency_ms'] / count
+                    }
+    
     # Group results by category
     results_by_category = {}
     for result in test_results:
@@ -582,15 +780,36 @@ def generate_report(priority: str, model_config: Dict[str, str], test_results: L
         f.write(f"- **Average Duration:** {avg_duration:.3f}s\n")
         f.write(f"- **Min Duration:** {min_duration:.3f}s\n")
         f.write(f"- **Max Duration:** {max_duration:.3f}s\n")
-        f.write(f"- **CloudWatch Timings Extracted:** {actual_timings_count}/{total_count}\n\n")
+        f.write(f"- **CloudWatch Timings Extracted:** {actual_timings_count}/{total_count}\n")
+        f.write(f"- **Metrics Sources:** PERF logs (component timings) + METRICS logs (Strands agent metrics)\n\n")
+        
+        # Combined PERF and METRICS section
+        f.write(f"## Performance Metrics Summary (PERF + METRICS)\n\n")
+        f.write(f"This section shows both component-level timings from PERF logs and detailed agent metrics from METRICS logs.\n\n")
         
         if component_avg:
-            f.write(f"## Average Component Timings (ACTUAL from CloudWatch)\n\n")
+            f.write(f"### Component Timings (PERF Logs)\n\n")
             f.write(f"- **Total Time:** {component_avg['total']:.3f}s\n")
             f.write(f"- **Metadata Time:** {component_avg['metadata_time']:.3f}s ({component_avg['metadata_time']/component_avg['total']*100:.1f}%)\n")
             f.write(f"- **Query Execution Time:** {component_avg['queryexec_time']:.3f}s ({component_avg['queryexec_time']/component_avg['total']*100:.1f}%)\n")
             f.write(f"- **Visualization Time:** {component_avg['viz_time']:.3f}s ({component_avg['viz_time']/component_avg['total']*100:.1f}%)\n")
             f.write(f"- **Overhead:** {component_avg['overhead']:.3f}s ({component_avg['overhead']/component_avg['total']*100:.1f}%)\n\n")
+        else:
+            f.write(f"### Component Timings (PERF Logs)\n\n")
+            f.write(f"⚠ No PERF timing data available from CloudWatch\n\n")
+        
+        if agent_metrics_avg:
+            f.write(f"### Strands Agent Metrics (METRICS Logs)\n\n")
+            for agent_name, metrics in sorted(agent_metrics_avg.items()):
+                agent_display = agent_name.capitalize() + " Agent"
+                f.write(f"#### {agent_display}\n\n")
+                f.write(f"- **Duration:** {metrics['duration']:.3f}s\n")
+                f.write(f"- **Cycles:** {metrics['cycles']:.1f}\n")
+                f.write(f"- **Tokens:** {int(metrics['tokens']['total'])} total ({int(metrics['tokens']['input'])} in, {int(metrics['tokens']['output'])} out)\n")
+                f.write(f"- **Latency:** {metrics['latency_ms']:.1f}ms\n\n")
+        else:
+            f.write(f"### Strands Agent Metrics (METRICS Logs)\n\n")
+            f.write(f"⚠ No METRICS data available from CloudWatch\n\n")
         
         # Per-category results
         f.write(f"## Results by Category\n\n")
@@ -637,14 +856,34 @@ def generate_report(priority: str, model_config: Dict[str, str], test_results: L
                     f.write(f"- **Duration:** {result.get('duration', 0):.3f}s\n")
                     
                     if result.get('actual_timings_used'):
-                        f.write(f"- **Component Timings (ACTUAL from CloudWatch):**\n")
-                        f.write(f"  - Total: {timings.get('total', 0):.3f}s\n")
-                        f.write(f"  - Metadata: {timings.get('metadata_time', 0):.3f}s\n")
-                        f.write(f"  - Query Execution: {timings.get('queryexec_time', 0):.3f}s\n")
-                        f.write(f"  - Visualization: {timings.get('viz_time', 0):.3f}s\n")
-                        f.write(f"  - Overhead: {timings.get('overhead', 0):.3f}s\n")
+                        # PERF Logs - Component Timings
+                        f.write(f"- **Component Timings (PERF Logs):**\n")
+                        if timings:
+                            f.write(f"  - Total: {timings.get('total', 0):.3f}s\n")
+                            f.write(f"  - Metadata: {timings.get('metadata_time', 0):.3f}s\n")
+                            f.write(f"  - Query Execution: {timings.get('queryexec_time', 0):.3f}s\n")
+                            f.write(f"  - Visualization: {timings.get('viz_time', 0):.3f}s\n")
+                            f.write(f"  - Overhead: {timings.get('overhead', 0):.3f}s\n")
+                        else:
+                            f.write(f"  ⚠ No PERF timing data available\n")
+                        f.write("\n")
+                        
+                        # METRICS Logs - Strands Agent Metrics
+                        agent_metrics = result.get('agent_metrics', {})
+                        f.write(f"- **Strands Agent Metrics (METRICS Logs):**\n")
+                        if agent_metrics:
+                            for agent_name, metrics in sorted(agent_metrics.items()):
+                                agent_display = agent_name.capitalize() + " Agent"
+                                f.write(f"  - {agent_display}:\n")
+                                f.write(f"    - Duration: {metrics.get('duration', 0):.3f}s\n")
+                                f.write(f"    - Cycles: {metrics.get('cycles', 0)}\n")
+                                f.write(f"    - Tokens: {metrics.get('tokens', {}).get('total', 0)} total ({metrics.get('tokens', {}).get('input', 0)} in, {metrics.get('tokens', {}).get('output', 0)} out)\n")
+                                f.write(f"    - Latency: {metrics.get('latency_ms', 0):.1f}ms\n")
+                        else:
+                            f.write(f"  ⚠ No METRICS data available\n")
                     else:
-                        f.write(f"- **Component Timings:** CloudWatch extraction failed (no timings available)\n")
+                        f.write(f"- **Component Timings (PERF Logs):** CloudWatch extraction failed (no timings available)\n")
+                        f.write(f"- **Strands Agent Metrics (METRICS Logs):** CloudWatch extraction failed (no metrics available)\n")
                     
                     f.write(f"- **Row Count:** {result.get('row_count', 0)}\n")
                     f.write(f"- **Has Visualization:** {result.get('has_viz', False)}\n")
@@ -705,7 +944,7 @@ def main():
     model_config = config.get('models', {})
     
     # Output directory
-    output_dir = Path(__file__).parent / "reports" / "pl-test"
+    output_dir = Path(__file__).parent / "reports" / "PL metrics"
     output_dir.mkdir(parents=True, exist_ok=True)
     
     # Test all questions
@@ -744,15 +983,27 @@ def main():
         print_warning("Could not determine log group, skipping CloudWatch timing extraction")
         matched_timings = {}
     else:
+        print_info(f"Log Group: {log_group}")
+        print_info(f"Test window: {start_time.isoformat()} to {end_time.isoformat()}")
+        
+        # Expand query window: 2 minutes before start, 5 minutes after end (for log propagation)
+        query_start = start_time - timedelta(minutes=2)
+        query_end = end_time + timedelta(minutes=5)
+        print_info(f"Query window: {query_start.isoformat()} to {query_end.isoformat()}")
+        
         matched_timings = extract_all_timings_from_cloudwatch(
-            log_group, start_time, end_time, test_results
+            log_group, query_start, query_end, test_results
         )
     
-    # Update test results with CloudWatch timings
+    # Update test results with CloudWatch timings and metrics
     for result in test_results:
         request_ts = result.get('request_timestamp')
         if request_ts and request_ts in matched_timings:
-            result['component_timings'] = matched_timings[request_ts]
+            timing_data = matched_timings[request_ts]
+            if 'component_timings' in timing_data:
+                result['component_timings'] = timing_data['component_timings']
+            if 'agent_metrics' in timing_data:
+                result['agent_metrics'] = timing_data['agent_metrics']
             result['actual_timings_used'] = True
     
     # Save detailed log file

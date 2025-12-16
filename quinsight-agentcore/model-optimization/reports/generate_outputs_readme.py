@@ -34,13 +34,21 @@ NON_FAQ_QUESTIONS = [
 ]
 
 MODEL_CONFIGS = {
-    "priority1": {
+    "llama4-scout": {
+        "supervisor": "us.meta.llama4-scout-17b-instruct-v1:0",
+        "metadata": "us.meta.llama4-scout-17b-instruct-v1:0",
+        "sql_generation": "us.meta.llama4-scout-17b-instruct-v1:0",
+        "sql_authorization": "us.meta.llama4-scout-17b-instruct-v1:0",
+        "visualization": "us.meta.llama4-scout-17b-instruct-v1:0",
+        "description": "All Llama4 Scout Models"
+    },
+    "qwen3": {
         "supervisor": "qwen.qwen3-32b-v1:0",
         "metadata": "qwen.qwen3-32b-v1:0",
         "sql_generation": "qwen.qwen3-coder-30b-a3b-v1:0",
         "sql_authorization": "qwen.qwen3-32b-v1:0",
         "visualization": "qwen.qwen3-32b-v1:0",
-        "description": "All Qwen Models"
+        "description": "All Qwen3 Models"
     },
     "priority2": {
         "supervisor": "qwen.qwen3-32b-v1:0",

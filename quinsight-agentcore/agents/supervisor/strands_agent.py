@@ -240,6 +240,22 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
                 logger.warning(f"Failed to end child span {name}: {end_err}")
 
 
+def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Extract agent metrics from a tool response dictionary.
+    
+    Tools include metrics in a special _agent_metrics field in their JSON responses.
+    This function extracts and returns those metrics.
+    
+    Args:
+        response_dict: Parsed JSON dictionary from a tool response
+        
+    Returns:
+        Dictionary with agent metrics if found, None otherwise
+    """
+    return response_dict.get("_agent_metrics")
+
+
 def _record_reasoning_step(
     parent_span,
     name: str,
@@ -275,6 +291,44 @@ def _record_reasoning_step(
                 thinking_span.update(output=outputs)
             except Exception as err:
                 logger.warning("Failed to update reasoning span %s: %s", name, err)
+
+
+def _is_general_greeting(question: str) -> bool:
+    """
+    Check if the question is a general greeting that should not trigger the non-FAQ path.
+    
+    Args:
+        question: The user's question text
+        
+    Returns:
+        True if the question is a general greeting, False otherwise
+    """
+    if not question:
+        return False
+    
+    # Normalize the question: strip whitespace and convert to lowercase
+    normalized = question.strip().lower()
+    
+    # Common greeting patterns
+    greetings = [
+        'hi', 'hello', 'hey', 'greetings', 'howdy',
+        'hi there', 'hello there', 'hey there',
+        'good morning', 'good afternoon', 'good evening',
+        'morning', 'afternoon', 'evening'
+    ]
+    
+    # Check if the normalized question matches any greeting exactly
+    # or starts with a greeting followed by punctuation or whitespace
+    for greeting in greetings:
+        if normalized == greeting:
+            return True
+        if normalized.startswith(greeting):
+            # Check if it's followed by punctuation, whitespace, or end of string
+            remaining = normalized[len(greeting):].strip()
+            if not remaining or remaining[0] in ',.!?;:':
+                return True
+    
+    return False
 
 
 def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]:
@@ -783,7 +837,11 @@ async def handler(payload: Dict[str, Any]):
         if question_id:
             routing_decision = "FAQ path"
         elif question:
-            routing_decision = "Non-FAQ path"
+            # Check if the question is a general greeting
+            if _is_general_greeting(question):
+                routing_decision = "Greeting response"
+            else:
+                routing_decision = "Non-FAQ path"
         else:
             routing_decision = "error"
         
@@ -803,6 +861,43 @@ async def handler(payload: Dict[str, Any]):
             total_duration = time.time() - request_start
             logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
             logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
+            yield result
+            return
+        
+        # Handle general greetings - return friendly response without triggering non-FAQ path
+        if question and _is_general_greeting(question):
+            logger.info(f"General greeting detected: id={request_id}, question='{question}'")
+            yield _emit_pipeline_progress("guardrails", "completed", message="General greeting detected - returning friendly response")
+            
+            # Return friendly greeting response
+            result = {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "message": "Hello! I'm here to help you with data analytics questions. You can ask me about revenue, inquiries, vendors, publishers, or any other data insights. How can I assist you today?"
+            }
+            total_duration = time.time() - request_start
+            logger.info(f"Request completed: id={request_id}, path=greeting, duration={total_duration:.2f}s")
+            
+            # Set trace-level output
+            if langfuse_client and trace_id:
+                trace_output = {
+                    "query": None,
+                    "data_rows": 0,
+                    "has_visualization": False,
+                    "status": "success",
+                    "message": "General greeting response",
+                    "total_duration_seconds": total_duration
+                }
+                try:
+                    langfuse_client.update_current_trace(
+                        trace_id=trace_id,
+                        output=trace_output
+                    )
+                    logger.info("✅ Langfuse trace updated with greeting output")
+                except Exception as output_err:
+                    logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+            
             yield result
             return
         
@@ -965,8 +1060,17 @@ async def handler(payload: Dict[str, Any]):
                                 raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
                             
                             # Parse visualization response JSON
+                            # Also contains _agent_metrics field with Strands agent metrics
+                            agent_metrics_collected = {}  # Collect metrics from all agents
                             try:
                                 viz_response = json.loads(viz_response_str)
+                                
+                                # Extract viz agent metrics if present
+                                viz_metrics = _extract_agent_metrics_from_response(viz_response)
+                                if viz_metrics:
+                                    agent_metrics_collected["viz"] = viz_metrics
+                                    # Remove from viz_response to keep it clean
+                                    viz_response.pop("_agent_metrics", None)
                                 
                                 # Validate that viz_response is a dict
                                 if not isinstance(viz_response, dict):
@@ -996,6 +1100,9 @@ async def handler(payload: Dict[str, Any]):
                                     "data": results,
                                     "visualization": viz_obj
                                 }
+                                # Include all collected agent metrics
+                                if agent_metrics_collected:
+                                    result["agent_metrics"] = agent_metrics_collected
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
                                 logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
@@ -1177,8 +1284,17 @@ async def handler(payload: Dict[str, Any]):
                     
                     # Parse grounding payload JSON response from metadata agent
                     # Grounding payload structure: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
+                    # Also contains _agent_metrics field with Strands agent metrics
+                    agent_metrics_collected = {}  # Collect metrics from all agents
                     try:
                         grounding_payload = json.loads(grounding_payload_json)
+                        
+                        # Extract metadata agent metrics if present
+                        metadata_metrics = _extract_agent_metrics_from_response(grounding_payload)
+                        if metadata_metrics:
+                            agent_metrics_collected["metadata"] = metadata_metrics
+                            # Remove from grounding_payload to keep it clean
+                            grounding_payload.pop("_agent_metrics", None)
                         
                         # Check for errors in metadata agent response
                         # Metadata agent may return error if instructions not found or parsing fails
@@ -1192,6 +1308,9 @@ async def handler(payload: Dict[str, Any]):
                                 "grounding_payload": grounding_payload,
                                 "error": grounding_payload.get("error", "Unknown error from metadata agent")
                             }
+                            # Include collected metrics even in error case
+                            if agent_metrics_collected:
+                                result["agent_metrics"] = agent_metrics_collected
                             yield result
                         else:
                             # Stage 3: Metadata - Grounding payload generated successfully
@@ -1253,8 +1372,16 @@ async def handler(payload: Dict[str, Any]):
                                     
                                     # Parse QueryExec agent response JSON
                                     # Response structure: {user_question, query, status, authorized, rows_returned, columns, data, visualization_data, ...}
+                                    # Also contains _agent_metrics field with Strands agent metrics
                                     try:
                                         query_exec_result = json.loads(query_exec_result_json)
+                                        
+                                        # Extract queryexec agent metrics if present
+                                        queryexec_metrics = _extract_agent_metrics_from_response(query_exec_result)
+                                        if queryexec_metrics:
+                                            agent_metrics_collected["queryexec"] = queryexec_metrics
+                                            # Remove from query_exec_result to keep it clean
+                                            query_exec_result.pop("_agent_metrics", None)
                                         
                                         # Check query execution status
                                         # Status can be: SUCCESS, UNAUTHORIZED, FAILED, ERROR
@@ -1293,6 +1420,9 @@ async def handler(payload: Dict[str, Any]):
                                                 "error": error_msg,
                                                 "status": status
                                             }
+                                            # Include collected metrics even in error case
+                                            if agent_metrics_collected:
+                                                result["agent_metrics"] = agent_metrics_collected
                                             yield result
                                         else:
                                             # QueryExec succeeded - extract SQL query and results
@@ -1377,6 +1507,13 @@ async def handler(payload: Dict[str, Any]):
                                                     try:
                                                         viz_response = json.loads(viz_response_str)
                                                         
+                                                        # Extract viz agent metrics if present
+                                                        viz_metrics = _extract_agent_metrics_from_response(viz_response)
+                                                        if viz_metrics:
+                                                            agent_metrics_collected["viz"] = viz_metrics
+                                                            # Remove from viz_response to keep it clean
+                                                            viz_response.pop("_agent_metrics", None)
+                                                        
                                                         # Validate that viz_response is a dict
                                                         if not isinstance(viz_response, dict):
                                                             logger.error(f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
@@ -1404,6 +1541,9 @@ async def handler(payload: Dict[str, Any]):
                                                             "data": full_data,
                                                             "visualization": viz_obj
                                                         }
+                                                        # Include all collected agent metrics
+                                                        if agent_metrics_collected:
+                                                            result["agent_metrics"] = agent_metrics_collected
                                                         yield result
                                                             
                                                     except (json.JSONDecodeError, ValueError, TypeError) as e:
@@ -1445,6 +1585,9 @@ async def handler(payload: Dict[str, Any]):
                                                     "data": full_data,  # Use full data in response
                                                     "columns": columns
                                                 }
+                                                # Include collected metrics even when visualization is skipped
+                                                if agent_metrics_collected:
+                                                    result["agent_metrics"] = agent_metrics_collected
                                                 yield result
                                     
                                     except json.JSONDecodeError as e:

@@ -32,17 +32,39 @@ You receive a **grounding payload** (structured metadata) and generate a corresp
 - CORRECT: `numerator / NULLIF(denominator, 0)` for divisions
 - WRONG: `SUM(column)` without COALESCE, division without NULLIF
 
-### 2. Date Handling (CRITICAL)
+### 2. Date Handling (CRITICAL - MANDATORY FOR ALL QUERIES)
 
-**Unified Date Definition:**
-Always use `trx_Date` for date filtering and grouping:
+**Unified Date Definition (MANDATORY):**
+For ALL queries, you MUST always use `trx_Date` as the unified date field. This is calculated as:
 ```sql
 COALESCE(be_conversion_created_date, traffic_day) AS trx_Date
 ```
 
-**When grounding payload specifies date filter on "trx_Date":**
-- Include both `be_conversion_created_date` and `traffic_day` columns in FROM clause
-- Use `COALESCE(be_conversion_created_date, traffic_day)` in WHERE clause
+**This is equivalent to:** `IFNULL(be_conversion_created_date, traffic_day)` (using Redshift's COALESCE syntax)
+
+**MANDATORY Rules for ALL Queries:**
+1. **Always include both columns**: If the table contains `be_conversion_created_date` and/or `traffic_day` columns, you MUST include both in your FROM clause (even if the grounding payload doesn't explicitly mention them)
+2. **Always use trx_Date calculation**: For ANY date-related operations (filtering, grouping, selecting), ALWAYS use `COALESCE(be_conversion_created_date, traffic_day)` - never use the individual columns directly
+3. **In SELECT clause**: When showing dates in results, always use:
+   ```sql
+   COALESCE(be_conversion_created_date, traffic_day) AS trx_Date
+   ```
+   Or with date truncation:
+   ```sql
+   DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month
+   ```
+4. **In WHERE clause**: For ALL date filters, always use:
+   ```sql
+   WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
+   ```
+   Never use `be_conversion_created_date` or `traffic_day` directly in WHERE clauses
+5. **In GROUP BY clause**: When grouping by dates, always use:
+   ```sql
+   GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
+   ```
+6. **In ORDER BY clause**: When ordering by dates, always use the calculated trx_Date field
+
+**This applies to ALL queries, regardless of what the grounding payload specifies.** The grounding payload may reference "trx_Date" as a logical column name, but you must always implement it using the COALESCE calculation above.
 
 **Column Name Case Sensitivity (CRITICAL):**
 - Redshift column names are **CASE-SENSITIVE**
@@ -50,9 +72,9 @@ COALESCE(be_conversion_created_date, traffic_day) AS trx_Date
 - Do NOT change casing (e.g., if grounding says `be_conversion_created_date`, use exactly `be_conversion_created_date`, not `be_conversion_Created_Date` or `BE_CONVERSION_CREATED_DATE`)
 - The grounding payload provides the exact column names from the database schema - use them precisely
 
-**Relative Date Filters (DATA-AWARE APPROACH):**
+**Relative Date Filters (CURRENT_DATE APPROACH):**
 
-**IMPORTANT:** For relative date filters (e.g., "last 3 months", "this month"), use a **data-aware** approach that finds the most recent date IN THE DATA rather than using CURRENT_DATE. This ensures queries match the available data.
+**IMPORTANT:** For relative date filters (e.g., "last 3 months", "this month"), always use **CURRENT_DATE** as the reference point. This ensures queries are based on the current date when the query is executed, not the maximum date in the data.
 
 When grounding payload contains relative dates:
 ```json
@@ -63,37 +85,28 @@ When grounding payload contains relative dates:
 }
 ```
 
-**Generate SQL with CTE to find max date in data:**
+**Generate SQL using CURRENT_DATE:**
 ```sql
-WITH data_range AS (
-    SELECT 
-        DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month
-    FROM bt_pl_summary_13mo_ctas
-)
 SELECT 
     DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
     SUM(COALESCE(revenue, 0)) AS revenue
-FROM bt_pl_summary_13mo_ctas
-WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, (SELECT max_month FROM data_range))
+FROM quinsight.bt_pl_summary_13mo_ctas
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
 GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
 ORDER BY month ASC
 ```
 
 **For "current month" or "this month":**
 ```sql
-WITH current_month AS (
-    SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month
-    FROM bt_pl_summary_13mo_ctas
-)
 SELECT ...
-WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = (SELECT max_month FROM current_month)
+WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = DATE_TRUNC('month', CURRENT_DATE)
 ```
 
-**Why Data-Aware is Better:**
-- Works with historical data (not dependent on today's date)
-- Matches FAQ query behavior exactly
-- Returns consistent results regardless of when query is run
-- Aligns with actual data availability
+**Why Use CURRENT_DATE:**
+- Queries are based on the actual current date when executed
+- "Last month" means the month before the current date
+- "This month" means the current calendar month
+- Provides consistent, date-based calculations relative to today
 
 **Date Grouping:**
 - Weekly: `DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))`
@@ -270,7 +283,9 @@ Before returning SQL, verify:
 - [ ] Column names match **exactly** (case-sensitive) as provided in grounding payload
 - [ ] All aggregations use COALESCE
 - [ ] All divisions use NULLIF
-- [ ] Date handling uses trx_Date pattern
+- [ ] **Date handling ALWAYS uses trx_Date pattern**: `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations (SELECT, WHERE, GROUP BY, ORDER BY)
+- [ ] **Both be_conversion_created_date and traffic_day are included** in FROM clause if table contains these columns
+- [ ] **Never use be_conversion_created_date or traffic_day directly** - always use the COALESCE calculation
 - [ ] No measures in WHERE clause
 - [ ] Proper GROUP BY for all non-aggregated columns
 - [ ] Column aliases have no spaces or special characters
@@ -281,19 +296,15 @@ Before returning SQL, verify:
 ## Important Notes
 
 1. **Schema Prefix**: ALWAYS include schema prefix in table names (use `quinsight.bt_pl_summary_13mo_ctas`, not just `bt_pl_summary_13mo_ctas`)
-2. **Current Month (Data-Aware)**: When querying "this month" or "current month", use a CTE to find the most recent month in the data:
-```sql
-WITH data_range AS (
-    SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month
-    FROM bt_pl_summary_13mo_ctas
-)
-SELECT ...
-WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = (SELECT max_month FROM data_range)
-```
-3. **Relative Dates**: Always use DATEADD for relative date calculations (not hardcoded dates)
-4. **Join Handling**: If grounding payload specifies joins, include them (but current table is typically self-contained)
-5. **Column Selection**: Include ALL columns specified in grounding payload, even if they're used only in formulas
-6. **Row Limits**: Only include LIMIT when user specifically asks for Top N
+2. **trx_Date Calculation (MANDATORY)**: For ALL queries, you MUST use `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations. This is equivalent to `IFNULL(be_conversion_created_date, traffic_day)`. Never use the individual date columns directly - always use this unified calculation in SELECT, WHERE, GROUP BY, and ORDER BY clauses.
+3. **Relative Dates**: Always use CURRENT_DATE with DATEADD for relative date calculations (not hardcoded dates, not MAX date from data):
+   - "Last month": `DATEADD(month, -1, CURRENT_DATE)`
+   - "Last 3 months": `DATEADD(month, -3, CURRENT_DATE)`
+   - "This month": `DATE_TRUNC('month', CURRENT_DATE)`
+4. **Date Calculations**: Use CURRENT_DATE as the reference point for all relative date calculations
+5. **Join Handling**: If grounding payload specifies joins, include them (but current table is typically self-contained)
+6. **Column Selection**: Include ALL columns specified in grounding payload, even if they're used only in formulas. Additionally, if the table contains `be_conversion_created_date` or `traffic_day`, include both in your query even if not explicitly mentioned in the grounding payload.
+7. **Row Limits**: Only include LIMIT when user specifically asks for Top N
 
 Remember: Return ONLY the SQL query text - no markdown, no explanations, no additional formatting.
 

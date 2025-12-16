@@ -744,6 +744,17 @@ def _parse_agent_response(
         if "error" in result:
             output["error"] = result.get("error")
         
+        # Add agent metrics from response if available (from generate_sql)
+        agent_metrics = response.get("agent_metrics", {})
+        if agent_metrics:
+            output["_agent_metrics"] = {
+                "agent_name": "queryexec",
+                "duration": agent_metrics.get('total_duration', 0),
+                "cycles": agent_metrics.get('cycle_count', 0),
+                "tokens": agent_metrics.get('tokens', {}),
+                "latency_ms": agent_metrics.get('latency_ms', 0)
+            }
+        
         return json.dumps(output, default=str, indent=2)
         
     except Exception as e:

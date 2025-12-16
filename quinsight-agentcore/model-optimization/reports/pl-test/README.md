@@ -23,10 +23,10 @@ The PL questions testing script (`test_pl_questions.py`) tests all Personal Loan
 
 ```bash
 # Test with a specific priority model combination
-python model-optimization/test_pl_questions.py priority1
+python model-optimization/test_pl_questions.py llama4-scout
 
 # Test with manual Azure AD token
-python model-optimization/test_pl_questions.py priority1 --token <your_token>
+python model-optimization/test_pl_questions.py llama4-scout --token <your_token>
 ```
 
 ## What Gets Tracked

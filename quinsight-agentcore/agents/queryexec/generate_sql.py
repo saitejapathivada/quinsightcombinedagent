@@ -40,9 +40,16 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from agents.queryexec.config import Config
+
+# Import shared metrics utility
+try:
+    from shared.metrics import extract_agent_metrics
+except ImportError:
+    # Fallback if shared module not available
+    extract_agent_metrics = None
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +81,19 @@ def _get_queryexec_agent():
         except ImportError:
             logger.warning("Could not import Agent from tool module")
             return None
+
+
+def _extract_agent_metrics(response: Any) -> Dict[str, Any]:
+    """
+    Extract metrics from AgentResult using shared utility.
+    
+    Falls back to empty dict if shared utility is not available.
+    """
+    if extract_agent_metrics:
+        return extract_agent_metrics(response)
+    else:
+        logger.warning("Shared metrics utility not available, returning empty metrics")
+        return {}
 
 
 def _extract_agent_response_text(response: Any) -> str:
@@ -185,7 +205,7 @@ def _extract_agent_response_text(response: Any) -> str:
     return content if isinstance(content, str) else str(content).strip()
 
 
-def _invoke_agent_for_sql(enhanced_message: str) -> str:
+def _invoke_agent_for_sql(enhanced_message: str) -> Tuple[str, Dict[str, Any]]:
     """
     Invoke QueryExec Agent for SQL generation (true "Agent as Tool" pattern).
     
@@ -196,7 +216,9 @@ def _invoke_agent_for_sql(enhanced_message: str) -> str:
         enhanced_message: Enhanced message with metadata context and instructions
     
     Returns:
-        Generated SQL query as string
+        Tuple of (sql_query, metrics_dict):
+        - sql_query: Generated SQL query as string
+        - metrics_dict: Extracted metrics from AgentResult
     """
     agent = _get_queryexec_agent()
     if not agent:
@@ -209,6 +231,21 @@ def _invoke_agent_for_sql(enhanced_message: str) -> str:
         # Note: Agent invocation is synchronous (matching viz agent pattern)
         response = agent(enhanced_message)
         
+        # Extract metrics from AgentResult
+        agent_metrics = _extract_agent_metrics(response)
+        
+        # Log metrics for observability
+        if agent_metrics:
+            logger.info(
+                "[METRICS] QueryExec Agent - duration=%.3fs, cycles=%d, tokens=%d (in=%d, out=%d), latency=%.1fms",
+                agent_metrics.get('total_duration', 0),
+                agent_metrics.get('cycle_count', 0),
+                agent_metrics.get('tokens', {}).get('total', 0),
+                agent_metrics.get('tokens', {}).get('input', 0),
+                agent_metrics.get('tokens', {}).get('output', 0),
+                agent_metrics.get('latency_ms', 0)
+            )
+        
         # Extract text content from Agent response
         response_text = _extract_agent_response_text(response)
         
@@ -216,7 +253,7 @@ def _invoke_agent_for_sql(enhanced_message: str) -> str:
             raise ValueError("Agent returned empty response")
         
         logger.info(f"Agent generated {len(response_text)} characters of SQL")
-        return response_text.strip()
+        return response_text.strip(), agent_metrics
         
     except Exception as e:
         logger.error(f"Error invoking QueryExec Agent: {e}", exc_info=True)
@@ -578,7 +615,7 @@ Return ONLY the SQL query - no explanations, no markdown, just the SQL statement
     try:
         # Invoke Agent synchronously (Agent handles LLM interaction internally via Bedrock)
         # The Agent uses its system prompt + the enhanced message to generate SQL
-        raw_sql = _invoke_agent_for_sql(enhanced_message)
+        raw_sql, agent_metrics = _invoke_agent_for_sql(enhanced_message)
         if not raw_sql:
             raise ValueError("Agent returned empty response")
         
@@ -587,6 +624,7 @@ Return ONLY the SQL query - no explanations, no markdown, just the SQL statement
     except Exception as e:
         # Agent invocation failed - generate fallback query if possible
         logger.error("Agent invocation failed: %s", str(e), exc_info=True)
+        agent_metrics = {}  # Initialize metrics to empty dict for error case
         allowed_tables = metadata_ctx.get("allowed_tables", [])
         if allowed_tables:
             # Generate simple fallback query as last resort
@@ -612,8 +650,14 @@ Return ONLY the SQL query - no explanations, no markdown, just the SQL statement
         "tables_used": tables_used
     }))
     
-    return {
+    result = {
         "query": sql_text,
         "tables_used": tables_used,
         "progress": progress
     }
+    
+    # Include agent metrics in result if available
+    if agent_metrics:
+        result["agent_metrics"] = agent_metrics
+    
+    return result
