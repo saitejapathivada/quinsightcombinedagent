@@ -12,11 +12,11 @@ import os
 # =============================================================================
 
 MODELS = {
-    "supervisor": "us.amazon.nova-micro-v1:0",
-    "sql_generation": "us.amazon.nova-micro-v1:0",
-    "sql_authorization": "us.amazon.nova-micro-v1:0",
-    "metadata": "us.amazon.nova-micro-v1:0",
-    "visualization": "us.amazon.nova-micro-v1:0",
+    "supervisor": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "sql_generation": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "sql_authorization": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "metadata": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "visualization": "us.meta.llama4-scout-17b-instruct-v1:0",
 }
 
 # Alternative models (for easy switching)
