@@ -1417,6 +1417,7 @@ async def handler(payload: Dict[str, Any]):
                                                 "query": sql_query,
                                                 "data": [],
                                                 "grounding_payload": grounding_payload,
+                                                "generated_sql": sql_query,  # Include generated SQL after grounding payload
                                                 "error": error_msg,
                                                 "status": status
                                             }
