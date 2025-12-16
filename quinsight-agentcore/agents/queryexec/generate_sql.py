@@ -96,6 +96,17 @@ def _extract_agent_metrics(response: Any) -> Dict[str, Any]:
         return {}
 
 
+def _extract_text_from_blocks(content_list) -> str:
+    """Helper to extract text from content blocks (list of dicts or objects)."""
+    content = ""
+    for block in content_list:
+        if isinstance(block, dict):
+            content += block.get("text", "")
+        elif hasattr(block, "text"):
+            content += block.text
+    return content
+
+
 def _extract_agent_response_text(response: Any) -> str:
     """
     Extract text content from Agent response (matching viz agent pattern).
@@ -120,74 +131,40 @@ def _extract_agent_response_text(response: Any) -> str:
         Removes markdown code blocks (```sql ... ```) if present in response.
         This function matches the extraction pattern used in viz agent for consistency.
     """
-    # Try different response attribute patterns (matching viz agent pattern)
     content = None
     
     if isinstance(response, str):
         content = response
     elif isinstance(response, dict):
-        # Response is already a dict, try to extract content
         if "content" in response:
-            content = response["content"]
+            content_list = response["content"]
+            content = _extract_text_from_blocks(content_list) if isinstance(content_list, list) else content_list
         elif "text" in response:
             content = response["text"]
         elif "message" in response:
             message = response["message"]
             if isinstance(message, dict):
                 if "content" in message:
-                    content_list = message["content"]
-                    content = ""
-                    for block in content_list:
-                        if isinstance(block, dict):
-                            content += block.get("text", "")
-                        elif hasattr(block, "text"):
-                            content += block.text
+                    content = _extract_text_from_blocks(message["content"])
                 elif "text" in message:
                     content = message["text"]
             elif hasattr(message, "content"):
-                content_list = message.content
-                content = ""
-                for block in content_list:
-                    if isinstance(block, dict):
-                        content += block.get("text", "")
-                    elif hasattr(block, "text"):
-                        content += block.text
+                content = _extract_text_from_blocks(message.content)
             elif hasattr(message, "text"):
                 content = message.text
     elif hasattr(response, "content"):
         content_list = response.content
-        if isinstance(content_list, list):
-            content = ""
-            for block in content_list:
-                if isinstance(block, dict):
-                    content += block.get("text", "")
-                elif hasattr(block, "text"):
-                    content += block.text
-        else:
-            content = str(content_list)
+        content = _extract_text_from_blocks(content_list) if isinstance(content_list, list) else str(content_list)
     elif hasattr(response, "text"):
         content = response.text
     elif hasattr(response, "message"):
         message = response.message
         if isinstance(message, str):
             content = message
-        elif isinstance(message, dict):
-            if "content" in message:
-                content_list = message["content"]
-                content = ""
-                for block in content_list:
-                    if isinstance(block, dict):
-                        content += block.get("text", "")
-                    elif hasattr(block, "text"):
-                        content += block.text
+        elif isinstance(message, dict) and "content" in message:
+            content = _extract_text_from_blocks(message["content"])
         elif hasattr(message, "content"):
-            content_list = message.content
-            content = ""
-            for block in content_list:
-                if isinstance(block, dict):
-                    content += block.get("text", "")
-                elif hasattr(block, "text"):
-                    content += block.text
+            content = _extract_text_from_blocks(message.content)
     
     # Fallback: convert to string
     if not content:
@@ -197,7 +174,6 @@ def _extract_agent_response_text(response: Any) -> str:
     if isinstance(content, str):
         content = content.strip()
         # Remove markdown code blocks if present
-        import re
         content = re.sub(r'```sql\s*', '', content)
         content = re.sub(r'```\s*$', '', content)
         content = content.strip()
@@ -271,13 +247,17 @@ def _clean_sql_output(raw_sql: str) -> str:
     Removes formatting artifacts that may be present in Agent-generated SQL:
     - Markdown code blocks (```sql ... ```)
     - Trailing semicolons
-    - Extra whitespace
+    - Literal \\n escape sequences (replaced with spaces)
+    - Actual newlines (replaced with spaces to keep SQL single-line)
+    - Extra whitespace (normalized to single spaces)
+    
+    Note: SQL is kept as single-line format. Frontend will handle formatting/beautification.
     
     Args:
         raw_sql: Raw SQL string from Agent response (may include formatting)
     
     Returns:
-        Cleaned SQL string ready for execution
+        Cleaned SQL string ready for execution (single-line format)
     
     Example:
         >>> raw = "```sql\\nSELECT * FROM table;\\n```"
@@ -287,11 +267,31 @@ def _clean_sql_output(raw_sql: str) -> str:
     """
     sql_text = raw_sql.strip()
     
-    # Remove markdown code blocks
+    # Remove literal \n escape sequences (replace with spaces)
+    # This handles cases where SQL contains literal backslash-n instead of actual newlines
+    # This can happen if SQL is serialized/deserialized incorrectly or comes from certain sources
+    # We replace literal backslash-n (two characters: \ and n) with spaces to keep SQL single-line
+    # Frontend will handle SQL formatting/beautification if needed
+    if '\\n' in sql_text:
+        # Replace literal \n (backslash followed by n) with spaces
+        sql_text = sql_text.replace('\\n', ' ')
+        logger.debug("Removed literal \\n escape sequences from SQL (replaced with spaces)")
+    
+    # Remove markdown code blocks (handle before converting newlines to spaces)
     if sql_text.startswith("```"):
         lines = sql_text.split("\n")
         if len(lines) > 2:
             sql_text = "\n".join(lines[1:-1]).strip()
+    
+    # Convert actual newlines to spaces to keep SQL single-line
+    # Frontend will handle SQL formatting/beautification if needed
+    if '\n' in sql_text:
+        sql_text = sql_text.replace('\n', ' ')
+        logger.debug("Converted actual newlines to spaces in SQL (keeping single-line format)")
+    
+    # Clean up extra whitespace (multiple spaces to single space)
+    # This handles cases where newlines were replaced with spaces, creating multiple spaces
+    sql_text = re.sub(r'\s+', ' ', sql_text)
     
     # Remove trailing semicolon
     sql_text = sql_text.rstrip(";").strip()
@@ -551,51 +551,30 @@ async def generate_sql(
     
     # Build enhanced message with all context for Agent
     # Agent's system prompt contains base instructions, this message adds request-specific context
+    tables_section = tables_list
     if not allowed_tables:
-        # When no tables are specified, guide the agent to infer from the question
-        enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
+        tables_section += "\n   - If no tables are specified, infer the most appropriate table(s) from the user question\n   - Common tables in this database may include: vendors, orders, transactions, customers, revenue, etc.\n   - Use your best judgment based on the question context"
+    
+    columns_section = "   - See table definitions above" if allowed_tables else "   - Infer appropriate columns from the question and table context"
+    
+    constraints_section = "   - Only SELECT queries allowed\n   - Only use allowed tables and columns\n   - Use the grounding payload information above to structure the query" if allowed_tables else "   - Only SELECT queries allowed\n   - Generate SQL that answers the user's question accurately\n   - Use the grounding payload information above to structure the query"
+    
+    enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
 
 User Question:
 {user_question}
 
 Allowed Tables:
-{tables_list}
-   - If no tables are specified, infer the most appropriate table(s) from the user question
-   - Common tables in this database may include: vendors, orders, transactions, customers, revenue, etc.
-   - Use your best judgment based on the question context
+{tables_section}
 
 Allowed Columns:
-   - Infer appropriate columns from the question and table context
+{columns_section}
 
 Semantic Context:
 {semantic_list}{filters_text}{joins_text}{agg_text}{group_text}{order_text}{formulas_text}{having_text}{limit_text}
 
 Constraints:
-   - Only SELECT queries allowed
-   - Generate SQL that answers the user's question accurately
-   - Use the grounding payload information above to structure the query
-
-Return ONLY the SQL query - no explanations, no markdown, just the SQL statement."""
-    else:
-        # When tables are specified, use strict authorization
-        enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
-
-User Question:
-{user_question}
-
-Allowed Tables:
-{tables_list}
-
-Allowed Columns:
-   - See table definitions above
-
-Semantic Context:
-{semantic_list}{filters_text}{joins_text}{agg_text}{group_text}{order_text}{formulas_text}{having_text}{limit_text}
-
-Constraints:
-   - Only SELECT queries allowed
-   - Only use allowed tables and columns
-   - Use the grounding payload information above to structure the query
+{constraints_section}
 
 Return ONLY the SQL query - no explanations, no markdown, just the SQL statement."""
 

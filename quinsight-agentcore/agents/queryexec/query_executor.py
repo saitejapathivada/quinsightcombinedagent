@@ -46,7 +46,7 @@ from strands.models.bedrock import BedrockModel
 
 from agents.queryexec.config import Config
 from agents.queryexec.generate_sql import generate_sql
-from agents.queryexec.authorize_sql import authorize_sql_hybrid, authorize_sql
+from agents.queryexec.authorize_sql import authorize_sql_hybrid
 from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
@@ -251,7 +251,6 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                 )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
-        user_question = payload.get("user_question", "")
         with _child_span(parent_span, "SQL Authorization", span_type="generation") as auth_span:
             if auth_span:
                 # Get model ID for token calculation
@@ -322,18 +321,6 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                     columns = lambda_result.get("columns", [])
                     row_count = lambda_result.get("rows_returned", 0)
                     
-                    # Build schema information
-                    schema = []
-                    if rows:
-                        first_row = rows[0]
-                        for col_name in columns:
-                            col_value = first_row.get(col_name)
-                            col_type = type(col_value).__name__ if col_value is not None else "null"
-                            schema.append({
-                                "name": col_name,
-                                "type": col_type
-                            })
-                    
                     if status == "SUCCESS":
                         logger.info("Query executed successfully via Lambda, returned %d rows", row_count)
                         if redshift_span:
@@ -352,7 +339,6 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                         rows = []
                         columns = []
                         row_count = 0
-                        schema = []
                         if redshift_span:
                             redshift_span.update(
                                 output={
@@ -362,35 +348,15 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                                 }
                             )
                 
-                except RuntimeError as e:
+                except Exception as e:
                     # Lambda invocation or execution error
                     exec_time = time.time() - exec_start
-                    execution_error = str(e)
+                    execution_error = str(e) if isinstance(e, RuntimeError) else f"Unexpected error executing query via Lambda: {str(e)}"
                     logger.error("Query execution error via Lambda: %s", execution_error, exc_info=True)
                     status = "FAILED"
                     rows = []
                     columns = []
                     row_count = 0
-                    schema = []
-                    if redshift_span:
-                        redshift_span.update(
-                            output={
-                                "status": status,
-                                "error": execution_error,
-                                "duration_seconds": exec_time
-                            }
-                        )
-                
-                except Exception as e:
-                    # Unexpected error during query execution
-                    exec_time = time.time() - exec_start
-                    execution_error = f"Unexpected error executing query via Lambda: {str(e)}"
-                    logger.error(execution_error, exc_info=True)
-                    status = "FAILED"
-                    rows = []
-                    columns = []
-                    row_count = 0
-                    schema = []
                     if redshift_span:
                         redshift_span.update(
                             output={
@@ -407,7 +373,6 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
             rows = []
             columns = []
             row_count = 0
-            schema = []
         
         total_time = time.time() - start_time
         
