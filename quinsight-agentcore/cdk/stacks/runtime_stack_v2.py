@@ -350,6 +350,46 @@ def handler(event, context):
         )
 
         # ========================================
+        # DynamoDB Table for Recent Queries (V2)
+        # ========================================
+        self.recent_queries_table = dynamodb.Table(
+            self,
+            "RecentQueriesTable",
+            table_name="quinstreet_recent_queries_V2",
+            partition_key=dynamodb.Attribute(
+                name="user_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="timestamp",
+                type=dynamodb.AttributeType.NUMBER
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+            point_in_time_recovery=True,
+        )
+
+        # ========================================
+        # DynamoDB Table for Saved Queries (V2)
+        # ========================================
+        self.saved_queries_table = dynamodb.Table(
+            self,
+            "SavedQueriesTable",
+            table_name="quinstreet_saved_queries_V2",
+            partition_key=dynamodb.Attribute(
+                name="user_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="question_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+            point_in_time_recovery=True,
+        )
+
+        # ========================================
         # VPC Configuration for Redshift Access
         # ========================================
         vpc_id = vpc_config.get("vpc_id")
@@ -944,6 +984,38 @@ def handler(event, context):
             value=self.metadata_instructions_table.table_name,
             description="DynamoDB table for metadata instructions (V2)",
             export_name="MetadataInstructionsTableNameV2",
+        )
+
+        CfnOutput(
+            self,
+            "RecentQueriesTableName",
+            value=self.recent_queries_table.table_name,
+            description="DynamoDB table for recent queries (V2)",
+            export_name="RecentQueriesTableNameV2",
+        )
+
+        CfnOutput(
+            self,
+            "SavedQueriesTableName",
+            value=self.saved_queries_table.table_name,
+            description="DynamoDB table for saved queries (V2)",
+            export_name="SavedQueriesTableNameV2",
+        )
+
+        # Auto-generated exports that match CloudFormation (required by API stack)
+        # These exports are used by QuinstreetAPIV2 stack
+        CfnOutput(
+            self,
+            "ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
+            value=self.recent_queries_table.table_name,
+            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
+        )
+
+        CfnOutput(
+            self,
+            "ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
+            value=self.saved_queries_table.table_name,
+            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
         )
 
         CfnOutput(
