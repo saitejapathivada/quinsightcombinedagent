@@ -4,9 +4,11 @@ Lambda function that:
 2. Manages saved queries for the user (CRUD operations)
 3. Enforces limit of 100 saved queries per user per role
 4. Case-insensitive deduplication (updates existing query if duplicate found)
+5. Executes saved queries against Redshift and returns results
 
 Expected events (API Gateway proxy style):
 - GET /saved-queries?activeRole=Credit
+- GET /saved-queries/{question_id}/execute?activeRole=Credit
 - POST /saved-queries?activeRole=Credit
 - DELETE /saved-queries/{question_id}?activeRole=Credit
 
@@ -26,6 +28,18 @@ from typing import Dict, List, Optional
 from datetime import datetime, timezone
 import boto3
 from botocore.exceptions import ClientError
+
+# Import shared Redshift module for consistent database access
+try:
+    from shared.redshift import execute_query
+except ImportError:
+    # Fallback for Lambda deployment environment
+    import sys
+    from pathlib import Path
+    # Add quinsight-agentcore to path if needed
+    if 'quinsight-agentcore' not in str(Path(__file__).parent):
+        sys.path.insert(0, str(Path(__file__).parent.parent))
+    from shared.redshift import execute_query
 
 # AWS clients
 _dynamodb = boto3.resource("dynamodb")
@@ -93,6 +107,7 @@ def lambda_handler(event, context):
         
         # Extract HTTP method and path
         http_method = event.get("httpMethod", "")
+        path = event.get("path", "")
         path_parameters = event.get("pathParameters") or {}
         query_params = event.get("queryStringParameters") or {}
         body = json.loads(event.get("body", "{}")) if event.get("body") else {}
@@ -148,22 +163,59 @@ def lambda_handler(event, context):
         duration_ms = (time.time() - start_time) * 1000
         
         if http_method == "GET":
-            # Get all saved queries for user filtered by business unit
-            saved_queries = _get_saved_queries(user_id, business_unit)
-            _log_access_result(
-                request_id=request_id,
-                user_id=user_id,
-                requested_role=active_role,
-                authorized=True,
-                reason="User has valid group membership",
-                duration_ms=duration_ms,
-                queries_returned=len(saved_queries)
-            )
-            return _response(200, {
-                "queries": saved_queries,
-                "activeRole": active_role,
-                "count": len(saved_queries)
-            })
+            # Check if this is an execute request
+            if "/execute" in path:
+                # Execute a saved query
+                question_id = path_parameters.get("question_id")
+                if not question_id:
+                    return _response(400, {
+                        "error": "Bad Request",
+                        "message": "question_id is required"
+                    })
+                
+                execution_result = _execute_saved_query(user_id, question_id, business_unit)
+                
+                # Check if execution failed
+                if "error" in execution_result:
+                    status_code = 404 if "not found" in execution_result["error"].lower() else 500
+                    _log_access_result(
+                        request_id=request_id,
+                        user_id=user_id,
+                        requested_role=active_role,
+                        authorized=True,
+                        reason="User has valid group membership",
+                        duration_ms=(time.time() - start_time) * 1000
+                    )
+                    return _response(status_code, execution_result)
+                
+                _log_access_result(
+                    request_id=request_id,
+                    user_id=user_id,
+                    requested_role=active_role,
+                    authorized=True,
+                    reason="User has valid group membership",
+                    duration_ms=(time.time() - start_time) * 1000,
+                    queries_returned=len(execution_result.get("result", []))
+                )
+                return _response(200, execution_result)
+            
+            else:
+                # Regular GET - get all saved queries for user filtered by business unit
+                saved_queries = _get_saved_queries(user_id, business_unit)
+                _log_access_result(
+                    request_id=request_id,
+                    user_id=user_id,
+                    requested_role=active_role,
+                    authorized=True,
+                    reason="User has valid group membership",
+                    duration_ms=duration_ms,
+                    queries_returned=len(saved_queries)
+                )
+                return _response(200, {
+                    "queries": saved_queries,
+                    "activeRole": active_role,
+                    "count": len(saved_queries)
+                })
             
         elif http_method == "POST":
             # Save a new query (or update if duplicate)
@@ -554,6 +606,99 @@ def _delete_saved_query(user_id: str, question_id: str):
     except ClientError as exc:
         logger.error("DynamoDB delete failed: %s", str(exc), exc_info=True)
         raise
+
+
+def _execute_saved_query(user_id: str, question_id: str, business_unit: str) -> Dict:
+    """
+    Execute a saved query's SQL against Redshift.
+    
+    Reuses the same execution pattern as faq_redshift_handler.py:
+    1. Fetch saved query from DynamoDB
+    2. Validate ownership and business_unit
+    3. Extract SQL query
+    4. Execute SQL on Redshift using shared.redshift.execute_query()
+    5. Return results in same format as FAQ handler
+    
+    Args:
+        user_id: User ID from JWT token
+        question_id: Question ID of the saved query to execute
+        business_unit: Business unit to validate against
+        
+    Returns:
+        Dictionary with "query" and "result" keys (same format as FAQ handler),
+        or {"error": "error message"} if execution fails
+    """
+    lambda_start = time.time()
+    component_times = {}
+    
+    logger.info("[PERF] Saved query execution invoked - user_id=%s, question_id=%s, business_unit=%s", 
+                user_id, question_id, business_unit)
+    
+    try:
+        # Step 1: Fetch saved query from DynamoDB
+        dynamodb_start = time.time()
+        response = _saved_queries_table.get_item(
+            Key={
+                "user_id": user_id,
+                "question_id": question_id
+            }
+        )
+        component_times["dynamodb_fetch"] = time.time() - dynamodb_start
+        
+        if "Item" not in response:
+            logger.warning("Saved query not found - user_id=%s, question_id=%s", user_id, question_id)
+            return {"error": "Query not found"}
+        
+        item = response["Item"]
+        
+        # Validate business_unit matches
+        item_business_unit = item.get("business_unit")
+        if item_business_unit != business_unit:
+            logger.warning(
+                "Business unit mismatch - user_id=%s, question_id=%s, expected=%s, found=%s",
+                user_id, question_id, business_unit, item_business_unit
+            )
+            return {"error": "Access denied: business unit mismatch"}
+        
+        # Extract SQL query
+        sql_query = item.get("sql_query")
+        if not sql_query:
+            logger.warning("SQL query not found in saved query - user_id=%s, question_id=%s", 
+                         user_id, question_id)
+            return {"error": "SQL query not found in saved query"}
+        
+        logger.info(
+            "[PERF] Fetched saved query from DynamoDB - question_id=%s, dynamodb_time=%.3fs, sql_length=%d",
+            question_id, component_times["dynamodb_fetch"], len(sql_query)
+        )
+        
+        # Step 2: Execute SQL on Redshift using shared module (same as FAQ handler)
+        redshift_start = time.time()
+        logger.info("[PERF] Executing SQL on Redshift for saved query question_id=%s", question_id)
+        rows = execute_query(sql_query)
+        component_times["redshift_execution"] = time.time() - redshift_start
+        
+        total_time = time.time() - lambda_start
+        logger.info(
+            "[PERF] Saved query execution complete - question_id=%s, rows=%d, dynamodb_time=%.3fs, "
+            "redshift_time=%.3fs, total_time=%.3fs",
+            question_id, len(rows), component_times["dynamodb_fetch"],
+            component_times["redshift_execution"], total_time
+        )
+        
+        # Return results in same format as FAQ handler
+        return {
+            "query": sql_query,
+            "result": rows
+        }
+        
+    except ClientError as exc:
+        logger.error("DynamoDB error executing saved query: %s", str(exc), exc_info=True)
+        return {"error": f"Database error: {str(exc)}"}
+        
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.exception("Error executing saved query question_id=%s", question_id)
+        return {"error": str(exc)}
 
 
 def _log_access_attempt(

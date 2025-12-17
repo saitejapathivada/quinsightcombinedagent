@@ -333,6 +333,10 @@ class QuinstreetAPIStackV2(Stack):
         # Saved Query by ID Resource
         saved_query_resource = saved_queries_resource.add_resource("{question_id}")
         saved_query_resource.add_method("DELETE", saved_queries_integration, **method_options)
+        
+        # Saved Query Execute Resource
+        saved_query_execute_resource = saved_query_resource.add_resource("execute")
+        saved_query_execute_resource.add_method("GET", saved_queries_integration, **method_options)
 
         # ========================================
         # Recent Queries API Routes

@@ -225,11 +225,12 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
         if hasattr(parent_span, 'langfuse_client'):
             child_span.langfuse_client = parent_span.langfuse_client
         
-        logger.debug(f"Created child span: {name}, parent_id={getattr(parent_span, 'id', 'unknown')}")
+        # Use print() for immediate CloudWatch visibility
+        print(f"[DEBUG] Created child span: {name}, parent_id={getattr(parent_span, 'id', 'unknown')}")
         yield child_span
         
     except Exception as err:
-        logger.warning(f"Failed to create child span {name}: {err}")
+        print(f"[WARNING] Failed to create child span {name}: {err}")
         yield None
     finally:
         # End the child span
@@ -237,7 +238,7 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
             try:
                 child_span.end()
             except Exception as end_err:
-                logger.warning(f"Failed to end child span {name}: {end_err}")
+                print(f"[WARNING] Failed to end child span {name}: {end_err}")
 
 
 def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -694,13 +695,13 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     if not langfuse_client or not trace_id:
         # No client or trace_id - proceed without tracing
         if not langfuse_client:
-            logger.warning(f"⚠️  Langfuse client not available for: {name}")
+            print(f"[WARNING] ⚠️  Langfuse client not available for: {name}")
         yield None
         return
         
     span = None
     try:
-        logger.info(f"🔵 Starting Langfuse span: {name}, trace_id={trace_id}, session_id={session_id}")
+        print(f"[INFO] 🔵 Starting Langfuse span: {name}, trace_id={trace_id}, session_id={session_id}")
         
         # Import TraceContext type
         from langfuse.types import TraceContext
@@ -717,50 +718,54 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             trace_context=trace_context,
             metadata={"agent": "supervisor", "type": "main"}
         )
-        logger.info(f"✅ Langfuse span started: {name}, span_id={getattr(span, 'id', 'unknown')}")
+        print(f"[INFO] ✅ Langfuse span started: {name}, span_id={getattr(span, 'id', 'unknown')}")
         
         # Update trace with session_id and input if provided
         try:
             if session_id:
-                logger.info(f"🔍 [DEBUG] Updating Langfuse trace with session_id: {session_id[:30]}... (trace_id: {trace_id[:30]}...)")
+                print(f"[DEBUG] 🔍 Updating Langfuse trace with session_id: {session_id[:30]}... (trace_id: {trace_id[:30]}...)")
                 langfuse_client.update_current_trace(
                     trace_id=trace_id,
                     session_id=session_id
                 )
-                logger.info(f"✅ [DEBUG] Successfully updated Langfuse trace with session_id")
+                print(f"[DEBUG] ✅ Successfully updated Langfuse trace with session_id")
             else:
-                logger.warning(f"⚠️  [DEBUG] session_id is None, skipping Langfuse session_id update")
+                print(f"[DEBUG] ⚠️  session_id is None, skipping Langfuse session_id update")
             
             if trace_input:
-                logger.info(f"🔍 [DEBUG] Updating Langfuse trace with input (trace_id: {trace_id[:30]}...)")
+                print(f"[DEBUG] 🔍 Updating Langfuse trace with input (trace_id: {trace_id[:30]}...)")
                 langfuse_client.update_current_trace(
                     trace_id=trace_id,
                     input=trace_input
                 )
-                logger.info(f"✅ [DEBUG] Successfully updated Langfuse trace with input")
+                print(f"[DEBUG] ✅ Successfully updated Langfuse trace with input")
         except Exception as update_err:
-            logger.error(f"❌ [DEBUG] Failed to update trace: {update_err}", exc_info=True)
+            print(f"[ERROR] ❌ Failed to update trace: {update_err}")
+            import traceback
+            print(f"[ERROR] Traceback: {traceback.format_exc()}")
         
         # Add helper attributes to span for child operations
         span.trace_id = trace_id
         span.langfuse_client = langfuse_client
         
         yield span
-        logger.info(f"✅ Langfuse span yielded: {name}")
+        print(f"[INFO] ✅ Langfuse span yielded: {name}")
             
     except Exception as e:
-        logger.error(f"❌ Failed to create Langfuse span: {e}", exc_info=True)
+        print(f"[ERROR] ❌ Failed to create Langfuse span: {e}")
+        import traceback
+        print(f"[ERROR] Traceback: {traceback.format_exc()}")
         yield None
     finally:
         # End the span and flush
         if span:
             try:
                 span.end()
-                logger.info(f"✅ Langfuse span ended: {name}")
+                print(f"[INFO] ✅ Langfuse span ended: {name}")
                 langfuse_client.flush()
-                logger.info(f"✅ Langfuse flushed: {name}")
+                print(f"[INFO] ✅ Langfuse flushed: {name}")
             except Exception as e:
-                logger.error(f"❌ Failed to end/flush Langfuse span: {e}")
+                print(f"[ERROR] ❌ Failed to end/flush Langfuse span: {e}")
 
 
 @app.entrypoint
