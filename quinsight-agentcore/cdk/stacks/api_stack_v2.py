@@ -34,6 +34,8 @@ class QuinstreetAPIStackV2(Stack):
         scope: Construct,
         construct_id: str,
         faq_table_name: str,
+        saved_queries_table_name: str,
+        recent_queries_table_name: str,
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -50,11 +52,23 @@ class QuinstreetAPIStackV2(Stack):
         azure_tenant_id = azure_ad_config.get("tenant_id", "")
         azure_client_id = azure_ad_config.get("client_id", "")
 
-        # Import DynamoDB table from Runtime stack V2 by name
+        # Import DynamoDB tables from Runtime stack V2 by name
         faq_table = dynamodb.Table.from_table_name(
             self,
             "ImportedFAQTable",
             table_name=faq_table_name
+        )
+
+        saved_queries_table = dynamodb.Table.from_table_name(
+            self,
+            "ImportedSavedQueriesTable",
+            table_name=saved_queries_table_name
+        )
+
+        recent_queries_table = dynamodb.Table.from_table_name(
+            self,
+            "ImportedRecentQueriesTable",
+            table_name=recent_queries_table_name
         )
 
         # ========================================
@@ -251,6 +265,90 @@ class QuinstreetAPIStackV2(Stack):
             questions_integration,
             **method_options
         )
+
+        # ========================================
+        # Saved Queries Lambda (V2)
+        # ========================================
+        saved_queries_lambda = lambda_.Function(
+            self,
+            "SavedQueriesLambda",
+            function_name="quinstreet-saved-queries-v2",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            code=lambda_.Code.from_asset(
+                str(Path(__file__).parent.parent.parent / "lambda"),
+                exclude=["*.pyc", "__pycache__", "*.md"]
+            ),
+            handler="saved_queries_handler.lambda_handler",
+            timeout=Duration.seconds(30),
+            memory_size=256,
+            environment={
+                "SAVED_QUERIES_TABLE_NAME": saved_queries_table.table_name,
+                "ROLE_MAPPINGS_JSON": role_mappings_json,
+                "MAX_SAVED_QUERIES": "100",
+            },
+            log_retention=logs.RetentionDays.ONE_WEEK,
+        )
+
+        saved_queries_table.grant_read_write_data(saved_queries_lambda)
+
+        # ========================================
+        # Recent Queries Lambda (V2)
+        # ========================================
+        recent_queries_lambda = lambda_.Function(
+            self,
+            "RecentQueriesLambda",
+            function_name="quinstreet-recent-queries-v2",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            code=lambda_.Code.from_asset(
+                str(Path(__file__).parent.parent.parent / "lambda"),
+                exclude=["*.pyc", "__pycache__", "*.md"]
+            ),
+            handler="recent_queries_handler.lambda_handler",
+            timeout=Duration.seconds(30),
+            memory_size=256,
+            environment={
+                "RECENT_QUERIES_TABLE_NAME": recent_queries_table.table_name,
+                "ROLE_MAPPINGS_JSON": role_mappings_json,
+                "MAX_RECENT_QUERIES": "100",
+            },
+            log_retention=logs.RetentionDays.ONE_WEEK,
+        )
+
+        recent_queries_table.grant_read_write_data(recent_queries_lambda)
+
+        # ========================================
+        # Saved Queries API Routes
+        # ========================================
+        saved_queries_resource = api.root.add_resource("saved-queries")
+        saved_queries_integration = apigw.LambdaIntegration(
+            saved_queries_lambda,
+            proxy=True,
+        )
+
+        saved_queries_resource.add_method("GET", saved_queries_integration, **method_options)
+        saved_queries_resource.add_method("POST", saved_queries_integration, **method_options)
+
+        # Saved Query by ID Resource
+        saved_query_resource = saved_queries_resource.add_resource("{question_id}")
+        saved_query_resource.add_method("DELETE", saved_queries_integration, **method_options)
+
+        # ========================================
+        # Recent Queries API Routes
+        # ========================================
+        recent_queries_resource = api.root.add_resource("recent-queries")
+        recent_queries_integration = apigw.LambdaIntegration(
+            recent_queries_lambda,
+            proxy=True,
+        )
+
+        recent_queries_resource.add_method("GET", recent_queries_integration, **method_options)
+        recent_queries_resource.add_method("POST", recent_queries_integration, **method_options)
+
+        # Recent Queries Session Resource (for logout cleanup)
+        recent_queries_session_resource = recent_queries_resource.add_resource("session")
+        recent_queries_session_resource.add_method("DELETE", recent_queries_integration, **method_options)
 
         # ========================================
         # Outputs (V2 exports)
