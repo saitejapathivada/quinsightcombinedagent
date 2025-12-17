@@ -256,6 +256,82 @@ def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optio
     return response_dict.get("_agent_metrics")
 
 
+def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Combine and accumulate metrics from all agents into a single aggregated metrics object.
+    
+    This function takes individual agent metrics and creates a combined view with:
+    - Total duration across all agents
+    - Total cycles across all agents
+    - Total tokens (input, output, total) across all agents
+    - Total latency across all agents
+    - List of agent names that contributed metrics
+    
+    Args:
+        agent_metrics_collected: Dictionary mapping agent names to their metrics:
+            {
+                "metadata": {"duration": 1.5, "cycles": 1, "tokens": {...}, ...},
+                "queryexec": {"duration": 2.3, "cycles": 1, "tokens": {...}, ...},
+                "viz": {"duration": 6.6, "cycles": 1, "tokens": {...}, ...}
+            }
+        
+    Returns:
+        Dictionary with combined metrics:
+        {
+            "total_duration": float,  # Sum of all agent durations
+            "total_cycles": int,       # Sum of all agent cycles
+            "total_tokens": {
+                "input": int,          # Sum of all input tokens
+                "output": int,         # Sum of all output tokens
+                "total": int           # Sum of all total tokens
+            },
+            "total_latency_ms": float, # Sum of all agent latencies
+            "agent_count": int,        # Number of agents that contributed metrics
+            "agents": List[str]        # List of agent names
+        }
+    """
+    if not agent_metrics_collected:
+        return {}
+    
+    combined = {
+        "total_duration": 0.0,
+        "total_cycles": 0,
+        "total_tokens": {
+            "input": 0,
+            "output": 0,
+            "total": 0
+        },
+        "total_latency_ms": 0.0,
+        "agent_count": len(agent_metrics_collected),
+        "agents": list(agent_metrics_collected.keys())
+    }
+    
+    for agent_name, metrics in agent_metrics_collected.items():
+        # Accumulate duration
+        duration = metrics.get("duration", 0.0)
+        if isinstance(duration, (int, float)):
+            combined["total_duration"] += float(duration)
+        
+        # Accumulate cycles
+        cycles = metrics.get("cycles", 0)
+        if isinstance(cycles, int):
+            combined["total_cycles"] += cycles
+        
+        # Accumulate tokens
+        tokens = metrics.get("tokens", {})
+        if isinstance(tokens, dict):
+            combined["total_tokens"]["input"] += tokens.get("input", 0) or 0
+            combined["total_tokens"]["output"] += tokens.get("output", 0) or 0
+            combined["total_tokens"]["total"] += tokens.get("total", 0) or 0
+        
+        # Accumulate latency
+        latency_ms = metrics.get("latency_ms", 0.0)
+        if isinstance(latency_ms, (int, float)):
+            combined["total_latency_ms"] += float(latency_ms)
+    
+    return combined
+
+
 def _record_reasoning_step(
     parent_span,
     name: str,
@@ -1103,6 +1179,8 @@ async def handler(payload: Dict[str, Any]):
                                 # Include all collected agent metrics
                                 if agent_metrics_collected:
                                     result["agent_metrics"] = agent_metrics_collected
+                                    # Add combined/accumulated metrics
+                                    result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
                                 logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
@@ -1311,6 +1389,8 @@ async def handler(payload: Dict[str, Any]):
                             # Include collected metrics even in error case
                             if agent_metrics_collected:
                                 result["agent_metrics"] = agent_metrics_collected
+                                # Add combined/accumulated metrics
+                                result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
                             yield result
                         else:
                             # Stage 3: Metadata - Grounding payload generated successfully
@@ -1424,6 +1504,8 @@ async def handler(payload: Dict[str, Any]):
                                             # Include collected metrics even in error case
                                             if agent_metrics_collected:
                                                 result["agent_metrics"] = agent_metrics_collected
+                                                # Add combined/accumulated metrics
+                                                result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
                                             yield result
                                         else:
                                             # QueryExec succeeded - extract SQL query and results
@@ -1545,6 +1627,8 @@ async def handler(payload: Dict[str, Any]):
                                                         # Include all collected agent metrics
                                                         if agent_metrics_collected:
                                                             result["agent_metrics"] = agent_metrics_collected
+                                                            # Add combined/accumulated metrics
+                                                            result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
                                                         yield result
                                                             
                                                     except (json.JSONDecodeError, ValueError, TypeError) as e:

@@ -177,20 +177,20 @@ class QuinstreetAPIStackV2(Stack):
                             compatible_architectures=[lambda_.Architecture.ARM_64],
                             description="PyJWT library for Azure AD JWT validation (V2)"
                         )
-                        print("[PyJWT Layer V2] ✓ Layer created successfully")
+                        print("[PyJWT Layer V2] Layer created successfully")
                     else:
                         raise Exception("PyJWT not found in layer after installation")
                 else:
                     raise Exception(f"Docker install failed: {result.stderr}")
                     
             except FileNotFoundError:
-                print("[PyJWT Layer V2] ⚠️  WARNING: Docker not found. Lambda Layer will not be created.")
+                print("[PyJWT Layer V2] WARNING: Docker not found. Lambda Layer will not be created.")
                 authorizer_layer = None
             except subprocess.TimeoutExpired:
-                print("[PyJWT Layer V2] ⚠️  WARNING: Docker install timed out. Lambda Layer will not be created.")
+                print("[PyJWT Layer V2] WARNING: Docker install timed out. Lambda Layer will not be created.")
                 authorizer_layer = None
             except Exception as e:
-                print(f"[PyJWT Layer V2] ⚠️  WARNING: Failed to create Lambda layer: {e}")
+                print(f"[PyJWT Layer V2] WARNING: Failed to create Lambda layer: {e}")
                 authorizer_layer = None
             
             authorizer_lambda_dir = Path(__file__).parent.parent.parent / "lambda"
