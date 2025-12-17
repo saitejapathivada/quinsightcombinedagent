@@ -851,21 +851,16 @@ def handler(event, context):
                 network_mode='PUBLIC'
             ),
             "protocol_configuration": 'HTTP',
-            # Configure header forwarding to handler
-            "request_header_configuration": bedrockagentcore.CfnRuntime.RequestHeaderConfigurationProperty(
-                request_header_allowlist=[
+            # Configure header forwarding to handler (using dict format for compatibility)
+            "request_header_configuration": {
+                "requestHeaderAllowlist": [
                     "Authorization",  # JWT token (used by authorizer, also available in handler)
-                    "authorization",  # Lowercase variant for compatibility
                     "X-Amzn-Trace-Id",  # AWS trace ID
-                    "x-amzn-trace-id",  # Lowercase variant
                     "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id",  # Session ID
-                    "x-amzn-bedrock-agentcore-runtime-session-id",  # Lowercase variant
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",  # Custom user ID
-                    "x-amzn-bedrock-agentcore-runtime-custom-userid",  # Lowercase variant
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",  # Custom role
-                    "x-amzn-bedrock-agentcore-runtime-custom-role",  # Lowercase variant
                 ]
-            ),
+            },
         }
         
         if azure_ad_enabled and azure_discovery_url and azure_client_id:
