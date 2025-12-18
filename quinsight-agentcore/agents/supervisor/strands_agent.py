@@ -1008,7 +1008,6 @@ async def handler(payload: Dict[str, Any]):
             return
         
         yield _emit_pipeline_progress("guardrails", "skipped", message="Guardrails validation skipped - not yet implemented")
-        
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
         if question_id:
