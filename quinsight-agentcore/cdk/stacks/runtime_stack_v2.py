@@ -475,6 +475,7 @@ def handler(event, context):
             memory_size=512,
             environment={
                 "DYNAMODB_TABLE": self.faq_table.table_name,
+                "SAVED_QUERIES_TABLE_NAME": self.saved_queries_table.table_name,
                 "REDSHIFT_HOST": redshift_config.get("host", ""),
                 "REDSHIFT_PORT": str(redshift_config.get("port", 5439)),
                 "REDSHIFT_USER": redshift_config.get("user", ""),
@@ -1013,21 +1014,11 @@ def handler(event, context):
             export_name="RecentQueriesTableNameV2",
         )
 
-        # Auto-generated exports that match CloudFormation (required by API stack)
-        # These exports are used by QuinstreetAPIV2 stack
-        CfnOutput(
-            self,
-            "ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
-            value=self.recent_queries_table.table_name,
-            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
-        )
-
-        CfnOutput(
-            self,
-            "ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
-            value=self.saved_queries_table.table_name,
-            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
-        )
+        # NOTE:
+        # Do NOT manually define "ExportsOutputRef..." outputs.
+        # CDK auto-generates those outputs when another stack (e.g., QuinstreetAPIV2)
+        # references values from this stack. Manually adding them causes duplicate
+        # output IDs during synth ("section 'Outputs' already contains ...").
 
         CfnOutput(
             self,

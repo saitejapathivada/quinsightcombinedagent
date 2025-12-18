@@ -177,7 +177,7 @@ def lambda_handler(event, context):
                 duration_ms=duration_ms
             )
             return _response(200, {
-                "id": question_id,
+                "id": f"saved_{question_id}",
                 "message": "Query saved successfully",
                 "activeRole": active_role
             })
@@ -190,6 +190,10 @@ def lambda_handler(event, context):
                     "error": "Bad Request",
                     "message": "question_id is required"
                 })
+            
+            # Strip "saved_" prefix if present
+            if question_id.startswith("saved_"):
+                question_id = question_id[6:]  # Remove "saved_" prefix (6 characters)
             
             _delete_saved_query(user_id, question_id)
             _log_access_result(
@@ -314,7 +318,7 @@ def _get_saved_queries(user_id: str, business_unit: str) -> List[Dict[str, str]]
         queries = []
         for item in response.get("Items", []):
             queries.append({
-                "id": item.get("question_id"),
+                "id": f"saved_{item.get('question_id')}",
                 "question_text": item.get("question_text"),
                 "created_at": item.get("created_at")
             })
@@ -492,6 +496,8 @@ def _save_query(user_id: str, body: Dict, business_unit: str) -> str:
         
         logger.info("Updated existing saved query for user %s, business_unit %s: question_id=%s", 
                    user_id, business_unit, question_id)
+        # Always return the raw UUID stored in DynamoDB (no "saved_" prefix).
+        # API responses add the "saved_" prefix at the boundary for UI/routing.
         return question_id
     
     else:
@@ -518,6 +524,8 @@ def _save_query(user_id: str, body: Dict, business_unit: str) -> str:
         
         logger.info("Created new saved query for user %s, business_unit %s: question_id=%s", 
                    user_id, business_unit, question_id)
+        # Always return the raw UUID stored in DynamoDB (no "saved_" prefix).
+        # API responses add the "saved_" prefix at the boundary for UI/routing.
         return question_id
 
 

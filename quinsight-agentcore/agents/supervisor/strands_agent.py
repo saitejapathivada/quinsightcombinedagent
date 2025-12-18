@@ -444,29 +444,37 @@ def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]
 
 
 @tool
-def fetch_faq_data(question_id: str) -> Dict[str, Any]:
+def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_unit: Optional[str] = None) -> Dict[str, Any]:
     """
-    Fetch FAQ data from DynamoDB and execute SQL query on Redshift.
+    Fetch FAQ data or Saved Query data from DynamoDB and execute SQL query on Redshift.
     
-    This tool implements the FAQ path execution flow. It invokes a dedicated Lambda
-    function that handles the complete FAQ query lifecycle:
-    1. Retrieves pre-configured SQL template from DynamoDB using question_id
-    2. Executes SQL query on Redshift provisioned cluster via direct connection
-    3. Returns query and results (visualization is handled separately by Supervisor)
+    Routing:
+    - If question_id starts with "faq_": Fetches from FAQ table
+    - If question_id starts with "saved_": Fetches from Saved Queries table (requires user_id and business_unit)
+    
+    This tool implements the FAQ and Saved Query execution flow. It invokes a dedicated Lambda
+    function that handles the complete query lifecycle:
+    1. For FAQ: Retrieves pre-configured SQL template from FAQ DynamoDB table
+    2. For Saved Query: Retrieves user's saved query from Saved Queries DynamoDB table
+       (requires user_id and business_unit for access validation)
+    3. Executes SQL query on Redshift provisioned cluster via direct connection
+    4. Returns query and results (visualization is handled separately by Supervisor)
     
     ARCHITECTURE:
     The FAQ Lambda function is a shared service that:
-    - Accesses DynamoDB table (quinstreet_FAQ) to retrieve SQL templates
+    - Routes to FAQ table or Saved Queries table based on question_id format
+    - Accesses DynamoDB to retrieve SQL templates
     - Connects directly to Redshift using redshift-connector library
     - Executes queries with proper error handling and result formatting
     - Returns structured response with query and data
     
-    The Supervisor calls this tool when question_id is provided, indicating a
-    pre-configured FAQ query rather than a dynamic natural language question.
+    The Supervisor calls this tool when question_id is provided, indicating either
+    a pre-configured FAQ query or a user's saved query.
     
     Args:
-        question_id: The FAQ question identifier (e.g., "faq_001")
-                   Used as partition key in DynamoDB to retrieve SQL template
+        question_id: The question identifier (FAQ format: "faq_001" or Saved Query: "saved_uuid")
+        user_id: (Required for saved queries) User ID who owns the saved query
+        business_unit: (Required for saved queries) Business unit for access validation
         
     Returns:
         Dictionary containing:
@@ -483,7 +491,22 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
     """
     start_time = time.time()
     try:
-        logger.info(f"Tool invoked: fetch_faq_data, question_id={question_id}")
+        # Determine if this is a saved query
+        is_saved_query = question_id.startswith("saved_")
+        
+        if is_saved_query:
+            if not user_id or not business_unit:
+                logger.error("Saved query requires user_id and business_unit - question_id=%s", question_id)
+                return {"error": "Saved query requires user_id and business_unit"}
+            logger.info(f"Tool invoked: fetch_faq_data (saved query), question_id={question_id}, user_id={user_id}, business_unit={business_unit}")
+        else:
+            logger.info(f"Tool invoked: fetch_faq_data (FAQ), question_id={question_id}")
+        
+        # Build payload - include user_id and business_unit for saved queries
+        payload = {'question_id': question_id}
+        if is_saved_query:
+            payload['user_id'] = user_id
+            payload['business_unit'] = business_unit
         
         # Invoke FAQ Lambda function synchronously
         # RequestResponse invocation type ensures we wait for the Lambda to complete
@@ -493,9 +516,7 @@ def fetch_faq_data(question_id: str) -> Dict[str, Any]:
         response = get_lambda_client().invoke(
             FunctionName=FAQ_LAMBDA_ARN,
             InvocationType='RequestResponse',  # Synchronous invocation - wait for result
-            Payload=json.dumps({
-                'question_id': question_id  # Pass question_id to Lambda for DynamoDB lookup
-            })
+            Payload=json.dumps(payload)
         )
         lambda_duration = time.time() - lambda_start
         
@@ -859,6 +880,10 @@ async def handler(payload: Dict[str, Any]):
         question_id = payload.get('question_id')
         question = payload.get('question')
         
+        # Extract user info for saved queries
+        user_id = payload.get('user_id')
+        active_role = payload.get('activeRole')  # Maps to business_unit
+        
         # Extract trace_id and session_id from AWS Bedrock AgentCore headers
         # AWS Bedrock AgentCore provides these headers:
         # - X-Amzn-Trace-Id: AWS trace ID
@@ -1041,7 +1066,21 @@ async def handler(payload: Dict[str, Any]):
                     logger.info("[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
                     
                     with _child_span(faq_path_span, "fetch_faq_data", span_type="tool", input={"question_id": question_id}) as faq_tool_span:
-                        faq_result = fetch_faq_data(question_id)
+                        # Check if it's a saved query (requires user_id and activeRole)
+                        if question_id and question_id.startswith("saved_"):
+                            if not user_id or not active_role:
+                                faq_result = {
+                                    "error": "Saved queries require user_id and activeRole"
+                                }
+                            else:
+                                faq_result = fetch_faq_data(
+                                    question_id=question_id,
+                                    user_id=user_id,
+                                    business_unit=active_role
+                                )
+                        else:
+                            # Regular FAQ query
+                            faq_result = fetch_faq_data(question_id)
                         faq_time = time.time() - faq_start
                         
                         if faq_tool_span:
