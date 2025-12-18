@@ -350,26 +350,6 @@ def handler(event, context):
         )
 
         # ========================================
-        # DynamoDB Table for Recent Queries (V2)
-        # ========================================
-        self.recent_queries_table = dynamodb.Table(
-            self,
-            "RecentQueriesTable",
-            table_name="quinstreet_recent_queries_V2",
-            partition_key=dynamodb.Attribute(
-                name="user_id",
-                type=dynamodb.AttributeType.STRING
-            ),
-            sort_key=dynamodb.Attribute(
-                name="timestamp",
-                type=dynamodb.AttributeType.NUMBER
-            ),
-            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            removal_policy=RemovalPolicy.DESTROY,
-            point_in_time_recovery=True,
-        )
-
-        # ========================================
         # DynamoDB Table for Saved Queries (V2)
         # ========================================
         self.saved_queries_table = dynamodb.Table(
@@ -387,6 +367,27 @@ def handler(event, context):
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             removal_policy=RemovalPolicy.DESTROY,
             point_in_time_recovery=True,
+        )
+
+        # ========================================
+        # DynamoDB Table for Recent Queries (V2)
+        # ========================================
+        self.recent_queries_table = dynamodb.Table(
+            self,
+            "RecentQueriesTable",
+            table_name="quinstreet_recent_queries_V2",
+            partition_key=dynamodb.Attribute(
+                name="user_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="timestamp",
+                type=dynamodb.AttributeType.NUMBER
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+            point_in_time_recovery=True,
+            time_to_live_attribute="ttl",
         )
 
         # ========================================
@@ -474,6 +475,7 @@ def handler(event, context):
             memory_size=512,
             environment={
                 "DYNAMODB_TABLE": self.faq_table.table_name,
+                "SAVED_QUERIES_TABLE_NAME": self.saved_queries_table.table_name,
                 "REDSHIFT_HOST": redshift_config.get("host", ""),
                 "REDSHIFT_PORT": str(redshift_config.get("port", 5439)),
                 "REDSHIFT_USER": redshift_config.get("user", ""),
@@ -998,35 +1000,25 @@ def handler(event, context):
 
         CfnOutput(
             self,
-            "RecentQueriesTableName",
-            value=self.recent_queries_table.table_name,
-            description="DynamoDB table for recent queries (V2)",
-            export_name="RecentQueriesTableNameV2",
-        )
-
-        CfnOutput(
-            self,
             "SavedQueriesTableName",
             value=self.saved_queries_table.table_name,
             description="DynamoDB table for saved queries (V2)",
             export_name="SavedQueriesTableNameV2",
         )
 
-        # Auto-generated exports that match CloudFormation (required by API stack)
-        # These exports are used by QuinstreetAPIV2 stack
         CfnOutput(
             self,
-            "ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
+            "RecentQueriesTableName",
             value=self.recent_queries_table.table_name,
-            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
+            description="DynamoDB table for recent queries (V2)",
+            export_name="RecentQueriesTableNameV2",
         )
 
-        CfnOutput(
-            self,
-            "ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
-            value=self.saved_queries_table.table_name,
-            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
-        )
+        # NOTE:
+        # Do NOT manually define "ExportsOutputRef..." outputs.
+        # CDK auto-generates those outputs when another stack (e.g., QuinstreetAPIV2)
+        # references values from this stack. Manually adding them causes duplicate
+        # output IDs during synth ("section 'Outputs' already contains ...").
 
         CfnOutput(
             self,
