@@ -14,7 +14,7 @@ bedrock-agentcore-starter-toolkit
 boto3>=1.26.0
 
 # AWS CDK Dependencies (for infrastructure deployment)
-aws-cdk-lib>=2.0.0
+aws-cdk-lib>=2.232.2  # Updated to support RequestHeaderConfigurationProperty for Bedrock AgentCore
 constructs>=10.0.0
 
 # Data validation (required by viz agent schema and structured outputs)

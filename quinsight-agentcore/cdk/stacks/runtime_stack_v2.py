@@ -852,6 +852,16 @@ def handler(event, context):
                 network_mode='PUBLIC'
             ),
             "protocol_configuration": 'HTTP',
+            # Configure header forwarding to handler (now available in CDK 2.232.2+)
+            "request_header_configuration": bedrockagentcore.CfnRuntime.RequestHeaderConfigurationProperty(
+                request_header_allowlist=[
+                    "Authorization",  # JWT token (used by authorizer, also available in handler)
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id",  # AWS trace ID
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id",  # Session ID
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",  # Custom user ID
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",  # Custom role
+                ]
+            ),
         }
         
         if azure_ad_enabled and azure_discovery_url and azure_client_id:
@@ -1001,6 +1011,22 @@ def handler(event, context):
             value=self.recent_queries_table.table_name,
             description="DynamoDB table for recent queries (V2)",
             export_name="RecentQueriesTableNameV2",
+        )
+
+        # Auto-generated exports that match CloudFormation (required by API stack)
+        # These exports are used by QuinstreetAPIV2 stack
+        CfnOutput(
+            self,
+            "ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
+            value=self.recent_queries_table.table_name,
+            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefRecentQueriesTableD4D6C8A3E2BC9986",
+        )
+
+        CfnOutput(
+            self,
+            "ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
+            value=self.saved_queries_table.table_name,
+            export_name="QuinstreetAgentCoreRuntimeV2:ExportsOutputRefSavedQueriesTableE83D33DD5352400E",
         )
 
         CfnOutput(
