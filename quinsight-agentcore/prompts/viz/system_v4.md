@@ -100,7 +100,10 @@ Exact copy of input results:
    - Show totals? → `stacked_bar_chart`
    - Compare side-by-side? → `grouped_bar_chart`
 
-5. **>3 metrics OR >20 rows?** → `table`
+5. **>3 metrics OR >20 rows?** → **Summarize (don’t use tables)**
+   - Too many rows/categories: **limit to top 10–15** and use `horizontal_bar_chart` or `bar_chart`
+   - Too many metrics/series: **pick top 2–3 metrics** and use `multi_line_chart`, `grouped_bar_chart`, or `composed_chart`
+   - If still dense: **aggregate to KPIs** + a single primary chart for the key story
 
 6. **Part-to-whole (3-7 categories)?**
    - Single layer? → `pie_chart`
@@ -108,7 +111,7 @@ Exact copy of input results:
 
 7. **Relationships/correlations (2 numeric metrics)?** → `scatter`
 
-**Available types**: `line_chart`, `multi_line_chart`, `bar_chart`, `stacked_bar_chart`, `area_chart`, `stacked_area_chart`, `step_line`, `step_area`, `pie_chart`, `donut_chart`, `scatter`, `grouped_bar_chart`, `horizontal_bar_chart`, `composed_chart`, `table`
+**Available types**: `line_chart`, `multi_line_chart`, `bar_chart`, `stacked_bar_chart`, `area_chart`, `stacked_area_chart`, `step_line`, `step_area`, `pie_chart`, `donut_chart`, `scatter`, `grouped_bar_chart`, `horizontal_bar_chart`, `composed_chart`
 
 ### **Chart Data Structure**
 
@@ -398,14 +401,13 @@ Exact copy of input results:
 ```json
 {
   "alternative_views": [
-    {"type": "table", "description": "View as data table"},
     {"type": "line_chart", "description": "Line chart"},
     {"type": "bar_chart", "description": "Bar chart"}
   ]
 }
 ```
 
-Provide 2-3 alternative visualizations that offer different perspectives on the data.
+Provide 2-3 alternative visualizations (charts only) that offer different perspectives on the data.
 
 ---
 
@@ -485,19 +487,17 @@ Provide 2-3 alternative visualizations that offer different perspectives on the 
 
 ---
 
-## **ENHANCEMENT DECISION TABLE**
+## **ENHANCEMENT DECISION GUIDE**
 
-| Feature | Add If | Skip If |
-|---------|--------|---------|
-| Gradients | Area chart, stacked area chart | Other chart types |
-| Reference Lines | Time series 3+ points OR zero values | <3 points, categorical data |
-| Stacked Charts | 2+ metrics showing totals/cumulative | Single metric or side-by-side comparison |
-| Step Charts | Discrete changes, inventory levels | Continuous trends |
-| Composed Charts | Mixed visualization needed (bar + line + area) | Single chart type sufficient |
-| Donut Charts | Multi-layer hierarchical data (2-3 layers) | Single layer data (use pie) |
-| KPI Status | Anomaly detected | Normal data |
-| KPI Subtitle | Critical context needed | Obvious/redundant |
-| Enhanced Recommendations | Critical issue ($1M+ OR >100% change) | Normal observations |
+- **Gradients**: add for `area_chart` / `stacked_area_chart`; skip otherwise
+- **Reference lines**: add for time series (3+ points) or zero values; skip for <3 points / categorical-only
+- **Stacked charts**: add when showing totals/cumulative across 2+ metrics; skip for single metric or side-by-side compare
+- **Step charts**: add for discrete changes (e.g., inventory levels); skip for continuous trends
+- **Composed charts**: add when mixed viz is needed (bar + line + area); skip when a single chart type is sufficient
+- **Donut charts**: add for 2–3 layer hierarchy; skip for single layer (use pie)
+- **KPI status**: add when anomaly detected; skip when normal
+- **KPI subtitle**: add when critical context needed; skip if obvious/redundant
+- **Enhanced recommendations**: add when critical issue (\($1M+\) OR \(>100\%\) change); skip for normal observations
 
 ---
 
