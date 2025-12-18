@@ -7,14 +7,15 @@ export const STEP_ORDER: Array<'router' | 'guardrails' | 'metadata' | 'sql' | 'e
 ];
 
 // Map backend status to frontend status
-export function mapBackendStatus(backendStatus: string): 'pending' | 'running' | 'completed' | 'error' {
+export function mapBackendStatus(backendStatus: string): 'pending' | 'running' | 'completed' | 'error' | 'skipped' {
   switch (backendStatus) {
     case 'in_progress':
       return 'running';
     case 'pending':
     case 'completed':
     case 'error':
-      return backendStatus as 'pending' | 'completed' | 'error';
+    case 'skipped':
+      return backendStatus as 'pending' | 'completed' | 'error' | 'skipped';
     default:
       return 'pending';
   }
@@ -50,10 +51,10 @@ export function updateStepsSequentially(
     }
     
     // If current step is being updated to "running" or "completed", ensure previous steps are completed
-    // This handles cases where a step goes directly to "completed" without "in_progress"
+    // Skip this logic for "skipped" status - let backend control skipped steps explicitly
     if ((frontendStatus === 'running' || frontendStatus === 'completed') && stepIndex < currentStepIndex) {
-      // Mark all previous steps as completed if they're not already completed or error
-      if (step.status !== 'completed' && step.status !== 'error') {
+      // Mark all previous steps as completed if they're not already completed, error, or skipped
+      if (step.status !== 'completed' && step.status !== 'error' && step.status !== 'skipped') {
         return { ...step, status: 'completed' as const };
       }
     }

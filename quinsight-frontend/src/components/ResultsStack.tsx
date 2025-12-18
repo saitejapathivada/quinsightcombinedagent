@@ -11,14 +11,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 // @ts-expect-error - These imports are kept for future use when API provides different chart types
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ComposedChart, Line, LineChart, ScatterChart, Scatter, AreaChart, Area, Label, LabelList, ReferenceLine } from "recharts";
 // Icons currently in use
-import { Save, FileSpreadsheet, FileImage, Link, Mail, MessageCircle, MessageSquare, ThumbsUp, ThumbsDown, Share2, Info, Code, DollarSign, TrendingDown, Hash, BarChart3, TrendingUp } from "lucide-react";
+import { Save, FileSpreadsheet, FileImage, FileText, Link, Mail, MessageCircle, ThumbsUp, ThumbsDown, Share2, Info, Code, DollarSign, TrendingDown, Hash, BarChart3, TrendingUp } from "lucide-react";
 // Icons kept for future features (trends, status indicators, metrics, etc.)
 // @ts-expect-error - These icons are kept for future UI enhancements
 import { AlertCircle, CheckCircle, Target, Users, Calendar, Clock, Calculator, MapPin, Download } from "lucide-react";
 // formatAxisValue kept for future dynamic axis formatting
 // @ts-expect-error - formatAxisValue is kept for future use when field type is unknown
-import { formatCurrency, formatNumber, formatPercentage, isCurrencyField, formatAxisValue, createCurrencyAxisFormatter, createNumberAxisFormatter, exportToExcel, exportChartToPDF, generateShareableLink, copyToClipboard, generateReportSummary, shareViaEmail, shareViaTeams, shareViaSlack } from "./utils/formatters";
+import { formatCurrency, formatNumber, formatPercentage, isCurrencyField, formatAxisValue, createCurrencyAxisFormatter, createNumberAxisFormatter, exportToExcel, exportChartToPDF, exportToPDF, generateShareableLink, copyToClipboard, generateReportSummary, shareViaEmail, shareViaTeams, shareViaSlack } from "./utils/formatters";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { getColorForDataKey } from "../config/chartColors";
 
 interface ResultsStackProps {
   isVisible: boolean;
@@ -331,59 +332,83 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     return iconMap[iconName] || <BarChart3 className="w-5 h-5" />;
   };
 
-  // Render gradients from v2 gradients array
-  const renderGradients = () => {
+  // Render gradients from v2 gradients array and generate Figma color gradients
+  const renderGradients = (dataKeys?: Array<{ key: string; name: string }>) => {
     const gradients = visualization?.visualization?.gradients;
-    if (!gradients || gradients.length === 0) {
-      return CHART_GRADIENT_DEFINITIONS; // Fallback to default gradients
+    const figmaGradients: JSX.Element[] = [];
+    
+    // Generate gradients for Figma colors if dataKeys are provided (for area charts)
+    if (dataKeys && dataKeys.length > 0) {
+      dataKeys.forEach((dataKey, index) => {
+        const figmaColor = getColorForDataKey(dataKey, index);
+        const gradientId = `areaGradient-${index}`;
+        figmaGradients.push(
+          <linearGradient key={gradientId} id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={figmaColor} stopOpacity={0.8} />
+            <stop offset="95%" stopColor={figmaColor} stopOpacity={0.05} />
+          </linearGradient>
+        );
+      });
     }
     
+    // Use backend gradients if provided, otherwise use default + Figma gradients
+    if (gradients && gradients.length > 0) {
+      return (
+        <defs>
+          {gradients.map((gradient) => {
+            if (gradient.type === 'linear') {
+              return (
+                <linearGradient
+                  key={gradient.id}
+                  id={gradient.id}
+                  x1={gradient.x1 || '0'}
+                  y1={gradient.y1 || '0'}
+                  x2={gradient.x2 || '0'}
+                  y2={gradient.y2 || '1'}
+                >
+                  {gradient.stops.map((stop, idx) => (
+                    <stop
+                      key={idx}
+                      offset={stop.offset}
+                      stopColor={stop.stopColor}
+                      stopOpacity={stop.stopOpacity}
+                    />
+                  ))}
+                </linearGradient>
+              );
+            } else if (gradient.type === 'radial') {
+              return (
+                <radialGradient
+                  key={gradient.id}
+                  id={gradient.id}
+                  cx={gradient.x1 || '50%'}
+                  cy={gradient.y1 || '50%'}
+                  r={gradient.x2 || '50%'}
+                >
+                  {gradient.stops.map((stop, idx) => (
+                    <stop
+                      key={idx}
+                      offset={stop.offset}
+                      stopColor={stop.stopColor}
+                      stopOpacity={stop.stopOpacity}
+                    />
+                  ))}
+                </radialGradient>
+              );
+            }
+            return null;
+          })}
+          {figmaGradients}
+        </defs>
+      );
+    }
+    
+    // Fallback: default gradients + Figma gradients
     return (
-      <defs>
-        {gradients.map((gradient) => {
-          if (gradient.type === 'linear') {
-            return (
-              <linearGradient
-                key={gradient.id}
-                id={gradient.id}
-                x1={gradient.x1 || '0'}
-                y1={gradient.y1 || '0'}
-                x2={gradient.x2 || '0'}
-                y2={gradient.y2 || '1'}
-              >
-                {gradient.stops.map((stop, idx) => (
-                  <stop
-                    key={idx}
-                    offset={stop.offset}
-                    stopColor={stop.stopColor}
-                    stopOpacity={stop.stopOpacity}
-                  />
-                ))}
-              </linearGradient>
-            );
-          } else if (gradient.type === 'radial') {
-            return (
-              <radialGradient
-                key={gradient.id}
-                id={gradient.id}
-                cx={gradient.x1 || '50%'}
-                cy={gradient.y1 || '50%'}
-                r={gradient.x2 || '50%'}
-              >
-                {gradient.stops.map((stop, idx) => (
-                  <stop
-                    key={idx}
-                    offset={stop.offset}
-                    stopColor={stop.stopColor}
-                    stopOpacity={stop.stopOpacity}
-                  />
-                ))}
-              </radialGradient>
-            );
-          }
-          return null;
-        })}
-      </defs>
+      <>
+        {CHART_GRADIENT_DEFINITIONS}
+        {figmaGradients.length > 0 && <defs>{figmaGradients}</defs>}
+      </>
     );
   };
 
@@ -488,6 +513,91 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         );
       }
       
+      // v2 format: Handle grouped_bar_chart with multiple dataKeys (multiple metrics per category)
+      if (chartType === 'grouped_bar_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+        
+        return (
+          <div className="w-full h-96" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Grouped Bar Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart 
+                data={rechartsData} 
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+              >
+                {renderGradients()}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={config.cartesianGrid?.vertical !== false}
+                />
+                <XAxis 
+                  dataKey={xAxisKey}
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <YAxis 
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  domain={config.yAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return '$' + (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return '$' + (value / 1000).toFixed(0) + 'K';
+                    }
+                    return '$' + value.toFixed(0);
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any) => formatCurrency(value)}
+                />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use Quinsight PL Figma colors instead of backend colors
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Bar
+                      key={dataKey.key}
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      fill={figmaColor}
+                      stroke={figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 1}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+      
       // v2 format: Handle bar_chart with data array and dataKeys (for single-metric display)
       if (chartType === 'bar_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
         const rechartsData = chartData.data;
@@ -496,7 +606,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
         
         return (
-          <div className="w-full h-96">
+          <div className="w-full h-96" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Bar Chart'}
             </h3>
@@ -552,16 +662,20 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                   }}
                   formatter={(value: any) => formatCurrency(value)}
                 />
-                {chartData.dataKeys.map((dataKey) => (
-                  <Bar
-                    key={dataKey.key}
-                    dataKey={dataKey.key}
-                    name={dataKey.name}
-                    fill={dataKey.fill || dataKey.stroke || '#3b82f6'}
-                    stroke={dataKey.stroke || '#3b82f6'}
-                    strokeWidth={dataKey.strokeWidth || 2}
-                  />
-                ))}
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use Quinsight PL Figma colors instead of backend colors
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Bar
+                      key={dataKey.key}
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      fill={figmaColor}
+                      stroke={figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 2}
+                    />
+                  );
+                })}
                 {renderReferenceLines()}
               </BarChart>
             </ResponsiveContainer>
@@ -576,19 +690,102 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const xAxisLabel = chartData.xAxisLabel || chartData.xAxisLabel || getXAxisLabel();
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
         
-        // Get first dataKey for rendering (can be extended for multiple series)
-        const firstDataKey = chartData.dataKeys[0];
-        const gradientId = firstDataKey.fill?.includes('url(') 
-          ? firstDataKey.fill.match(/url\(#([^)]+)\)/)?.[1] 
-          : 'areaBlue';
-        
         return (
-          <div className="w-full h-96">
+          <div className="w-full h-96" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Area Chart'}
             </h3>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart 
+                data={rechartsData} 
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+              >
+                {renderGradients(chartData.dataKeys)}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={config.cartesianGrid?.vertical !== false}
+                />
+                <XAxis 
+                  dataKey={xAxisKey}
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <YAxis 
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  domain={config.yAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return '$' + (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return '$' + (value / 1000).toFixed(0) + 'K';
+                    }
+                    return '$' + value.toFixed(0);
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any) => formatCurrency(value)}
+                />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use Quinsight PL Figma colors instead of backend colors
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  // Create gradient ID based on color
+                  const gradientId = `areaGradient-${index}`;
+                  return (
+                    <Area
+                      key={dataKey.key}
+                      type="monotone"
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      stroke={figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 3}
+                      fill={`url(#${gradientId})`}
+                      fillOpacity={0.8}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle line_chart with data array and dataKeys
+      if (chartType === 'line_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+        
+        return (
+          <div className="w-full h-96" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Line Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart 
                 data={rechartsData} 
                 margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
               >
@@ -639,20 +836,24 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                   }}
                   formatter={(value: any) => formatCurrency(value)}
                 />
-                {chartData.dataKeys.map((dataKey) => (
-                  <Area
-                    key={dataKey.key}
-                    type="monotone"
-                    dataKey={dataKey.key}
-                    name={dataKey.name}
-                    stroke={dataKey.stroke || '#3b82f6'}
-                    strokeWidth={dataKey.strokeWidth || 3}
-                    fill={dataKey.fill || `url(#${gradientId})`}
-                    fillOpacity={0.8}
-                  />
-                ))}
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use Quinsight PL Figma colors instead of backend colors
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Line
+                      key={dataKey.key}
+                      type="monotone"
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      stroke={figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 3}
+                      dot={{ r: 4, fill: figmaColor, strokeWidth: 2, stroke: '#fff' }}
+                      activeDot={{ r: 6, stroke: figmaColor, strokeWidth: 2 }}
+                    />
+                  );
+                })}
                 {renderReferenceLines()}
-              </AreaChart>
+              </LineChart>
             </ResponsiveContainer>
           </div>
         );
@@ -681,7 +882,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         }));
 
         return (
-          <div className="w-full h-96">
+          <div className="w-full h-96" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Trend Over Time'}
             </h3>
@@ -804,7 +1005,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       };
 
       return (
-        <div className="w-full h-96">
+        <div className="w-full h-96" id="chart-container">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               {CHART_GRADIENT_DEFINITIONS}
@@ -844,7 +1045,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     const tickFormatter = isCurrencyField(firstDataKey) ? createCurrencyAxisFormatter() : createNumberAxisFormatter();
 
     return (
-      <div className="w-full h-96">
+      <div className="w-full h-96" id="chart-container">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={tableData} margin={{ top: 20, right: 30, left: 40, bottom: 60 }}>
             {CHART_GRADIENT_DEFINITIONS}
@@ -989,31 +1190,46 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                   <FileSpreadsheet className="w-4 h-4 mr-2" />
                   Export to Excel
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => exportChartToPDF(query)} className="text-slate-200 hover:bg-slate-700">
+                <DropdownMenuItem onClick={() => {
+                  const chartTitle = apiData.visualization?.visualization?.title || query;
+                  exportChartToPDF(query, chartTitle);
+                }} className="text-slate-200 hover:bg-slate-700">
                   <FileImage className="w-4 h-4 mr-2" />
-                  Export Chart as PDF
+                  Export Chart as PNG
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => {
+                  const chartTitle = apiData.visualization?.visualization?.title || query;
+                  exportToPDF(query, chartTitle, sqlQuery, data.tableData, visualization);
+                }} className="text-slate-200 hover:bg-slate-700">
+                  <FileText className="w-4 h-4 mr-2" />
+                  Export to PDF
                 </DropdownMenuItem>
                 <DropdownMenuSeparator className="bg-slate-600" />
-                <DropdownMenuItem onClick={() => copyToClipboard(generateShareableLink(query, {}))} className="text-slate-200 hover:bg-slate-700">
+                <DropdownMenuItem disabled className="text-slate-500 cursor-not-allowed opacity-50">
                   <Link className="w-4 h-4 mr-2" />
                   Copy Link
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => shareViaEmail(query, generateReportSummary({ tableData: data.tableData, summary: data.summary }, query))} className="text-slate-200 hover:bg-slate-700">
+                <DropdownMenuItem disabled className="text-slate-500 cursor-not-allowed opacity-50">
                   <Mail className="w-4 h-4 mr-2" />
                   Share via Email
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => shareViaTeams(query, generateReportSummary({ tableData: data.tableData, summary: data.summary }, query))} className="text-slate-200 hover:bg-slate-700">
+                <DropdownMenuItem disabled className="text-slate-500 cursor-not-allowed opacity-50">
                   <MessageCircle className="w-4 h-4 mr-2" />
                   Share to Teams
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => shareViaSlack(query, generateReportSummary({ tableData: data.tableData, summary: data.summary }, query))} className="text-slate-200 hover:bg-slate-700">
+                {/* <DropdownMenuItem onClick={() => shareViaSlack(query, generateReportSummary({ tableData: data.tableData, summary: data.summary }, query))} className="text-slate-200 hover:bg-slate-700">
                   <MessageSquare className="w-4 h-4 mr-2" />
                   Share to Slack
-                </DropdownMenuItem>
+                </DropdownMenuItem> */}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </div>
+      </div>
+
+      {/* Hidden chart container for export - always rendered but invisible */}
+      <div data-chart-export-container style={{ position: 'absolute', left: '-9999px', visibility: 'hidden', pointerEvents: 'none', width: '100%', height: '400px' }}>
+        {renderVisualization()}
       </div>
 
       {/* Tabs */}

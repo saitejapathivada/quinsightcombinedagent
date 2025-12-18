@@ -68,17 +68,46 @@ async function getActiveRoleId(): Promise<string | null> {
   }
 }
 
-// Helper function to add Bedrock-specific headers (Session ID and Trace ID)
-function addBedrockHeaders(headers: Record<string, string>, sessionId: string, traceId: string): Record<string, string> {
-  // Add Bedrock AgentCore Runtime Session ID header (uses existing sessionId)
-  headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id'] = sessionId;
+// Helper function to add Bedrock-specific headers (Session ID, Trace ID, Custom Role, and Custom User ID)
+async function addBedrockHeaders(
+  headers: Record<string, string>, 
+  sessionId: string, 
+  traceId: string
+): Promise<Record<string, string>> {
+  // Add Bedrock AgentCore Runtime Custom Session ID header (uses existing sessionId)
+  headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id'] = sessionId;
   
-  // Add Bedrock Trace ID header (unique per request)
-  headers['X-Amzn-Trace-Id'] = traceId;
+  // Add Bedrock Custom Trace ID header (unique per request)
+  headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id'] = traceId;
+  
+  // Add Custom Role header (using role name like "Personal Loans" or "Credit")
+  try {
+    const { getSelectedRole } = await import('./auth');
+    const selectedRole = getSelectedRole();
+    if (selectedRole) {
+      // Use role name (e.g., "Personal Loans", "Credit")
+      headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role'] = selectedRole.name;
+    }
+  } catch (error) {
+    console.warn('Failed to get selected role for Custom-Role header:', error);
+  }
+  
+  // Add Custom User ID header (using oid from JWT token)
+  try {
+    const { getUserOid } = await import('./auth');
+    const userOid = getUserOid();
+    if (userOid) {
+      headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid'] = userOid;
+    }
+  } catch (error) {
+    console.warn('Failed to get user OID for Custom-Userid header:', error);
+  }
   
   console.log('Added Bedrock headers:', {
     sessionId: sessionId.substring(0, 20) + '...',
     traceId: traceId.substring(0, 20) + '...',
+    customRole: headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role'] || 'not set',
+    customUserid: headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid'] || 'not set',
   });
   
   return headers;
@@ -421,7 +450,7 @@ export function generateTraceId(): string {
 export interface PipelineProgressEvent {
   type: "pipeline_progress";
   stage: "router" | "guardrails" | "metadata" | "sql" | "execution" | "results";
-  status: "pending" | "in_progress" | "completed" | "error";
+  status: "pending" | "in_progress" | "completed" | "error" | "skipped";
   message: string;
   query?: string;        // Present for "sql" stage when completed
   rows?: number;         // Present for "execution" stage when completed
@@ -721,8 +750,8 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
       // Get headers with Azure AD bearer token and Accept header for SSE
       let headers = await getAuthHeaders(true);
       
-      // Add Bedrock-specific headers (Session ID and Trace ID)
-      headers = addBedrockHeaders(headers, sessionId, traceId);
+      // Add Bedrock-specific headers (Session ID, Trace ID, Custom Role, and Custom User ID)
+      headers = await addBedrockHeaders(headers, sessionId, traceId);
       
       console.log('Executing user query to Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
       console.log('Session ID:', sessionId);
@@ -734,8 +763,8 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
         Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
         'Content-Type': headers['Content-Type'],
         'Accept': headers['Accept'],
-        'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
-        'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
+        'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id']?.substring(0, 20) + '...',
+        'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id']?.substring(0, 20) + '...',
       });
       
       // Verify token is actually present
@@ -1390,8 +1419,8 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
     // Get headers with Azure AD bearer token and Accept header for SSE
     let headers = await getAuthHeaders(true);
     
-    // Add Bedrock-specific headers (Session ID and Trace ID)
-    headers = addBedrockHeaders(headers, currentSessionId, traceId);
+    // Add Bedrock-specific headers (Session ID, Trace ID, Custom Role, and Custom User ID)
+    headers = await addBedrockHeaders(headers, currentSessionId, traceId);
     
     console.log('Executing FAQ query:', questionId);
     console.log('Bedrock endpoint:', BEDROCK_AGENTCORE_ENDPOINT);
@@ -1404,8 +1433,8 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
       Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
       'Content-Type': headers['Content-Type'],
       'Accept': headers['Accept'],
-      'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
-      'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
+      'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id']?.substring(0, 20) + '...',
+      'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id']?.substring(0, 20) + '...',
     });
     
     // Verify token is actually present

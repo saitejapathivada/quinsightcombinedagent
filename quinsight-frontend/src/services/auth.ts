@@ -327,3 +327,17 @@ export function hasSelectedRole(): boolean {
   return getSelectedRole() !== null;
 }
 
+/**
+ * Get user's Object ID (oid) from JWT token claims
+ */
+export function getUserOid(): string | null {
+  const account = getAccount();
+  if (!account || !account.idTokenClaims) {
+    return null;
+  }
+
+  // Extract oid from ID token claims
+  const oid = account.idTokenClaims.oid as string | undefined;
+  return oid || null;
+}
+
