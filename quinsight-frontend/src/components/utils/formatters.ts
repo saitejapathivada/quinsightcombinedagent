@@ -1,4 +1,5 @@
 // Currency and number formatting utilities
+import jsPDF from 'jspdf';
 
 export const formatCurrency = (value: number): string => {
   if (Math.abs(value) >= 10000) {
@@ -216,46 +217,131 @@ export const exportToExcel = (data: any[], filename: string = 'data') => {
   document.body.removeChild(link);
 };
 
-export const exportChartToPDF = async (filename: string = 'chart') => {
+export const exportChartToPDF = async (filename: string = 'chart', chartTitle?: string) => {
   try {
-    // Create a canvas for the export
+    // Find the chart container - check visible one first, then fall back to hidden export container
+    let chartContainer = document.getElementById('chart-container');
+    
+    // If not found in visible DOM, check the hidden export container
+    if (!chartContainer) {
+      const exportContainer = document.querySelector('[data-chart-export-container]');
+      if (exportContainer) {
+        chartContainer = exportContainer.querySelector('#chart-container') as HTMLElement;
+      }
+    }
+    
+    if (!chartContainer) {
+      alert('Chart not found. Please ensure a chart is displayed.');
+      return;
+    }
+
+    // Find the SVG element within the chart container (Recharts uses SVG)
+    const svgElement = chartContainer.querySelector('svg');
+    if (!svgElement) {
+      alert('Chart SVG not found. Please ensure a chart is displayed.');
+      return;
+    }
+
+    // Clone the SVG to avoid modifying the original
+    const clonedSvg = svgElement.cloneNode(true) as SVGElement;
+    
+    // Get SVG dimensions - try getBoundingClientRect first, fallback to SVG attributes
+    const svgRect = svgElement.getBoundingClientRect();
+    let svgWidth = svgRect.width || 800;
+    let svgHeight = svgRect.height || 600;
+    
+    // If dimensions are zero (element is hidden), use SVG's intrinsic dimensions
+    if (svgWidth === 0 || svgHeight === 0) {
+      const viewBox = svgElement.getAttribute('viewBox');
+      if (viewBox) {
+        const parts = viewBox.split(' ');
+        if (parts.length >= 4) {
+          svgWidth = parseFloat(parts[2]) || 800;
+          svgHeight = parseFloat(parts[3]) || 600;
+        }
+      } else {
+        // Fallback to width/height attributes
+        const widthAttr = svgElement.getAttribute('width');
+        const heightAttr = svgElement.getAttribute('height');
+        if (widthAttr) svgWidth = parseFloat(widthAttr) || 800;
+        if (heightAttr) svgHeight = parseFloat(heightAttr) || 600;
+      }
+    }
+
+    // Create a canvas with extra space for metadata at the top
+    const metadataHeight = 70; // Space for title and metadata
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    
-    // Set canvas dimensions
-    canvas.width = 800;
-    canvas.height = 600;
-    
-    // Fill background with app theme
+
+    // Set canvas dimensions: SVG size + metadata space
+    canvas.width = svgWidth;
+    canvas.height = svgHeight + metadataHeight;
+
+    // Fill background with app theme (dark background)
     ctx.fillStyle = '#0F1220'; // Dark background matching app theme
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Draw metadata text at the top
+    ctx.fillStyle = '#E5E7EB'; // Light text color
+    ctx.font = '12px system-ui, sans-serif';
     
-    // Draw chart content (simplified approach for demo)
-    ctx.fillStyle = '#E5E7EB';
-    ctx.font = '16px system-ui, sans-serif';
-    ctx.fillText(`Chart Export: ${filename}`, 20, 40);
-    ctx.fillText('Exported from Quinsight Workspace', 20, 70);
-    ctx.fillText(`Generated on: ${new Date().toLocaleDateString()}`, 20, 100);
+    // Chart title
+    const title = chartTitle || filename;
+    ctx.fillText(`Chart Export: ${title}`, 20, 22);
     
-    // Convert to image and download
-    canvas.toBlob((blob) => {
-      if (blob) {
-        const link = document.createElement('a');
-        const url = URL.createObjectURL(blob);
-        link.setAttribute('href', url);
-        link.setAttribute('download', `${filename}.png`);
-        link.style.visibility = 'hidden';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      }
-    }, 'image/png');
+    // Source text
+    ctx.fillText('Exported from Quinsight Workspace', 20, 40);
     
+    // Generated date
+    const generatedDate = new Date().toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: '2-digit', 
+      day: '2-digit' 
+    });
+    ctx.fillText(`Generated on: ${generatedDate}`, 20, 58);
+
+    // Convert SVG to data URL
+    const svgData = new XMLSerializer().serializeToString(clonedSvg);
+    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+
+    // Create an image from the SVG
+    const img = new Image();
+    img.onload = () => {
+      // Draw the chart image below the metadata (starting at metadataHeight)
+      ctx.drawImage(img, 0, metadataHeight);
+      
+      // Clean up the object URL
+      URL.revokeObjectURL(url);
+
+      // Convert canvas to PNG and download
+      canvas.toBlob((blob) => {
+        if (blob) {
+          const link = document.createElement('a');
+          const downloadUrl = URL.createObjectURL(blob);
+          link.setAttribute('href', downloadUrl);
+          link.setAttribute('download', `${filename}.png`);
+          link.style.visibility = 'hidden';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(downloadUrl);
+        }
+      }, 'image/png');
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      console.error('Error loading SVG image');
+      alert('Error exporting chart. Please try again.');
+    };
+
+    img.src = url;
+
   } catch (error) {
     console.error('Error exporting chart:', error);
-    // Fallback: show alert
-    alert('Export functionality is being enhanced. Please use browser print function for now.');
+    alert('Error exporting chart. Please try again.');
   }
 };
 
@@ -293,6 +379,422 @@ export const copyToClipboard = async (text: string): Promise<boolean> => {
       return false;
     }
   }
+};
+
+// Simple SQL formatter for better readability in PDF
+const formatSQL = (sql: string): string => {
+  if (!sql) return sql;
+  
+  // SQL keywords to format (case-insensitive)
+  const keywords = [
+    'SELECT', 'FROM', 'WHERE', 'GROUP BY', 'ORDER BY', 'HAVING',
+    'JOIN', 'INNER JOIN', 'LEFT JOIN', 'RIGHT JOIN', 'FULL JOIN',
+    'UNION', 'UNION ALL', 'INSERT INTO', 'UPDATE', 'DELETE FROM',
+    'WITH', 'AS', 'AND', 'OR', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
+    'LIMIT', 'OFFSET', 'DISTINCT'
+  ];
+  
+  let formatted = sql.trim();
+  
+  // Add newlines before major keywords
+  keywords.forEach(keyword => {
+    const regex = new RegExp(`\\s+${keyword}\\s+`, 'gi');
+    formatted = formatted.replace(regex, `\n${keyword.toUpperCase()} `);
+  });
+  
+  // Clean up multiple newlines
+  formatted = formatted.replace(/\n{3,}/g, '\n\n');
+  
+  // Add basic indentation for subqueries and clauses
+  const lines = formatted.split('\n');
+  const indented: string[] = [];
+  let indentLevel = 0;
+  const indentSize = 2;
+  
+  lines.forEach(line => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      indented.push('');
+      return;
+    }
+    
+    // Decrease indent before certain keywords
+    if (trimmed.match(/^(FROM|WHERE|GROUP BY|ORDER BY|HAVING|LIMIT)/i)) {
+      indentLevel = Math.max(0, indentLevel - 1);
+    }
+    
+    // Add indented line
+    indented.push(' '.repeat(indentLevel * indentSize) + trimmed);
+    
+    // Increase indent after SELECT or FROM
+    if (trimmed.match(/^(SELECT|FROM|WHERE|JOIN)/i)) {
+      indentLevel++;
+    }
+  });
+  
+  return indented.join('\n').trim();
+};
+
+// Export to PDF function - includes metadata, query, chart, data, and insights
+export const exportToPDF = async (
+  query: string,
+  chartTitle: string,
+  sqlQuery: string,
+  tableData: any[],
+  visualization: any
+) => {
+  try {
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 20;
+    let yPos = margin;
+
+    // Helper function to add new page if needed
+    const checkPageBreak = (requiredHeight: number) => {
+      if (yPos + requiredHeight > pageHeight - margin) {
+        doc.addPage();
+        yPos = margin;
+        return true;
+      }
+      return false;
+    };
+
+    // 1. Metadata Header
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0); // Black text
+    doc.text(`Chart Export: ${chartTitle}`, margin, yPos);
+    yPos += 6;
+    doc.text('Exported from Quinsight Workspace', margin, yPos);
+    yPos += 6;
+    
+    const generatedDate = new Date().toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: '2-digit', 
+      day: '2-digit' 
+    });
+    doc.text(`Generated on: ${generatedDate}`, margin, yPos);
+    yPos += 15; // Extra spacing before next section
+
+    // 2. Question Section (changed from Query)
+    checkPageBreak(25);
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 0, 0); // Black text
+    doc.text('Question:', margin, yPos);
+    yPos += 8;
+    
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(0, 0, 0); // Black text
+    const queryLines = doc.splitTextToSize(query, pageWidth - 2 * margin);
+    queryLines.forEach((line: string) => {
+      checkPageBreak(6);
+      doc.text(line, margin, yPos);
+      yPos += 6;
+    });
+    yPos += 10; // Extra spacing before next section
+
+    // 3. SQL Query Section (formatted)
+    if (sqlQuery && sqlQuery !== '-- SQL query will be generated by backend') {
+      checkPageBreak(25);
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0, 0, 0); // Black text
+      doc.text('SQL Query:', margin, yPos);
+      yPos += 8;
+      
+      // Format SQL for better readability
+      const formattedSQL = formatSQL(sqlQuery);
+      
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      doc.setTextColor(0, 0, 0); // Black text
+      
+      // Split formatted SQL into lines and add each line
+      const sqlLines = formattedSQL.split('\n');
+      sqlLines.forEach((line: string) => {
+        // Split long lines if needed
+        const wrappedLines = doc.splitTextToSize(line, pageWidth - 2 * margin);
+        wrappedLines.forEach((wrappedLine: string) => {
+          checkPageBreak(5);
+          doc.text(wrappedLine, margin, yPos);
+          yPos += 5;
+        });
+      });
+      yPos += 10; // Extra spacing before chart
+    }
+
+    // 4. Visualization Image (changed from Chart)
+    // Find the chart container - check visible one first, then fall back to hidden export container
+    let chartContainer = document.getElementById('chart-container');
+    
+    // If not found in visible DOM, check the hidden export container
+    if (!chartContainer) {
+      const exportContainer = document.querySelector('[data-chart-export-container]');
+      if (exportContainer) {
+        chartContainer = exportContainer.querySelector('#chart-container') as HTMLElement;
+      }
+    }
+    
+    if (chartContainer) {
+      const svgElement = chartContainer.querySelector('svg');
+      if (svgElement) {
+        const svgData = new XMLSerializer().serializeToString(svgElement);
+        const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(svgBlob);
+        
+        const img = new Image();
+        img.onload = () => {
+          // Create a temporary canvas to convert SVG to image
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            // Use actual SVG dimensions - try getBoundingClientRect first, fallback to SVG attributes
+            const svgRect = svgElement.getBoundingClientRect();
+            let svgWidth = svgRect.width || 800;
+            let svgHeight = svgRect.height || 600;
+            
+            // If dimensions are zero (element is hidden), use SVG's intrinsic dimensions
+            if (svgWidth === 0 || svgHeight === 0) {
+              const viewBox = svgElement.getAttribute('viewBox');
+              if (viewBox) {
+                const parts = viewBox.split(' ');
+                if (parts.length >= 4) {
+                  svgWidth = parseFloat(parts[2]) || 800;
+                  svgHeight = parseFloat(parts[3]) || 600;
+                }
+              } else {
+                // Fallback to width/height attributes
+                const widthAttr = svgElement.getAttribute('width');
+                const heightAttr = svgElement.getAttribute('height');
+                if (widthAttr) svgWidth = parseFloat(widthAttr) || 800;
+                if (heightAttr) svgHeight = parseFloat(heightAttr) || 600;
+              }
+            }
+            
+            canvas.width = svgWidth;
+            canvas.height = svgHeight;
+            ctx.fillStyle = '#ffffff'; // White background for PDF
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0);
+            
+            const imgData = canvas.toDataURL('image/png');
+            const maxImgWidth = pageWidth - 2 * margin;
+            const maxImgHeight = 100; // Limit chart height to 100mm to prevent overlap
+            const aspectRatio = canvas.height / canvas.width;
+            
+            let imgWidth = maxImgWidth;
+            let imgHeight = imgWidth * aspectRatio;
+            
+            // If image is too tall, scale it down
+            if (imgHeight > maxImgHeight) {
+              imgHeight = maxImgHeight;
+              imgWidth = imgHeight / aspectRatio;
+            }
+            
+            // Check if we need a new page for the visualization
+            if (yPos + imgHeight + 10 > pageHeight - margin) {
+              doc.addPage();
+              yPos = margin;
+            }
+            
+            // Add section title (changed from Chart to Visualization)
+            doc.setFontSize(11);
+            doc.setFont('helvetica', 'bold');
+            doc.text('Visualization:', margin, yPos);
+            yPos += 8;
+            
+            doc.addImage(imgData, 'PNG', margin, yPos, imgWidth, imgHeight);
+            yPos += imgHeight + 15; // Extra spacing after visualization
+            URL.revokeObjectURL(url);
+            
+            // Continue with data and insights
+            addDataAndInsightsToPDF(doc, tableData, visualization, margin, pageWidth, pageHeight, yPos, query);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          // Continue without chart
+          addDataAndInsightsToPDF(doc, tableData, visualization, margin, pageWidth, pageHeight, yPos, query);
+        };
+        img.src = url;
+        return; // Will continue in img.onload callback
+      }
+    }
+
+    // If no chart, continue directly
+    addDataAndInsightsToPDF(doc, tableData, visualization, margin, pageWidth, pageHeight, yPos, query);
+    
+  } catch (error) {
+    console.error('Error exporting to PDF:', error);
+    alert('Error exporting to PDF. Please try again.');
+  }
+};
+
+// Helper function to add data and insights to PDF
+const addDataAndInsightsToPDF = (
+  doc: jsPDF,
+  tableData: any[],
+  visualization: any,
+  margin: number,
+  pageWidth: number,
+  pageHeight: number,
+  startYPos: number,
+  query: string
+) => {
+  let yPos = startYPos;
+
+  // Helper to check page break
+  const checkPageBreak = (requiredHeight: number) => {
+    if (yPos + requiredHeight > pageHeight - margin) {
+      doc.addPage();
+      yPos = margin;
+      return true;
+    }
+    return false;
+  };
+
+  // 5. Data Table Section
+  if (tableData && tableData.length > 0) {
+    checkPageBreak(50);
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 0, 0); // Black text
+    doc.text('Data', margin, yPos);
+    yPos += 10;
+
+    // Get columns
+    const columns = Object.keys(tableData[0]);
+    const colWidth = Math.min((pageWidth - 2 * margin) / columns.length, 40);
+    
+    // Table header
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 0, 0); // Black text
+    columns.forEach((col, index) => {
+      const colName = col.charAt(0).toUpperCase() + col.slice(1).replace(/_/g, ' ');
+      doc.text(colName.substring(0, 15), margin + index * colWidth, yPos);
+    });
+    yPos += 7;
+
+    // Table rows
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(0, 0, 0); // Black text
+    
+    tableData.slice(0, 20).forEach((row: any) => { // Limit to 20 rows to avoid page overflow
+      checkPageBreak(6);
+      
+      columns.forEach((col, index) => {
+        const value = row[col];
+        const cellValue = typeof value === 'number' 
+          ? (value >= 1000 ? formatCurrency(value).replace('$', '') : value.toString())
+          : String(value || '');
+        doc.text(cellValue.substring(0, 15), margin + index * colWidth, yPos);
+      });
+      yPos += 6;
+    });
+
+    if (tableData.length > 20) {
+      yPos += 5;
+      doc.setFontSize(8);
+      doc.setTextColor(0, 0, 0); // Black text
+      doc.text(`... and ${tableData.length - 20} more rows`, margin, yPos);
+      yPos += 10;
+    }
+    
+    yPos += 10; // Extra spacing after table
+  }
+
+  // 6. Insights Section (groups Key Metrics, Key Findings, and Recommendations)
+  const hasKPIs = visualization?.kpis && visualization.kpis.length > 0;
+  const hasFindings = visualization?.insights?.key_findings && visualization.insights.key_findings.length > 0;
+  const hasRecommendations = visualization?.insights?.recommendations && visualization.insights.recommendations.length > 0;
+  
+  if (hasKPIs || hasFindings || hasRecommendations) {
+    checkPageBreak(50);
+    
+    // Main Insights section header
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 0, 0); // Black text
+    doc.text('Insights', margin, yPos);
+    yPos += 12;
+
+    // 6a. Key Metrics (within Insights)
+    if (hasKPIs) {
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0, 0, 0); // Black text
+      doc.text('Key Metrics', margin, yPos);
+      yPos += 8;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(0, 0, 0); // Black text
+      visualization.kpis.forEach((kpi: any) => {
+        checkPageBreak(8);
+        doc.text(`${kpi.label}: ${kpi.value}${kpi.trend ? ` (${kpi.trend})` : ''}`, margin, yPos);
+        yPos += 8;
+      });
+      yPos += 8; // Extra spacing after Key Metrics
+    }
+
+    // 6b. Key Findings (within Insights)
+    if (hasFindings) {
+      checkPageBreak(35);
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0, 0, 0); // Black text
+      doc.text('Key Findings', margin, yPos);
+      yPos += 8;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(0, 0, 0); // Black text
+      visualization.insights.key_findings.forEach((finding: string) => {
+        const lines = doc.splitTextToSize(`• ${finding}`, pageWidth - 2 * margin);
+        lines.forEach((line: string) => {
+          checkPageBreak(7);
+          doc.text(line, margin, yPos);
+          yPos += 7;
+        });
+        yPos += 3; // Spacing between findings
+      });
+      yPos += 8; // Extra spacing after findings
+    }
+
+    // 6c. Recommendations (within Insights)
+    if (hasRecommendations) {
+      checkPageBreak(35);
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0, 0, 0); // Black text
+      doc.text('Recommendations', margin, yPos);
+      yPos += 8;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(0, 0, 0); // Black text
+      visualization.insights.recommendations.forEach((rec: any) => {
+        const text = `• ${rec.text}${rec.priority ? ` (${rec.priority} priority)` : ''}`;
+        const lines = doc.splitTextToSize(text, pageWidth - 2 * margin);
+        lines.forEach((line: string) => {
+          checkPageBreak(7);
+          doc.text(line, margin, yPos);
+          yPos += 7;
+        });
+        yPos += 3; // Spacing between recommendations
+      });
+    }
+  }
+
+  // Generate filename from query/question - use same format as PNG (query as-is)
+  const filename = query || 'quinsight_report';
+
+  // Save the PDF
+  doc.save(`${filename}.pdf`);
 };
 
 export const generateReportSummary = (data: any, query: string): string => {

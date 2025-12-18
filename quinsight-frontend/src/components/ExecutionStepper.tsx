@@ -1,10 +1,10 @@
 import { Card } from "./ui/card";
-import { CheckCircle, Loader2, Clock } from "lucide-react";
+import { CheckCircle, Loader2, Clock, AlertTriangle } from "lucide-react";
 
 export interface ExecutionStep {
   id: string;
   label: string;
-  status: 'pending' | 'running' | 'completed' | 'error';
+  status: 'pending' | 'running' | 'completed' | 'error' | 'skipped';
 }
 
 interface ExecutionStepperProps {
@@ -25,6 +25,8 @@ export function ExecutionStepper({ steps, isVisible, isCompleted = false, compac
         return <Loader2 className="w-4 h-4 text-primary animate-spin" />;
       case 'error':
         return <div className="w-4 h-4 rounded-full bg-red-500 flex items-center justify-center">!</div>;
+      case 'skipped':
+        return <AlertTriangle className="w-4 h-4 text-yellow-400" />;
       default:
         return <Clock className="w-4 h-4 text-muted-foreground" />;
     }
@@ -38,6 +40,8 @@ export function ExecutionStepper({ steps, isVisible, isCompleted = false, compac
         return 'text-primary';
       case 'error':
         return 'text-red-400';
+      case 'skipped':
+        return 'text-yellow-400';
       default:
         return 'text-muted-foreground';
     }
@@ -101,6 +105,9 @@ export function ExecutionStepper({ steps, isVisible, isCompleted = false, compac
               {step.status === 'completed' && (
                 <p className="text-xs text-green-400 mt-1">Done</p>
               )}
+              {step.status === 'skipped' && (
+                <p className="text-xs text-yellow-400 mt-1">Skipped</p>
+              )}
             </div>
           </div>
         ))}
@@ -110,7 +117,7 @@ export function ExecutionStepper({ steps, isVisible, isCompleted = false, compac
         <div 
           className="bg-primary h-2 rounded-full transition-all duration-500 ease-out"
           style={{ 
-            width: `${(steps.filter(s => s.status === 'completed').length / steps.length) * 100}%` 
+            width: `${(steps.filter(s => s.status === 'completed' || s.status === 'skipped').length / steps.length) * 100}%` 
           }}
         />
       </div>
