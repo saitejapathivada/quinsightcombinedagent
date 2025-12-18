@@ -75,6 +75,7 @@ import boto3
 import os
 import logging
 import time
+import urllib.request
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
 # Ensure project root is on PYTHONPATH (Docker/runtime safety)
@@ -167,6 +168,122 @@ app = BedrockAgentCoreApp()
 # Environment variables loaded from CDK stack configuration
 # FAQ_LAMBDA_ARN: ARN of the FAQ Lambda function for pre-configured query execution
 FAQ_LAMBDA_ARN = os.environ.get('FAQ_LAMBDA_ARN', '')
+
+# ============================================================
+# Runtime AuthN/AuthZ (Azure AD JWT validation + role RBAC)
+# ============================================================
+# The AgentCore runtime endpoint is not protected by API Gateway authorizers,
+# so we validate JWT here and enforce RBAC based on Azure AD group membership.
+
+try:
+    import jwt  # PyJWT
+    from jwt.algorithms import RSAAlgorithm
+
+    _JWT_AVAILABLE = True
+except Exception:
+    _JWT_AVAILABLE = False
+
+AZURE_DISCOVERY_URL = os.environ.get("AZURE_DISCOVERY_URL", "")
+try:
+    AZURE_ALLOWED_AUDIENCES = json.loads(os.environ.get("AZURE_ALLOWED_AUDIENCES", "[]")) or []
+except Exception:
+    AZURE_ALLOWED_AUDIENCES = []
+
+ROLE_MAPPINGS_JSON = os.environ.get("ROLE_MAPPINGS_JSON", "{}")
+try:
+    _ROLE_MAPPINGS: Dict[str, List[str]] = json.loads(ROLE_MAPPINGS_JSON) if ROLE_MAPPINGS_JSON else {}
+except Exception:
+    _ROLE_MAPPINGS = {}
+
+_JWKS_CACHE: Optional[Dict[str, Any]] = None
+_JWKS_CACHE_TIME: float = 0.0
+_JWKS_CACHE_TTL_SECONDS = 3600
+
+
+def _get_jwks() -> Dict[str, Any]:
+    """Fetch and cache Azure AD JWKS using the OpenID discovery document."""
+    global _JWKS_CACHE, _JWKS_CACHE_TIME
+    if _JWKS_CACHE and (time.time() - _JWKS_CACHE_TIME) < _JWKS_CACHE_TTL_SECONDS:
+        return _JWKS_CACHE
+
+    if not AZURE_DISCOVERY_URL:
+        raise ValueError("AZURE_DISCOVERY_URL is not set")
+
+    with urllib.request.urlopen(AZURE_DISCOVERY_URL, timeout=10) as resp:
+        discovery = json.loads(resp.read().decode("utf-8"))
+    jwks_uri = discovery.get("jwks_uri")
+    if not jwks_uri:
+        raise ValueError("jwks_uri not found in discovery document")
+
+    with urllib.request.urlopen(jwks_uri, timeout=10) as resp:
+        jwks = json.loads(resp.read().decode("utf-8"))
+
+    _JWKS_CACHE = jwks
+    _JWKS_CACHE_TIME = time.time()
+    return jwks
+
+
+def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]]:
+    """
+    Validate a Bearer token against Azure AD JWKS and return (user_id, groups).
+    user_id = oid (preferred) else sub.
+    """
+    if not _JWT_AVAILABLE:
+        raise RuntimeError("PyJWT not available in runtime container")
+    if not AZURE_DISCOVERY_URL or not AZURE_ALLOWED_AUDIENCES:
+        raise RuntimeError("Azure AD config missing (AZURE_DISCOVERY_URL / AZURE_ALLOWED_AUDIENCES)")
+
+    if not auth_header or not isinstance(auth_header, str) or not auth_header.lower().startswith("bearer "):
+        raise ValueError("Missing or invalid Authorization header (expected 'Bearer <token>')")
+
+    token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        raise ValueError("Empty bearer token")
+
+    jwks = _get_jwks()
+    unverified_header = jwt.get_unverified_header(token)
+    kid = unverified_header.get("kid")
+    if not kid:
+        raise ValueError("Token missing kid")
+
+    key = None
+    for jwk in jwks.get("keys", []):
+        if jwk.get("kid") == kid:
+            key = RSAAlgorithm.from_jwk(json.dumps(jwk))
+            break
+    if not key:
+        raise ValueError("Signing key not found for kid")
+
+    decoded = jwt.decode(
+        token,
+        key,
+        algorithms=["RS256"],
+        audience=AZURE_ALLOWED_AUDIENCES,
+        options={"verify_exp": True, "verify_aud": True},
+    )
+
+    user_id = decoded.get("oid") or decoded.get("sub")
+    if not user_id:
+        raise ValueError("Token missing oid/sub")
+    groups = decoded.get("groups", []) or []
+    return str(user_id), [str(g) for g in groups if g]
+
+
+def _validate_role_access(user_groups: List[str], requested_role: Optional[str]) -> tuple[bool, str]:
+    """RBAC: user_groups must intersect groups mapped to requested_role."""
+    if not requested_role:
+        return False, "activeRole is required"
+    if requested_role not in _ROLE_MAPPINGS:
+        return False, f"Unknown role: {requested_role}"
+    allowed_groups = _ROLE_MAPPINGS.get(requested_role) or []
+    if not allowed_groups:
+        return False, f"Role {requested_role} has no groups configured"
+
+    user_group_set = {str(g).lower().strip() for g in user_groups if g}
+    allowed_group_set = {str(g).lower().strip() for g in allowed_groups if g}
+    if not (user_group_set & allowed_group_set):
+        return False, f"User groups do not match required groups for role {requested_role}"
+    return True, "Authorized"
 
 # AWS clients initialized lazily to avoid module-level failures during import
 # Lambda client is created on first use to support both local development and Docker deployment
@@ -882,7 +999,7 @@ async def handler(payload: Dict[str, Any]):
         
         # Extract user info for saved queries
         user_id = payload.get('user_id')
-        active_role = payload.get('activeRole')  # Maps to business_unit
+        active_role = payload.get('activeRole')  # Maps to business_unit (API param remains activeRole)
         
         # Extract trace_id and session_id from AWS Bedrock AgentCore headers
         # AWS Bedrock AgentCore provides these headers:
@@ -908,24 +1025,100 @@ async def handler(payload: Dict[str, Any]):
                 if key in headers:
                     logger.info(f"🔍 [DEBUG] Found header '{key}': {str(headers[key])[:50]}...")
         
-        # Extract trace_id from AWS header (required - auto-generate if not found)
-        trace_id = headers.get('X-Amzn-Trace-Id') or headers.get('x-amzn-trace-id')
+        # Extract trace_id and session_id ONLY from AgentCore custom headers.
+        # If the custom trace header is missing, auto-generate a trace_id for Langfuse correlation
+        # (request execution should still proceed).
+        trace_id = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-trace-id")
+        )
         if not trace_id:
-            # Auto-generate trace ID as 32-char hex string (UUID4 without dashes)
             import uuid
-            trace_id = uuid.uuid4().hex
-            logger.info(f"X-Amzn-Trace-Id header not found, auto-generated trace_id: {trace_id}")
+            trace_id = uuid.uuid4().hex  # 32-char hex, no dashes
+            logger.warning(
+                "Custom trace header missing; auto-generated trace_id for Langfuse correlation: %s",
+                trace_id,
+            )
         else:
-            logger.info(f"✅ [DEBUG] Found trace_id from header: {trace_id[:30]}...")
-        
-        # Extract session_id from AWS header (optional)
-        session_id = headers.get('X-Amzn-Bedrock-AgentCore-Runtime-Session-Id') or headers.get('x-amzn-bedrock-agentcore-runtime-session-id')
+            logger.info(f"✅ [DEBUG] Found trace_id from custom header: {trace_id[:30]}...")
+
+        session_id = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
+        )
         if session_id:
-            logger.info(f"✅ [DEBUG] Found session_id from header: {session_id[:30]}... (length: {len(session_id)})")
+            logger.info(f"✅ [DEBUG] Found session_id from custom header: {session_id[:30]}... (length: {len(session_id)})")
         else:
-            logger.warning(f"⚠️  [DEBUG] X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header not found, session_id will be None")
+            logger.warning("⚠️  [DEBUG] Custom session header not found, session_id will be None")
         
         parent_obs_id = payload.get('parent_obs_id')
+
+        # ============================================================
+        # AuthN/AuthZ (JWT validation + RBAC)
+        # - Source of truth: JWT (oid -> sub fallback) and groups
+        # - Frontend headers are hints only and must match JWT if present
+        # ============================================================
+        auth_header = (
+            headers.get("Authorization")
+            or headers.get("authorization")
+            or ""
+        )
+        try:
+            token_user_id, token_groups = _validate_jwt_and_extract_identity(auth_header)
+        except Exception as auth_err:
+            logger.error("JWT validation failed: %s", str(auth_err), exc_info=True)
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": f"Unauthorized: {str(auth_err)}",
+            }
+            return
+
+        custom_userid = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-userid")
+        )
+        if custom_userid and str(custom_userid) != token_user_id:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Unauthorized: Custom-Userid does not match JWT user",
+            }
+            return
+
+        # Role can come from payload activeRole or from the custom header (backward compat).
+        # Payload wins if both are present.
+        custom_role = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-role")
+        )
+        if not active_role and custom_role:
+            active_role = str(custom_role)
+
+        if user_id and str(user_id) != token_user_id:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Unauthorized: user_id does not match JWT user",
+            }
+            return
+
+        # Source of truth from JWT
+        user_id = token_user_id
+        user_groups = token_groups
+
+        has_access, reason = _validate_role_access(user_groups, active_role)
+        if not has_access:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": f"Access Denied: {reason}",
+            }
+            return
         
         logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}, session_id={session_id}")
         
@@ -1069,7 +1262,7 @@ async def handler(payload: Dict[str, Any]):
                         if question_id and question_id.startswith("saved_"):
                             if not user_id or not active_role:
                                 faq_result = {
-                                    "error": "Saved queries require user_id and activeRole"
+                                    "error": "Saved queries require activeRole"
                                 }
                             else:
                                 faq_result = fetch_faq_data(
