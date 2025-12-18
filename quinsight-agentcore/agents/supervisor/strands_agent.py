@@ -75,7 +75,6 @@ import boto3
 import os
 import logging
 import time
-import urllib.request
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
 # Ensure project root is on PYTHONPATH (Docker/runtime safety)
@@ -164,6 +163,9 @@ else:
 # Initialize BedrockAgentCoreApp - required entry point for AgentCore Runtime
 # This app handles HTTP request/response conversion and async streaming support
 app = BedrockAgentCoreApp()
+# Use the same CloudWatch-configured logger everywhere (including inside decorators/contextmanagers).
+# No stdout/print fallbacks.
+app.logger = logger
 
 # Environment variables loaded from CDK stack configuration
 # FAQ_LAMBDA_ARN: ARN of the FAQ Lambda function for pre-configured query execution
@@ -177,17 +179,10 @@ FAQ_LAMBDA_ARN = os.environ.get('FAQ_LAMBDA_ARN', '')
 
 try:
     import jwt  # PyJWT
-    from jwt.algorithms import RSAAlgorithm
 
     _JWT_AVAILABLE = True
 except Exception:
     _JWT_AVAILABLE = False
-
-AZURE_DISCOVERY_URL = os.environ.get("AZURE_DISCOVERY_URL", "")
-try:
-    AZURE_ALLOWED_AUDIENCES = json.loads(os.environ.get("AZURE_ALLOWED_AUDIENCES", "[]")) or []
-except Exception:
-    AZURE_ALLOWED_AUDIENCES = []
 
 ROLE_MAPPINGS_JSON = os.environ.get("ROLE_MAPPINGS_JSON", "{}")
 try:
@@ -195,43 +190,14 @@ try:
 except Exception:
     _ROLE_MAPPINGS = {}
 
-_JWKS_CACHE: Optional[Dict[str, Any]] = None
-_JWKS_CACHE_TIME: float = 0.0
-_JWKS_CACHE_TTL_SECONDS = 3600
-
-
-def _get_jwks() -> Dict[str, Any]:
-    """Fetch and cache Azure AD JWKS using the OpenID discovery document."""
-    global _JWKS_CACHE, _JWKS_CACHE_TIME
-    if _JWKS_CACHE and (time.time() - _JWKS_CACHE_TIME) < _JWKS_CACHE_TTL_SECONDS:
-        return _JWKS_CACHE
-
-    if not AZURE_DISCOVERY_URL:
-        raise ValueError("AZURE_DISCOVERY_URL is not set")
-
-    with urllib.request.urlopen(AZURE_DISCOVERY_URL, timeout=10) as resp:
-        discovery = json.loads(resp.read().decode("utf-8"))
-    jwks_uri = discovery.get("jwks_uri")
-    if not jwks_uri:
-        raise ValueError("jwks_uri not found in discovery document")
-
-    with urllib.request.urlopen(jwks_uri, timeout=10) as resp:
-        jwks = json.loads(resp.read().decode("utf-8"))
-
-    _JWKS_CACHE = jwks
-    _JWKS_CACHE_TIME = time.time()
-    return jwks
-
-
 def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]]:
     """
-    Validate a Bearer token against Azure AD JWKS and return (user_id, groups).
+    AgentCore inbound authorizer already validated the token.
+    Decode claims (without signature verification) to extract (user_id, groups).
     user_id = oid (preferred) else sub.
     """
     if not _JWT_AVAILABLE:
         raise RuntimeError("PyJWT not available in runtime container")
-    if not AZURE_DISCOVERY_URL or not AZURE_ALLOWED_AUDIENCES:
-        raise RuntimeError("Azure AD config missing (AZURE_DISCOVERY_URL / AZURE_ALLOWED_AUDIENCES)")
 
     if not auth_header or not isinstance(auth_header, str) or not auth_header.lower().startswith("bearer "):
         raise ValueError("Missing or invalid Authorization header (expected 'Bearer <token>')")
@@ -240,26 +206,13 @@ def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]
     if not token:
         raise ValueError("Empty bearer token")
 
-    jwks = _get_jwks()
-    unverified_header = jwt.get_unverified_header(token)
-    kid = unverified_header.get("kid")
-    if not kid:
-        raise ValueError("Token missing kid")
-
-    key = None
-    for jwk in jwks.get("keys", []):
-        if jwk.get("kid") == kid:
-            key = RSAAlgorithm.from_jwk(json.dumps(jwk))
-            break
-    if not key:
-        raise ValueError("Signing key not found for kid")
-
     decoded = jwt.decode(
         token,
-        key,
-        algorithms=["RS256"],
-        audience=AZURE_ALLOWED_AUDIENCES,
-        options={"verify_exp": True, "verify_aud": True},
+        options={
+            "verify_signature": False,
+            "verify_aud": False,
+            "verify_exp": False,
+        },
     )
 
     user_id = decoded.get("oid") or decoded.get("sub")
@@ -342,12 +295,15 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
         if hasattr(parent_span, 'langfuse_client'):
             child_span.langfuse_client = parent_span.langfuse_client
         
-        # Use print() for immediate CloudWatch visibility
-        print(f"[DEBUG] Created child span: {name}, parent_id={getattr(parent_span, 'id', 'unknown')}")
+        app.logger.info(
+            "Created child span: %s parent_id=%s",
+            name,
+            getattr(parent_span, "id", "unknown"),
+        )
         yield child_span
         
     except Exception as err:
-        print(f"[WARNING] Failed to create child span {name}: {err}")
+        app.logger.warning("Failed to create child span %s: %s", name, err, exc_info=True)
         yield None
     finally:
         # End the child span
@@ -355,7 +311,7 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
             try:
                 child_span.end()
             except Exception as end_err:
-                print(f"[WARNING] Failed to end child span {name}: {end_err}")
+                app.logger.warning("Failed to end child span %s: %s", name, end_err, exc_info=True)
 
 
 def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -833,13 +789,18 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     if not langfuse_client or not trace_id:
         # No client or trace_id - proceed without tracing
         if not langfuse_client:
-            print(f"[WARNING] ⚠️  Langfuse client not available for: {name}")
+            app.logger.warning("Langfuse client not available for: %s", name)
         yield None
         return
         
     span = None
     try:
-        print(f"[INFO] 🔵 Starting Langfuse span: {name}, trace_id={trace_id}, session_id={session_id}")
+        app.logger.info(
+            "Starting Langfuse span: %s trace_id=%s session_id=%s",
+            name,
+            trace_id,
+            session_id,
+        )
         
         # Import TraceContext type
         from langfuse.types import TraceContext
@@ -856,58 +817,58 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             trace_context=trace_context,
             metadata={"agent": "supervisor", "type": "main"}
         )
-        print(f"[INFO] ✅ Langfuse span started: {name}, span_id={getattr(span, 'id', 'unknown')}")
+        app.logger.info("Langfuse span started: %s span_id=%s", name, getattr(span, "id", "unknown"))
         
         # Update trace with session_id and input if provided
         try:
             if session_id:
-                print(f"[DEBUG] 🔍 Updating Langfuse trace with session_id: {session_id[:30]}... (trace_id: {trace_id[:30]}...)")
+                app.logger.debug(
+                    "Updating Langfuse trace with session_id (trace_id=%s, session_id=%s)",
+                    str(trace_id)[:30],
+                    str(session_id)[:30],
+                )
                 langfuse_client.update_current_trace(
                     trace_id=trace_id,
                     session_id=session_id
                 )
-                print(f"[DEBUG] ✅ Successfully updated Langfuse trace with session_id")
+                app.logger.debug("Successfully updated Langfuse trace with session_id")
             else:
-                print(f"[DEBUG] ⚠️  session_id is None, skipping Langfuse session_id update")
+                app.logger.debug("session_id is None, skipping Langfuse session_id update")
             
             if trace_input:
-                print(f"[DEBUG] 🔍 Updating Langfuse trace with input (trace_id: {trace_id[:30]}...)")
+                app.logger.debug("Updating Langfuse trace with input (trace_id=%s)", str(trace_id)[:30])
                 langfuse_client.update_current_trace(
                     trace_id=trace_id,
                     input=trace_input
                 )
-                print(f"[DEBUG] ✅ Successfully updated Langfuse trace with input")
+                app.logger.debug("Successfully updated Langfuse trace with input")
         except Exception as update_err:
-            print(f"[ERROR] ❌ Failed to update trace: {update_err}")
-            import traceback
-            print(f"[ERROR] Traceback: {traceback.format_exc()}")
+            app.logger.warning("Failed to update Langfuse trace: %s", update_err, exc_info=True)
         
         # Add helper attributes to span for child operations
         span.trace_id = trace_id
         span.langfuse_client = langfuse_client
         
         yield span
-        print(f"[INFO] ✅ Langfuse span yielded: {name}")
+        app.logger.info("Langfuse span yielded: %s", name)
             
     except Exception as e:
-        print(f"[ERROR] ❌ Failed to create Langfuse span: {e}")
-        import traceback
-        print(f"[ERROR] Traceback: {traceback.format_exc()}")
+        app.logger.error("Failed to create Langfuse span: %s", e, exc_info=True)
         yield None
     finally:
         # End the span and flush
         if span:
             try:
                 span.end()
-                print(f"[INFO] ✅ Langfuse span ended: {name}")
+                app.logger.info("Langfuse span ended: %s", name)
                 langfuse_client.flush()
-                print(f"[INFO] ✅ Langfuse flushed: {name}")
+                app.logger.info("Langfuse flushed: %s", name)
             except Exception as e:
-                print(f"[ERROR] ❌ Failed to end/flush Langfuse span: {e}")
+                app.logger.error("Failed to end/flush Langfuse span: %s", e, exc_info=True)
 
 
 @app.entrypoint
-async def handler(payload: Dict[str, Any]):
+async def handler(payload: Dict[str, Any], context):
     """
     Main request handler for AgentCore Runtime.
     
@@ -997,33 +958,21 @@ async def handler(payload: Dict[str, Any]):
         question_id = payload.get('question_id')
         question = payload.get('question')
         
-        # Extract user info for saved queries
-        user_id = payload.get('user_id')
-        active_role = payload.get('activeRole')  # Maps to business_unit (API param remains activeRole)
-        
-        # Extract trace_id and session_id from AWS Bedrock AgentCore headers
-        # AWS Bedrock AgentCore provides these headers:
-        # - X-Amzn-Trace-Id: AWS trace ID
-        # - X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: Session ID
-        
-        # Check headers in payload (BedrockAgentCoreApp includes them)
-        headers = payload.get('headers', {})
-        logger.info(f"🔍 [DEBUG] Headers in payload: {list(headers.keys()) if isinstance(headers, dict) else 'Not a dict'}")
-        if isinstance(headers, str):
-            try:
-                headers = json.loads(headers)
-                logger.info(f"🔍 [DEBUG] Parsed headers from string: {list(headers.keys()) if isinstance(headers, dict) else 'Not a dict'}")
-            except:
-                headers = {}
-                logger.warning(f"🔍 [DEBUG] Failed to parse headers string, using empty dict")
-        
-        # Log all header keys for debugging
-        if isinstance(headers, dict):
-            logger.info(f"🔍 [DEBUG] Available header keys: {list(headers.keys())}")
-            # Log specific header values (truncated for security)
-            for key in ['X-Amzn-Trace-Id', 'x-amzn-trace-id', 'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id', 'x-amzn-bedrock-agentcore-runtime-session-id']:
-                if key in headers:
-                    logger.info(f"🔍 [DEBUG] Found header '{key}': {str(headers[key])[:50]}...")
+        # STRICT OPTION-B:
+        # Read request headers ONLY from AgentCore context (no payload["headers"] fallback).
+        headers = getattr(context, "request_headers", None)
+        if not isinstance(headers, dict):
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Unauthorized: AgentCore context.request_headers not available",
+            }
+            return
+
+        # Do NOT trust user_id/activeRole from payload.
+        user_id = None
+        active_role = None
         
         # Extract trace_id and session_id ONLY from AgentCore custom headers.
         # If the custom trace header is missing, auto-generate a trace_id for Langfuse correlation
@@ -1056,7 +1005,7 @@ async def handler(payload: Dict[str, Any]):
         # ============================================================
         # AuthN/AuthZ (JWT validation + RBAC)
         # - Source of truth: JWT (oid -> sub fallback) and groups
-        # - Frontend headers are hints only and must match JWT if present
+        # - Frontend custom headers are REQUIRED and must match JWT
         # ============================================================
         auth_header = (
             headers.get("Authorization")
@@ -1079,7 +1028,16 @@ async def handler(payload: Dict[str, Any]):
             headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-userid")
         )
-        if custom_userid and str(custom_userid) != token_user_id:
+        if not custom_userid:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid header is required",
+            }
+            return
+
+        if str(custom_userid) != token_user_id:
             yield {
                 "type": "final_response",
                 "query": None,
@@ -1088,23 +1046,20 @@ async def handler(payload: Dict[str, Any]):
             }
             return
 
-        # Role can come from payload activeRole or from the custom header (backward compat).
-        # Payload wins if both are present.
+        # Role is taken from the custom header (required).
         custom_role = (
             headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-role")
         )
-        if not active_role and custom_role:
-            active_role = str(custom_role)
-
-        if user_id and str(user_id) != token_user_id:
+        if not custom_role:
             yield {
                 "type": "final_response",
                 "query": None,
                 "data": [],
-                "error": "Unauthorized: user_id does not match JWT user",
+                "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role header is required",
             }
             return
+        active_role = str(custom_role)
 
         # Source of truth from JWT
         user_id = token_user_id
