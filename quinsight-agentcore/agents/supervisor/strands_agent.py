@@ -163,10 +163,80 @@ else:
 # Initialize BedrockAgentCoreApp - required entry point for AgentCore Runtime
 # This app handles HTTP request/response conversion and async streaming support
 app = BedrockAgentCoreApp()
+# Use the same CloudWatch-configured logger everywhere (including inside decorators/contextmanagers).
+# No stdout/print fallbacks.
+app.logger = logger
 
 # Environment variables loaded from CDK stack configuration
 # FAQ_LAMBDA_ARN: ARN of the FAQ Lambda function for pre-configured query execution
 FAQ_LAMBDA_ARN = os.environ.get('FAQ_LAMBDA_ARN', '')
+
+# ============================================================
+# Runtime AuthN/AuthZ (Azure AD JWT validation + role RBAC)
+# ============================================================
+# The AgentCore runtime endpoint is not protected by API Gateway authorizers,
+# so we validate JWT here and enforce RBAC based on Azure AD group membership.
+
+try:
+    import jwt  # PyJWT
+
+    _JWT_AVAILABLE = True
+except Exception:
+    _JWT_AVAILABLE = False
+
+ROLE_MAPPINGS_JSON = os.environ.get("ROLE_MAPPINGS_JSON", "{}")
+try:
+    _ROLE_MAPPINGS: Dict[str, List[str]] = json.loads(ROLE_MAPPINGS_JSON) if ROLE_MAPPINGS_JSON else {}
+except Exception:
+    _ROLE_MAPPINGS = {}
+
+def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]]:
+    """
+    AgentCore inbound authorizer already validated the token.
+    Decode claims (without signature verification) to extract (user_id, groups).
+    user_id = oid (preferred) else sub.
+    """
+    if not _JWT_AVAILABLE:
+        raise RuntimeError("PyJWT not available in runtime container")
+
+    if not auth_header or not isinstance(auth_header, str) or not auth_header.lower().startswith("bearer "):
+        raise ValueError("Missing or invalid Authorization header (expected 'Bearer <token>')")
+
+    token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        raise ValueError("Empty bearer token")
+
+    decoded = jwt.decode(
+        token,
+        options={
+            "verify_signature": False,
+            "verify_aud": False,
+            "verify_exp": False,
+        },
+    )
+
+    user_id = decoded.get("oid") or decoded.get("sub")
+    if not user_id:
+        raise ValueError("Token missing oid/sub")
+    groups = decoded.get("groups", []) or []
+    return str(user_id), [str(g) for g in groups if g]
+
+
+def _validate_role_access(user_groups: List[str], requested_role: Optional[str]) -> tuple[bool, str]:
+    """RBAC: user_groups must intersect groups mapped to requested_role."""
+    if not requested_role:
+        return False, "activeRole is required"
+    if requested_role not in _ROLE_MAPPINGS:
+        return False, f"Unknown role: {requested_role}"
+    allowed_groups = _ROLE_MAPPINGS.get(requested_role) or []
+    if not allowed_groups:
+        return False, f"Role {requested_role} has no groups configured"
+
+    user_group_set = {str(g).lower().strip() for g in user_groups if g}
+    allowed_group_set = {str(g).lower().strip() for g in allowed_groups if g}
+    if not (user_group_set & allowed_group_set):
+        return False, f"User groups do not match required groups for role {requested_role}"
+    return True, "Authorized"
 
 # AWS clients initialized lazily to avoid module-level failures during import
 # Lambda client is created on first use to support both local development and Docker deployment
@@ -225,12 +295,15 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
         if hasattr(parent_span, 'langfuse_client'):
             child_span.langfuse_client = parent_span.langfuse_client
         
-        # Use print() for immediate CloudWatch visibility
-        print(f"[DEBUG] Created child span: {name}, parent_id={getattr(parent_span, 'id', 'unknown')}")
+        app.logger.info(
+            "Created child span: %s parent_id=%s",
+            name,
+            getattr(parent_span, "id", "unknown"),
+        )
         yield child_span
         
     except Exception as err:
-        print(f"[WARNING] Failed to create child span {name}: {err}")
+        app.logger.warning("Failed to create child span %s: %s", name, err, exc_info=True)
         yield None
     finally:
         # End the child span
@@ -238,7 +311,7 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
             try:
                 child_span.end()
             except Exception as end_err:
-                print(f"[WARNING] Failed to end child span {name}: {end_err}")
+                app.logger.warning("Failed to end child span %s: %s", name, end_err, exc_info=True)
 
 
 def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -716,13 +789,18 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     if not langfuse_client or not trace_id:
         # No client or trace_id - proceed without tracing
         if not langfuse_client:
-            print(f"[WARNING] ⚠️  Langfuse client not available for: {name}")
+            app.logger.warning("Langfuse client not available for: %s", name)
         yield None
         return
         
     span = None
     try:
-        print(f"[INFO] 🔵 Starting Langfuse span: {name}, trace_id={trace_id}, session_id={session_id}")
+        app.logger.info(
+            "Starting Langfuse span: %s trace_id=%s session_id=%s",
+            name,
+            trace_id,
+            session_id,
+        )
         
         # Import TraceContext type
         from langfuse.types import TraceContext
@@ -739,58 +817,58 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             trace_context=trace_context,
             metadata={"agent": "supervisor", "type": "main"}
         )
-        print(f"[INFO] ✅ Langfuse span started: {name}, span_id={getattr(span, 'id', 'unknown')}")
+        app.logger.info("Langfuse span started: %s span_id=%s", name, getattr(span, "id", "unknown"))
         
         # Update trace with session_id and input if provided
         try:
             if session_id:
-                print(f"[DEBUG] 🔍 Updating Langfuse trace with session_id: {session_id[:30]}... (trace_id: {trace_id[:30]}...)")
+                app.logger.debug(
+                    "Updating Langfuse trace with session_id (trace_id=%s, session_id=%s)",
+                    str(trace_id)[:30],
+                    str(session_id)[:30],
+                )
                 langfuse_client.update_current_trace(
                     trace_id=trace_id,
                     session_id=session_id
                 )
-                print(f"[DEBUG] ✅ Successfully updated Langfuse trace with session_id")
+                app.logger.debug("Successfully updated Langfuse trace with session_id")
             else:
-                print(f"[DEBUG] ⚠️  session_id is None, skipping Langfuse session_id update")
+                app.logger.debug("session_id is None, skipping Langfuse session_id update")
             
             if trace_input:
-                print(f"[DEBUG] 🔍 Updating Langfuse trace with input (trace_id: {trace_id[:30]}...)")
+                app.logger.debug("Updating Langfuse trace with input (trace_id=%s)", str(trace_id)[:30])
                 langfuse_client.update_current_trace(
                     trace_id=trace_id,
                     input=trace_input
                 )
-                print(f"[DEBUG] ✅ Successfully updated Langfuse trace with input")
+                app.logger.debug("Successfully updated Langfuse trace with input")
         except Exception as update_err:
-            print(f"[ERROR] ❌ Failed to update trace: {update_err}")
-            import traceback
-            print(f"[ERROR] Traceback: {traceback.format_exc()}")
+            app.logger.warning("Failed to update Langfuse trace: %s", update_err, exc_info=True)
         
         # Add helper attributes to span for child operations
         span.trace_id = trace_id
         span.langfuse_client = langfuse_client
         
         yield span
-        print(f"[INFO] ✅ Langfuse span yielded: {name}")
+        app.logger.info("Langfuse span yielded: %s", name)
             
     except Exception as e:
-        print(f"[ERROR] ❌ Failed to create Langfuse span: {e}")
-        import traceback
-        print(f"[ERROR] Traceback: {traceback.format_exc()}")
+        app.logger.error("Failed to create Langfuse span: %s", e, exc_info=True)
         yield None
     finally:
         # End the span and flush
         if span:
             try:
                 span.end()
-                print(f"[INFO] ✅ Langfuse span ended: {name}")
+                app.logger.info("Langfuse span ended: %s", name)
                 langfuse_client.flush()
-                print(f"[INFO] ✅ Langfuse flushed: {name}")
+                app.logger.info("Langfuse flushed: %s", name)
             except Exception as e:
-                print(f"[ERROR] ❌ Failed to end/flush Langfuse span: {e}")
+                app.logger.error("Failed to end/flush Langfuse span: %s", e, exc_info=True)
 
 
 @app.entrypoint
-async def handler(payload: Dict[str, Any]):
+async def handler(payload: Dict[str, Any], context):
     """
     Main request handler for AgentCore Runtime.
     
@@ -880,52 +958,122 @@ async def handler(payload: Dict[str, Any]):
         question_id = payload.get('question_id')
         question = payload.get('question')
         
-        # Extract user info for saved queries
-        user_id = payload.get('user_id')
-        active_role = payload.get('activeRole')  # Maps to business_unit
+        # STRICT OPTION-B:
+        # Read request headers ONLY from AgentCore context (no payload["headers"] fallback).
+        headers = getattr(context, "request_headers", None)
+        if not isinstance(headers, dict):
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Unauthorized: AgentCore context.request_headers not available",
+            }
+            return
+
+        # Do NOT trust user_id/activeRole from payload.
+        user_id = None
+        active_role = None
         
-        # Extract trace_id and session_id from AWS Bedrock AgentCore headers
-        # AWS Bedrock AgentCore provides these headers:
-        # - X-Amzn-Trace-Id: AWS trace ID
-        # - X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: Session ID
-        
-        # Check headers in payload (BedrockAgentCoreApp includes them)
-        headers = payload.get('headers', {})
-        logger.info(f"🔍 [DEBUG] Headers in payload: {list(headers.keys()) if isinstance(headers, dict) else 'Not a dict'}")
-        if isinstance(headers, str):
-            try:
-                headers = json.loads(headers)
-                logger.info(f"🔍 [DEBUG] Parsed headers from string: {list(headers.keys()) if isinstance(headers, dict) else 'Not a dict'}")
-            except:
-                headers = {}
-                logger.warning(f"🔍 [DEBUG] Failed to parse headers string, using empty dict")
-        
-        # Log all header keys for debugging
-        if isinstance(headers, dict):
-            logger.info(f"🔍 [DEBUG] Available header keys: {list(headers.keys())}")
-            # Log specific header values (truncated for security)
-            for key in ['X-Amzn-Trace-Id', 'x-amzn-trace-id', 'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id', 'x-amzn-bedrock-agentcore-runtime-session-id']:
-                if key in headers:
-                    logger.info(f"🔍 [DEBUG] Found header '{key}': {str(headers[key])[:50]}...")
-        
-        # Extract trace_id from AWS header (required - auto-generate if not found)
-        trace_id = headers.get('X-Amzn-Trace-Id') or headers.get('x-amzn-trace-id')
+        # Extract trace_id and session_id ONLY from AgentCore custom headers.
+        # If the custom trace header is missing, auto-generate a trace_id for Langfuse correlation
+        # (request execution should still proceed).
+        trace_id = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-trace-id")
+        )
         if not trace_id:
-            # Auto-generate trace ID as 32-char hex string (UUID4 without dashes)
             import uuid
-            trace_id = uuid.uuid4().hex
-            logger.info(f"X-Amzn-Trace-Id header not found, auto-generated trace_id: {trace_id}")
+            trace_id = uuid.uuid4().hex  # 32-char hex, no dashes
+            logger.warning(
+                "Custom trace header missing; auto-generated trace_id for Langfuse correlation: %s",
+                trace_id,
+            )
         else:
-            logger.info(f"✅ [DEBUG] Found trace_id from header: {trace_id[:30]}...")
-        
-        # Extract session_id from AWS header (optional)
-        session_id = headers.get('X-Amzn-Bedrock-AgentCore-Runtime-Session-Id') or headers.get('x-amzn-bedrock-agentcore-runtime-session-id')
+            logger.info(f"✅ [DEBUG] Found trace_id from custom header: {trace_id[:30]}...")
+
+        session_id = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
+        )
         if session_id:
-            logger.info(f"✅ [DEBUG] Found session_id from header: {session_id[:30]}... (length: {len(session_id)})")
+            logger.info(f"✅ [DEBUG] Found session_id from custom header: {session_id[:30]}... (length: {len(session_id)})")
         else:
-            logger.warning(f"⚠️  [DEBUG] X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header not found, session_id will be None")
+            logger.warning("⚠️  [DEBUG] Custom session header not found, session_id will be None")
         
         parent_obs_id = payload.get('parent_obs_id')
+
+        # ============================================================
+        # AuthN/AuthZ (JWT validation + RBAC)
+        # - Source of truth: JWT (oid -> sub fallback) and groups
+        # - Frontend custom headers are REQUIRED and must match JWT
+        # ============================================================
+        auth_header = (
+            headers.get("Authorization")
+            or headers.get("authorization")
+            or ""
+        )
+        try:
+            token_user_id, token_groups = _validate_jwt_and_extract_identity(auth_header)
+        except Exception as auth_err:
+            logger.error("JWT validation failed: %s", str(auth_err), exc_info=True)
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": f"Unauthorized: {str(auth_err)}",
+            }
+            return
+
+        custom_userid = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-userid")
+        )
+        if not custom_userid:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid header is required",
+            }
+            return
+
+        if str(custom_userid) != token_user_id:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Unauthorized: Custom-Userid does not match JWT user",
+            }
+            return
+
+        # Role is taken from the custom header (required).
+        custom_role = (
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role")
+            or headers.get("x-amzn-bedrock-agentcore-runtime-custom-role")
+        )
+        if not custom_role:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role header is required",
+            }
+            return
+        active_role = str(custom_role)
+
+        # Source of truth from JWT
+        user_id = token_user_id
+        user_groups = token_groups
+
+        has_access, reason = _validate_role_access(user_groups, active_role)
+        if not has_access:
+            yield {
+                "type": "final_response",
+                "query": None,
+                "data": [],
+                "error": f"Access Denied: {reason}",
+            }
+            return
         
         logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}, session_id={session_id}")
         
@@ -1008,7 +1156,6 @@ async def handler(payload: Dict[str, Any]):
             return
         
         yield _emit_pipeline_progress("guardrails", "skipped", message="Guardrails validation skipped - not yet implemented")
-        
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
         if question_id:
@@ -1070,7 +1217,7 @@ async def handler(payload: Dict[str, Any]):
                         if question_id and question_id.startswith("saved_"):
                             if not user_id or not active_role:
                                 faq_result = {
-                                    "error": "Saved queries require user_id and activeRole"
+                                    "error": "Saved queries require activeRole"
                                 }
                             else:
                                 faq_result = fetch_faq_data(

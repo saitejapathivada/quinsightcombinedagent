@@ -251,6 +251,7 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                 )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
+        user_question = payload.get("user_question", "")
         with _child_span(parent_span, "SQL Authorization", span_type="generation") as auth_span:
             if auth_span:
                 # Get model ID for token calculation

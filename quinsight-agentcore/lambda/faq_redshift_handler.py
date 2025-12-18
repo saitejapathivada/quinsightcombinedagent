@@ -120,9 +120,6 @@ def lambda_handler(event, context):
                 
         elif is_saved_query:
             # Route to Saved Queries table
-            # Strip "saved_" prefix to get actual UUID stored in DynamoDB
-            actual_question_id = question_id[6:]  # Remove "saved_" prefix (6 characters)
-            
             user_id = event.get("user_id")
             business_unit = event.get("business_unit")
             
@@ -130,10 +127,10 @@ def lambda_handler(event, context):
                 logger.warning("Saved query requires user_id and business_unit - question_id=%s", question_id)
                 return {"error": "Saved query requires user_id and business_unit"}
             
-            logger.info("[PERF] Routing to Saved Queries table - question_id=%s (actual_id=%s), user_id=%s, business_unit=%s", 
-                       question_id, actual_question_id, user_id, business_unit)
+            logger.info("[PERF] Routing to Saved Queries table - question_id=%s, user_id=%s, business_unit=%s", 
+                       question_id, user_id, business_unit)
             dynamodb_start = time.time()
-            sql_query = _get_sql_query_from_saved_queries(actual_question_id, user_id, business_unit)
+            sql_query = _get_sql_query_from_saved_queries(question_id, user_id, business_unit)
             component_times["dynamodb_fetch"] = time.time() - dynamodb_start
             
             if not sql_query:

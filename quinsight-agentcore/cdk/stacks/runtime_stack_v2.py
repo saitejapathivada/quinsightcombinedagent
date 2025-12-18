@@ -91,6 +91,7 @@ class AgentCoreRuntimeStackV2(Stack):
         redshift_config = config.get("redshift", {})
         vpc_config = config.get("vpc", {})
         azure_ad_config = config.get("azure_ad", {})
+        role_mappings_config = config.get("role_mappings", {}) or {}
         langfuse_config = config.get("langfuse", {})
         models_config = config.get("models", {})  # Model IDs from config file (for priority combinations)
         
@@ -949,6 +950,12 @@ def handler(event, context):
             # Legacy compatibility
             "CLAUDE_MODEL_ID": visualization_model,
             "BEDROCK_MODEL_ID": sql_generation_model,
+            # Runtime auth/RBAC configuration (used inside Supervisor runtime container)
+            "AZURE_DISCOVERY_URL": azure_discovery_url or "",
+            "AZURE_ALLOWED_AUDIENCES": json.dumps([azure_client_id, azure_api_audience])
+            if (azure_client_id and azure_api_audience)
+            else "[]",
+            "ROLE_MAPPINGS_JSON": json.dumps(role_mappings_config),
         }
         
         runtime_props["description"] = "Supervisor Agent Runtime V2 for Quinstreet data analytics (model optimization testing)"
