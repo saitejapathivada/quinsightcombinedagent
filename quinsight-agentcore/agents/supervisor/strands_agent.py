@@ -2058,4 +2058,3 @@ async def handler(payload: Dict[str, Any], context):
 if __name__ == "__main__":
     # Run the BedrockAgentCoreApp server
     app.run()
-
