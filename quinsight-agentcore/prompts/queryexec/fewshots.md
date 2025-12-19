@@ -227,37 +227,53 @@ LIMIT 5
 
 ---
 
-## Example 6: Weekly Grouping (Production Pattern)
+## Example 6: Weekly Grouping - Drill-Down Data (CRITICAL)
 
 **Input:**
 ```
-User Question: Revenue past 4 weeks
+User Question: Revenue past 12 weeks
 
 Grounding Payload:
 {
   "tables": ["bt_pl_summary_13mo_ctas"],
   "columns": ["be_conversion_created_date", "traffic_day", "revenue"],
-  "filters": [{"column": "trx_Date", "operator": ">=", "value": {"relative": "last", "unit": "weeks", "count": 4}}],
+  "filters": [{"column": "trx_Date", "operator": "BETWEEN", "value": {"relative": "last", "unit": "weeks", "count": 12}}],
   "group_by": ["week"],
   "aggregations": [{"function": "SUM", "column": "revenue"}]
 }
 ```
 
-**Output:**
+**WRONG (Single Total - DO NOT DO THIS):**
+```sql
+SELECT SUM(COALESCE(revenue, 0)) AS revenue 
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+-- Returns: Single row with total revenue (WRONG - user wants drill-down)
+```
+
+**CORRECT (Weekly Drill-Down):**
 ```sql
 SELECT 
-    DATE_TRUNC('week', COALESCE(be_conversion_created_date,traffic_day)) as week,
-    SUM(COALESCE(revenue,0)) as revenue
+    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week,
+    SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE COALESCE(be_conversion_created_date,traffic_day) >= DATEADD(week, -4, CURRENT_DATE)
-GROUP BY 1
-ORDER BY 1
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+GROUP BY DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))
+ORDER BY week ASC
+-- Returns: 12 rows, one per week (CORRECT - drill-down data)
 ```
 
 **Key Points:**
+- **CRITICAL**: For time-based queries, ALWAYS include date grouping in SELECT and GROUP BY
 - Weekly grouping with DATE_TRUNC('week', ...)
-- Uses DATEADD with 'week' unit
-- Numeric GROUP BY (production pattern)
+- Returns drill-down data (12 rows), NOT a single total
+- Uses BETWEEN for date range filter
+- ORDER BY week ASC for chronological order
+
+**Decision Rule:**
+- If user asks for metrics "past N weeks/months" → MUST return time-series drill-down
+- If user explicitly asks for "total" or "sum" without time context → Can return single value
+- When in doubt, return drill-down data for time-based queries
 
 ---
 
@@ -344,6 +360,28 @@ SELECT ... LIMIT 5000  -- WRONG (unless Top N)
 SELECT ...  -- CORRECT (no LIMIT for general queries)
 ```
 
+**Returning single totals for time-based queries (WRONG):**
+```sql
+-- User asks: "revenue past 12 weeks"
+SELECT SUM(COALESCE(revenue, 0)) AS revenue 
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+-- WRONG: Returns single row with total (user wants drill-down)
+```
+
+**CORRECT (Time-series drill-down):**
+```sql
+-- User asks: "revenue past 12 weeks"
+SELECT 
+    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week,
+    SUM(COALESCE(revenue, 0)) AS revenue
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+GROUP BY DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))
+ORDER BY week ASC
+-- CORRECT: Returns 12 rows, one per week (drill-down data)
+```
+
 **Measures in WHERE clause (WRONG):**
 ```sql
 WHERE revenue > 0  -- WRONG
@@ -358,11 +396,12 @@ HAVING SUM(COALESCE(revenue, 0)) > 0  -- CORRECT
 2. **Always use COALESCE** - Every aggregation must wrap column in COALESCE
 3. **Always use NULLIF** - Every division must use NULLIF for denominator
 4. **Date handling (MANDATORY)** - ALWAYS use `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations
-5. **Relative dates** - Always use CURRENT_DATE with DATEADD (not MAX date from data)
-6. **Formulas** - Use exact formula expressions from grounding payload
-7. **Table names** - Always include schema prefix `quinsight.`
-8. **Column aliases** - Simple names, no spaces, no quotes
-9. **ORDER BY** - Include for consistent results (especially time series)
-10. **LIMIT** - Only for Top N queries (Top 5, Top 10, etc.), NOT for general queries
+5. **Time-based queries (CRITICAL)** - When user asks for metrics over a time period (past N weeks/months), ALWAYS return drill-down data with date grouping, NOT a single total
+6. **Relative dates** - Always use CURRENT_DATE with DATEADD (not MAX date from data)
+7. **Formulas** - Use exact formula expressions from grounding payload
+8. **Table names** - Always include schema prefix `quinsight.`
+9. **Column aliases** - Simple names, no spaces, no quotes
+10. **ORDER BY** - Include for consistent results (especially time series)
+11. **LIMIT** - Only for Top N queries (Top 5, Top 10, etc.), NOT for general queries
 
 **Remember: Return ONLY the SQL query - nothing else!**

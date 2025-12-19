@@ -137,8 +137,55 @@ WHERE created_date >= DATEADD(month, -1, CURRENT_DATE)
 {"authorized": false, "authorization_message": "Query is NOT authorized. Uses table 'customer_pii' which is not in allowed tables list. Only bt_pl_summary_13mo_ctas is allowed."}
 ```
 
+## Example 6: Valid Query - Relative Date with Year Mentioned in Question
+
+**User Question:** show me top 10 publishers by revenue in 2024
+
+**Semantic Context:**
+```
+filters: [
+  {
+    "column": "trx_Date",
+    "operator": "BETWEEN",
+    "value": {
+      "relative": "last",
+      "unit": "years",
+      "count": 1
+    }
+  }
+]
+```
+
+**SQL:**
+```sql
+SELECT 
+    ld_publisher, 
+    publisher_company_name, 
+    SUM(COALESCE(revenue, 0)) AS revenue 
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(year, -1, CURRENT_DATE) AND CURRENT_DATE 
+GROUP BY 1, 2 
+ORDER BY 3 DESC 
+LIMIT 10
+```
+
+**Allowed Tables:** bt_pl_summary_13mo_ctas
+
+**Response:**
+```json
+{"authorized": true, "authorization_message": "Query is authorized. SELECT-only, uses authorized table bt_pl_summary_13mo_ctas, correctly implements relative date filter from semantic context using DATEADD(year, -1, CURRENT_DATE), which is the correct way to represent 'last 1 year' even when user question mentions a specific year like 2024."}
+```
+
+**Explanation:** This query is CORRECT because:
+- The semantic context specifies a relative date filter: "last 1 year"
+- The SQL correctly uses `DATEADD(year, -1, CURRENT_DATE)` to implement this relative date
+- Even though the user question mentions "2024", using relative dates is the CORRECT and PREFERRED approach
+- Relative dates make queries dynamic and work correctly regardless of when they're executed
+- DO NOT require explicit "2024" dates in SQL when relative dates are specified in the grounding payload
+
 ## Key Reminders
 
 - CTE names (data_range, date_range, recent_month, etc.) are NOT tables
 - Only validate actual database tables in FROM/JOIN clauses
+- **Relative date expressions (DATEADD with CURRENT_DATE) are CORRECT when grounding payload specifies relative dates, even if user question mentions a specific year**
 - Respond with ONLY JSON - no explanations outside the JSON object

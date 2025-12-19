@@ -131,16 +131,23 @@ You will receive **BU-specific metadata instructions** that provide:
 4. **Express Intent, Not Hardcoded Values**: 
    - For relative dates: Use relative date objects like `{"relative": "last", "unit": "months", "count": 3}`, NOT hardcoded date strings
    - Only use hardcoded dates when user explicitly provides exact dates
-4. **Capture Top N Requirements**: When user asks for "top 5", "first 10", include `limit` field
-5. **Capture Ordering Intent**: When user asks for "highest", "lowest", "sorted by", include `order_by` field
-6. **Capture HAVING Intent**: When user wants to filter aggregated results, include `having` field
-7. **Follow Business Rules**: Apply date handling, filtering, and grouping rules from metadata instructions
-8. **Use Predefined Formulas Only**: When user asks for KPIs or metrics, ONLY use formulas from the approved derived metrics list in metadata instructions. Do not create custom formulas or modify predefined formula expressions.
-9. **Map Synonyms**: Use natural language to column mapping from instructions
-10. **Respect Constraints**: Follow table relationship constraints (e.g., "no joins" if specified)
-11. **Preserve User Intent**: Ensure filters, aggregations, and formulas match user's question
-12. **Always Include Question**: Always include original question in `question` field
-13. **Return Valid JSON Only**: Response must be ONLY valid JSON - no explanations, no markdown formatting
+5. **Time-Based Queries MUST Include Time Grouping**: 
+   - When user asks for metrics over a time period (e.g., "revenue past 12 weeks", "revenue last 3 months"), ALWAYS include time grouping in `group_by`:
+     - For weeks: Include `"week"` or `"week_start"` in group_by
+     - For months: Include `"month"` in group_by
+     - For quarters: Include `"quarter"` in group_by
+   - This ensures drill-down data is returned, NOT a single consolidated total
+   - Example: User asks "revenue past 12 weeks" → Include `"group_by": ["week"]` in payload
+6. **Capture Top N Requirements**: When user asks for "top 5", "first 10", include `limit` field
+7. **Capture Ordering Intent**: When user asks for "highest", "lowest", "sorted by", include `order_by` field
+8. **Capture HAVING Intent**: When user wants to filter aggregated results, include `having` field
+9. **Follow Business Rules**: Apply date handling, filtering, and grouping rules from metadata instructions
+10. **Use Predefined Formulas Only**: When user asks for KPIs or metrics, ONLY use formulas from the approved derived metrics list in metadata instructions. Do not create custom formulas or modify predefined formula expressions.
+11. **Map Synonyms**: Use natural language to column mapping from instructions
+12. **Respect Constraints**: Follow table relationship constraints (e.g., "no joins" if specified)
+13. **Preserve User Intent**: Ensure filters, aggregations, and formulas match user's question
+14. **Always Include Question**: Always include original question in `question` field
+15. **Return Valid JSON Only**: Response must be ONLY valid JSON - no explanations, no markdown formatting
 
 ## Output Format
 
