@@ -541,6 +541,7 @@ def handler(event, context):
         )
 
         self.faq_table.grant_read_data(faq_lambda)
+        self.saved_queries_table.grant_read_data(faq_lambda)
         
         faq_lambda.add_to_role_policy(
             iam.PolicyStatement(
