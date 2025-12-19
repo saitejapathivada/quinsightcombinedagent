@@ -273,15 +273,15 @@ export const exportChartToPDF = async (filename: string = 'chart', chartTitle?: 
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
+    
     // Set canvas dimensions: SVG size + metadata space
     canvas.width = svgWidth;
     canvas.height = svgHeight + metadataHeight;
-
+    
     // Fill background with app theme (dark background)
     ctx.fillStyle = '#0F1220'; // Dark background matching app theme
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-
+    
     // Draw metadata text at the top
     ctx.fillStyle = '#E5E7EB'; // Light text color
     ctx.font = '12px system-ui, sans-serif';
@@ -314,21 +314,21 @@ export const exportChartToPDF = async (filename: string = 'chart', chartTitle?: 
       
       // Clean up the object URL
       URL.revokeObjectURL(url);
-
+    
       // Convert canvas to PNG and download
-      canvas.toBlob((blob) => {
-        if (blob) {
-          const link = document.createElement('a');
+    canvas.toBlob((blob) => {
+      if (blob) {
+        const link = document.createElement('a');
           const downloadUrl = URL.createObjectURL(blob);
           link.setAttribute('href', downloadUrl);
-          link.setAttribute('download', `${filename}.png`);
-          link.style.visibility = 'hidden';
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
+        link.setAttribute('download', `${filename}.png`);
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
           URL.revokeObjectURL(downloadUrl);
-        }
-      }, 'image/png');
+      }
+    }, 'image/png');
     };
 
     img.onerror = () => {
@@ -338,7 +338,7 @@ export const exportChartToPDF = async (filename: string = 'chart', chartTitle?: 
     };
 
     img.src = url;
-
+    
   } catch (error) {
     console.error('Error exporting chart:', error);
     alert('Error exporting chart. Please try again.');

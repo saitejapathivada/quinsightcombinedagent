@@ -44,7 +44,7 @@ interface ResultsStackProps {
         columns: string[];
         rows: any[];
       };
-      visualization?: {
+    visualization?: {
         type: string;
         title: string;
         chart_data: {
