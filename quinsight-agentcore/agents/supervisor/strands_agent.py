@@ -1520,9 +1520,10 @@ async def handler(payload: Dict[str, Any], context):
                         metadata_start = time.time()
                         logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
                         
-                        # For MVP: use default instructions_type
-                        # Future: instructions_type will be role-based (e.g., "admin", "user") determined from JWT token
-                        instructions_type = "default"
+                        # Use active_role from header as instructions_type for role-based metadata instructions
+                        # This allows different prompts/metadata per role (e.g., "Personal Loans", "Credit")
+                        # The role value must match the instructions_type partition key in DynamoDB table
+                        instructions_type = active_role
                         
                         # Wrap metadata agent tool call with timing span
                         with _child_span(nonfaq_path_span, "Metadata Agent Tool", span_type="tool",
