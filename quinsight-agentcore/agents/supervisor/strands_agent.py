@@ -1395,17 +1395,7 @@ async def handler(payload: Dict[str, Any], context):
                                     result["agent_metrics"] = agent_metrics_collected
                                     # Add combined/accumulated metrics
                                     result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                                # Log comprehensive PERF metrics before yielding result
-                                total_duration = time.time() - request_start
-                                overhead = total_duration - metadata_duration - query_exec_duration - viz_duration
-                                if overhead < 0:
-                                    overhead = 0
-                                logger.info(
-                                    "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, " 
-                                    "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs, overhead=%.3fs",
-                                    request_id, total_duration, metadata_duration, 
-                                    query_exec_duration, viz_duration, overhead
-                                )
+                                
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
                                 logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
@@ -1867,16 +1857,7 @@ async def handler(payload: Dict[str, Any], context):
                                                             "query": sql_query,
                                                             "data": full_data  # Use full data in fallback response
                                                         }
-                                                        # Log PERF metrics even for visualization parsing error
-                                                        total_duration = time.time() - request_start
-                                                        overhead = total_duration - metadata_duration - query_exec_duration
-                                                        if overhead < 0:
-                                                            overhead = 0
-                                                        logger.info(
-                                                            "[PERF] Non-FAQ path complete (viz parse error) - id=%s, total_time=%.3fs, "
-                                                            "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=0.000s, overhead=%.3fs",
-                                                            request_id, total_duration, metadata_duration, query_exec_duration, overhead
-                                                        )
+                                                    
                                                         yield result
                                                         
                                                 except Exception as e:
@@ -1889,16 +1870,7 @@ async def handler(payload: Dict[str, Any], context):
                                                         "query": sql_query,
                                                         "data": full_data  # Use full data in fallback response
                                                     }
-                                                    # Log PERF metrics even for visualization generation error
-                                                    total_duration = time.time() - request_start
-                                                    overhead = total_duration - metadata_duration - query_exec_duration
-                                                    if overhead < 0:
-                                                        overhead = 0
-                                                    logger.info(
-                                                        "[PERF] Non-FAQ path complete (viz gen error) - id=%s, total_time=%.3fs, "
-                                                        "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=0.000s, overhead=%.3fs",
-                                                        request_id, total_duration, metadata_duration, query_exec_duration, overhead
-                                                    )
+                                                
                                                     yield result
                                             else:
                                                 # No data or visualization tool not available - return query results only
@@ -1919,16 +1891,7 @@ async def handler(payload: Dict[str, Any], context):
                                                 # Include collected metrics even when visualization is skipped
                                                 if agent_metrics_collected:
                                                     result["agent_metrics"] = agent_metrics_collected
-                                                # Log PERF metrics when visualization is skipped
-                                                total_duration = time.time() - request_start
-                                                overhead = total_duration - metadata_duration - query_exec_duration
-                                                if overhead < 0:
-                                                    overhead = 0
-                                                logger.info(
-                                                    "[PERF] Non-FAQ path complete (viz skipped) - id=%s, total_time=%.3fs, "
-                                                    "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=0.000s, overhead=%.3fs",
-                                                    request_id, total_duration, metadata_duration, query_exec_duration, overhead
-                                                )
+                                                
                                                 yield result
                                     
                                     except json.JSONDecodeError as e:
