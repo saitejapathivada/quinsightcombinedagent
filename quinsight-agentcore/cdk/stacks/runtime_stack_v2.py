@@ -733,8 +733,8 @@ def handler(event, context):
                         # Inference profile ARN format (needed for Nova and Llama models)
                         model_arns.append(f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
                         # Account-specific inference profile (only for primary region to save space)
-                        if region == self.region:
-                            model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
+                    if region == self.region:
+                        model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
         
         # Also include models from model_config.py if available (for backward compatibility)
         # Only add for primary region to avoid policy size issues

@@ -114,7 +114,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         
         # ADD THIS: Log decoded token info for debugging
         print(f"[AUTHORIZER] Token decoded successfully")
-        print(f"[AUTHORIZER] User ID: {decoded.get('sub', 'N/A')}")
+        print(f"[AUTHORIZER] User ID (oid): {decoded.get('oid', 'N/A')}")
         print(f"[AUTHORIZER] Email: {decoded.get('upn') or decoded.get('email', 'N/A')}")
         print(f"[AUTHORIZER] Groups count: {len(decoded.get('groups', []))}")
         print(f"[AUTHORIZER] Groups: {decoded.get('groups', [])}")
@@ -146,13 +146,18 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         resource_path = '/' + '/'.join(path_parts[3:]) if len(path_parts) > 3 else '/'  # Resource path (e.g., '/questions')
         
         # Generate policy Resource ARN
-        # Format: arn:aws:execute-api:region:account:api-id/stage/*/resource-path
-        # Use wildcard for method to allow all HTTP methods for this resource
-        policy_resource = f"{api_gateway_arn}:{api_id}/{stage}/*{resource_path}"
+        # Allow all resources in the API stage (not just the specific resource path)
+        # This prevents 403 errors when authorizer results are cached for 5 minutes
+        policy_resource = f"{api_gateway_arn}:{api_id}/{stage}/*/*"
+        
+        # Use oid as user_id (required, no fallback)
+        user_id_oid = decoded.get('oid')
+        if not user_id_oid:
+            raise Exception('Unauthorized: Token missing oid claim')
         
         # Generate policy with proper format per AWS documentation
         policy = {
-            "principalId": decoded.get('sub', 'user'),
+            "principalId": user_id_oid,
             "policyDocument": {
                 "Version": "2012-10-17",
                 "Statement": [
@@ -164,7 +169,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 ]
             },
             "context": {
-                "user_id": decoded.get('sub', ''),
+                "user_id": user_id_oid,
                 "email": decoded.get('upn') or decoded.get('email', ''),
                 "groups": json.dumps(decoded.get('groups', [])),
                 "audience": decoded.get('aud', '')
