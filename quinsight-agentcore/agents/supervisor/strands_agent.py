@@ -102,6 +102,27 @@ if os.environ.get("DISABLE_STRANDS_OTEL", "true").lower() in {"1", "true", "yes"
 
     strands_tracer._tracer_instance = _noop_tracer  # type: ignore[attr-defined]
     strands_tracer.get_tracer = _get_noop_tracer  # type: ignore[assignment]
+# Configure logging FIRST, before importing any child modules
+# This ensures all loggers (including child module loggers) inherit the correct configuration
+# All log entries are automatically captured by CloudWatch when running in AgentCore Runtime
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[logging.StreamHandler()],
+    force=True  # Force reconfiguration even if basicConfig was called before (Python 3.8+)
+)
+
+# Ensure root logger propagates to all child loggers and has proper handler
+root_logger = logging.getLogger()
+root_logger.setLevel(logging.INFO)
+# Remove any existing handlers to avoid duplicates
+root_logger.handlers.clear()
+# Add StreamHandler for CloudWatch (stdout capture)
+stream_handler = logging.StreamHandler()
+stream_handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+root_logger.addHandler(stream_handler)
+# Ensure child loggers propagate to root (default is True, but being explicit)
+root_logger.propagate = True
 
 # Import observability helpers for Langfuse integration
 from observability.langfuse_config import (
@@ -138,15 +159,17 @@ except ImportError as e:
     logging.warning(f"Failed to import metadata_agent_tool: {e}")
     metadata_agent_tool = None
 
-# Configure logging to output to stdout for CloudWatch Logs integration
-# All log entries are automatically captured by CloudWatch when running in AgentCore Runtime
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[logging.StreamHandler()]
-)
+# Get logger for this module (after logging is configured)
 logger = logging.getLogger(__name__)
 
+# Ensure all existing loggers (from imported modules) propagate to root and have correct level
+# This fixes the issue where child module loggers might not output to CloudWatch
+for logger_name in logging.Logger.manager.loggerDict:
+    child_logger = logging.getLogger(logger_name)
+    if not child_logger.handlers:  # Only configure if no handlers (let it propagate to root)
+        child_logger.setLevel(logging.INFO)
+        child_logger.propagate = True
+        
 # Log startup for deployment verification
 logger.info("Supervisor Agent initializing")
 
@@ -194,7 +217,7 @@ def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]
     """
     AgentCore inbound authorizer already validated the token.
     Decode claims (without signature verification) to extract (user_id, groups).
-    user_id = oid (preferred) else sub.
+    user_id = oid (required, no fallback).
     """
     if not _JWT_AVAILABLE:
         raise RuntimeError("PyJWT not available in runtime container")
@@ -215,9 +238,9 @@ def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]
         },
     )
 
-    user_id = decoded.get("oid") or decoded.get("sub")
+    user_id = decoded.get("oid")
     if not user_id:
-        raise ValueError("Token missing oid/sub")
+        raise ValueError("Token missing oid claim")
     groups = decoded.get("groups", []) or []
     return str(user_id), [str(g) for g in groups if g]
 
@@ -301,7 +324,7 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
             getattr(parent_span, "id", "unknown"),
         )
         yield child_span
-        
+
     except Exception as err:
         app.logger.warning("Failed to create child span %s: %s", name, err, exc_info=True)
         yield None
@@ -990,7 +1013,7 @@ async def handler(payload: Dict[str, Any], context):
             )
         else:
             logger.info(f"✅ [DEBUG] Found trace_id from custom header: {trace_id[:30]}...")
-
+        
         session_id = (
             headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
@@ -1004,7 +1027,7 @@ async def handler(payload: Dict[str, Any], context):
 
         # ============================================================
         # AuthN/AuthZ (JWT validation + RBAC)
-        # - Source of truth: JWT (oid -> sub fallback) and groups
+        # - Source of truth: JWT (oid only) and groups
         # - Frontend custom headers are REQUIRED and must match JWT
         # ============================================================
         auth_header = (
@@ -1372,6 +1395,7 @@ async def handler(payload: Dict[str, Any], context):
                                     result["agent_metrics"] = agent_metrics_collected
                                     # Add combined/accumulated metrics
                                     result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
                                 logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
@@ -1833,6 +1857,7 @@ async def handler(payload: Dict[str, Any], context):
                                                             "query": sql_query,
                                                             "data": full_data  # Use full data in fallback response
                                                         }
+                                                    
                                                         yield result
                                                         
                                                 except Exception as e:
@@ -1845,6 +1870,7 @@ async def handler(payload: Dict[str, Any], context):
                                                         "query": sql_query,
                                                         "data": full_data  # Use full data in fallback response
                                                     }
+                                                
                                                     yield result
                                             else:
                                                 # No data or visualization tool not available - return query results only
@@ -1865,6 +1891,7 @@ async def handler(payload: Dict[str, Any], context):
                                                 # Include collected metrics even when visualization is skipped
                                                 if agent_metrics_collected:
                                                     result["agent_metrics"] = agent_metrics_collected
+                                                
                                                 yield result
                                     
                                     except json.JSONDecodeError as e:

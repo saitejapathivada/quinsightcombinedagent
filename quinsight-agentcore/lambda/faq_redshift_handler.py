@@ -141,7 +141,7 @@ def lambda_handler(event, context):
             # Invalid format
             logger.warning("Invalid question_id format - question_id=%s", question_id)
             return {"error": f"Invalid question_id format: {question_id}. Must start with 'faq_' or 'saved_'"}
-        
+
         logger.info(
             "[PERF] Fetched SQL from DynamoDB - question_id=%s, dynamodb_time=%.3fs, sql_length=%d",
             question_id, component_times["dynamodb_fetch"], len(sql_query)
