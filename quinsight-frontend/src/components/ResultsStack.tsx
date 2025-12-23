@@ -53,6 +53,7 @@ interface ResultsStackProps {
           dataKeys?: Array<{
             key: string;
             name: string;
+            type?: string; // 'bar', 'line', 'area' for composed_chart
             stroke?: string;
             strokeWidth?: number;
             fill?: string;
