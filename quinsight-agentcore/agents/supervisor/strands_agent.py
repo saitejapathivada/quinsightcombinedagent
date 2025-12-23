@@ -796,8 +796,8 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     """
     Context manager for Langfuse span creation using the Langfuse SDK v3 span-based API.
     
-    Creates a root span directly with the given name. This creates the trace automatically.
-    Uses start_span() with TraceContext for Langfuse SDK v3 compatibility.
+    Creates a trace explicitly first, then creates a root span within it.
+    This ensures the trace appears in the Langfuse dashboard.
     
     Args:
         trace_id: Trace ID (auto-generated if not provided)
@@ -809,74 +809,56 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     Yields:
         Langfuse span object or None
     """
-    if not langfuse_client or not trace_id:
-        # No client or trace_id - proceed without tracing
-        if not langfuse_client:
-            app.logger.warning("Langfuse client not available for: %s", name)
+    if not langfuse_client:
+        app.logger.warning("Langfuse client not available for: %s", name)
         yield None
         return
         
     span = None
+    trace = None
     try:
         app.logger.info(
-            "Starting Langfuse span: %s trace_id=%s session_id=%s",
+            "Starting Langfuse trace and span: %s custom_trace_id=%s session_id=%s",
             name,
             trace_id,
             session_id,
         )
         
-        # Import TraceContext type
-        from langfuse.types import TraceContext
+        # Create the trace - let Langfuse auto-generate trace ID
+        trace_kwargs = {
+            "session_id": session_id if session_id else None,
+            "input": trace_input if trace_input else None,
+        }
         
-        # Create trace context
-        trace_context = TraceContext(
-            trace_id=trace_id,
-            parent_observation_id=parent_obs_id
-        )
+        # Add custom trace_id to metadata for correlation if provided
+        metadata = {"agent": "supervisor", "type": "main"}
+        if trace_id:
+            metadata["custom_trace_id"] = trace_id
         
-        # Create root span directly using span-based API - this creates the trace automatically
-        span = langfuse_client.start_span(
+        trace = langfuse_client.trace(**trace_kwargs)
+        if trace_id:
+            trace.update(metadata=metadata)
+        
+        langfuse_trace_id = getattr(trace, "id", "unknown")
+        app.logger.info("Langfuse trace created: langfuse_trace_id=%s, custom_trace_id=%s", langfuse_trace_id, trace_id)
+        
+        # Create root span within the trace
+        span = trace.span(
             name=name,
-            trace_context=trace_context,
-            metadata={"agent": "supervisor", "type": "main"}
+            metadata=metadata
         )
         app.logger.info("Langfuse span started: %s span_id=%s", name, getattr(span, "id", "unknown"))
         
-        # Update trace with session_id and input if provided
-        try:
-            if session_id:
-                app.logger.debug(
-                    "Updating Langfuse trace with session_id (trace_id=%s, session_id=%s)",
-                    str(trace_id)[:30],
-                    str(session_id)[:30],
-                )
-                langfuse_client.update_current_trace(
-                    trace_id=trace_id,
-                    session_id=session_id
-                )
-                app.logger.debug("Successfully updated Langfuse trace with session_id")
-            else:
-                app.logger.debug("session_id is None, skipping Langfuse session_id update")
-            
-            if trace_input:
-                app.logger.debug("Updating Langfuse trace with input (trace_id=%s)", str(trace_id)[:30])
-                langfuse_client.update_current_trace(
-                    trace_id=trace_id,
-                    input=trace_input
-                )
-                app.logger.debug("Successfully updated Langfuse trace with input")
-        except Exception as update_err:
-            app.logger.warning("Failed to update Langfuse trace: %s", update_err, exc_info=True)
-        
         # Add helper attributes to span for child operations
-        span.trace_id = trace_id
+        if trace_id:
+            span.trace_id = trace_id
         span.langfuse_client = langfuse_client
         
         yield span
         app.logger.info("Langfuse span yielded: %s", name)
             
     except Exception as e:
-        app.logger.error("Failed to create Langfuse span: %s", e, exc_info=True)
+        app.logger.error("Failed to create Langfuse trace/span: %s", e, exc_info=True)
         yield None
     finally:
         # End the span and flush
@@ -1004,6 +986,8 @@ async def handler(payload: Dict[str, Any], context):
             headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-trace-id")
         )
+        if trace_id:
+            trace_id = str(trace_id).strip().replace('-', '')
         if not trace_id:
             import uuid
             trace_id = uuid.uuid4().hex  # 32-char hex, no dashes
@@ -1018,6 +1002,8 @@ async def handler(payload: Dict[str, Any], context):
             headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
         )
+        if session_id:
+            session_id = str(session_id).strip() or None
         if session_id:
             logger.info(f"✅ [DEBUG] Found session_id from custom header: {session_id[:30]}... (length: {len(session_id)})")
         else:
