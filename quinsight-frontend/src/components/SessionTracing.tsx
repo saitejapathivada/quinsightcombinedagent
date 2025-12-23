@@ -284,7 +284,12 @@ export function SessionTracing({ isVisible, query, onLogsComplete, shouldStop = 
   };
 
   const formatDuration = (duration: number) => {
-    return duration < 1 ? `${Math.round(duration * 1000)}ms` : `${duration}s`;
+    // Duration is in seconds, convert to milliseconds if less than 1 second
+    if (duration < 1) {
+      return `${Math.round(duration * 1000)}ms`;
+    }
+    // If greater than 1 second, show in seconds with decimal precision
+    return `${duration.toFixed(1)}s`;
   };
 
   return (
