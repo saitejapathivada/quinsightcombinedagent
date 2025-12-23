@@ -997,31 +997,39 @@ async def handler(payload: Dict[str, Any], context):
         user_id = None
         active_role = None
         
-        # Extract trace_id and session_id ONLY from AgentCore custom headers.
-        # If the custom trace header is missing, auto-generate a trace_id for Langfuse correlation
-        # (request execution should still proceed).
+        # Extract trace_id and session_id from AgentCore headers.
+        # Priority: Standard Bedrock AgentCore headers first, then custom headers for backward compatibility.
+        # Standard headers are used for proper session management across invocations.
+        
+        # Trace ID: Check standard header first, then custom header, then auto-generate
         trace_id = (
-            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")
+            headers.get("X-Amzn-Trace-Id")  # Standard Bedrock AgentCore header
+            or headers.get("x-amzn-trace-id")
+            or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")  # Custom header (backward compatibility)
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-trace-id")
         )
         if not trace_id:
             import uuid
             trace_id = uuid.uuid4().hex  # 32-char hex, no dashes
             logger.warning(
-                "Custom trace header missing; auto-generated trace_id for Langfuse correlation: %s",
+                "Trace header missing; auto-generated trace_id for Langfuse correlation: %s",
                 trace_id,
             )
         else:
-            logger.info(f"✅ [DEBUG] Found trace_id from custom header: {trace_id[:30]}...")
+            logger.info(f"✅ [DEBUG] Found trace_id from header: {trace_id[:30]}...")
         
+        # Session ID: Check standard Bedrock AgentCore header first (for session consistency), then custom header
+        # Standard header: X-Amzn-Bedrock-AgentCore-Runtime-Session-Id (used by Bedrock AgentCore for session management)
         session_id = (
-            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Session-Id")  # Standard Bedrock AgentCore header
+            or headers.get("x-amzn-bedrock-agentcore-runtime-session-id")
+            or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")  # Custom header (backward compatibility)
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
         )
         if session_id:
-            logger.info(f"✅ [DEBUG] Found session_id from custom header: {session_id[:30]}... (length: {len(session_id)})")
+            logger.info(f"✅ [DEBUG] Found session_id from header: {session_id[:30]}... (length: {len(session_id)})")
         else:
-            logger.warning("⚠️  [DEBUG] Custom session header not found, session_id will be None")
+            logger.warning("⚠️  [DEBUG] Session header not found, session_id will be None (each invocation will be a new session)")
         
         parent_obs_id = payload.get('parent_obs_id')
 
