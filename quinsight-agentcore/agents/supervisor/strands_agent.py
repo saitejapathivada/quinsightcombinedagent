@@ -990,8 +990,6 @@ async def handler(payload: Dict[str, Any], context):
             or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")  # Custom header (backward compatibility)
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-trace-id")
         )
-        if trace_id:
-            trace_id = str(trace_id).strip().replace('-', '')
         if not trace_id:
             import uuid
             trace_id = uuid.uuid4().hex  # 32-char hex, no dashes
@@ -1010,8 +1008,6 @@ async def handler(payload: Dict[str, Any], context):
             or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")  # Custom header (backward compatibility)
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
         )
-        if session_id:
-            session_id = str(session_id).strip() or None
         if session_id:
             logger.info(f"✅ [DEBUG] Found session_id from custom header: {session_id[:30]}... (length: {len(session_id)})")
         else:
