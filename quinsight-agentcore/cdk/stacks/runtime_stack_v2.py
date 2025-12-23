@@ -856,11 +856,12 @@ def handler(event, context):
             ),
             "protocol_configuration": 'HTTP',
             # Configure header forwarding to handler (now available in CDK 2.232.2+)
+            # Standard headers (X-Amzn-Bedrock-AgentCore-Runtime-Session-Id, X-Amzn-Trace-Id) are
+            # automatically forwarded by Bedrock AgentCore Runtime - no need to add them to allowlist.
+            # Only custom headers that match the pattern X-Amzn-Bedrock-AgentCore-Runtime-Custom-* need to be allowlisted.
             "request_header_configuration": bedrockagentcore.CfnRuntime.RequestHeaderConfigurationProperty(
                 request_header_allowlist=[
                     "Authorization",  # JWT token (used by authorizer, also available in handler)
-                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id",  # AWS trace ID
-                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id",  # Session ID
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",  # Custom user ID
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",  # Custom role
                 ]
