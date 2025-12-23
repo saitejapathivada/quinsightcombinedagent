@@ -74,11 +74,11 @@ async function addBedrockHeaders(
   sessionId: string, 
   traceId: string
 ): Promise<Record<string, string>> {
-  // Add Bedrock AgentCore Runtime Custom Session ID header (uses existing sessionId)
-  headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id'] = sessionId;
+  // Add Bedrock AgentCore Runtime Session ID header (uses existing sessionId)
+  headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id'] = sessionId;
   
-  // Add Bedrock Custom Trace ID header (unique per request)
-  headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id'] = traceId;
+  // Add Bedrock Trace ID header (unique per request)
+  headers['X-Amzn-Trace-Id'] = traceId;
   
   // Add Custom Role header (using role name like "Personal Loans" or "Credit")
   try {
@@ -763,8 +763,8 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
         Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
         'Content-Type': headers['Content-Type'],
         'Accept': headers['Accept'],
-        'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id']?.substring(0, 20) + '...',
-        'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id']?.substring(0, 20) + '...',
+        'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
+        'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
       });
       
       // Verify token is actually present
@@ -1046,13 +1046,33 @@ export async function getSystemHealth(): Promise<SystemHealthResponse> {
  * Save a query
  * POST /api/queries/save
  */
-export async function saveQuery(query: string): Promise<{ success: boolean; id?: string }> {
+/**
+ * Save a query to the backend
+ * POST /saved-queries?activeRole={role}
+ */
+export async function saveQuery(questionText: string, sqlQuery: string): Promise<{ success: boolean; id?: string }> {
   try {
     const headers = await getAuthHeaders();
-    const response = await fetch(`${API_BASE_URL}/queries/save`, {
+    
+    // Get active role name for query parameter
+    const { getSelectedRole } = await import('./auth');
+    const selectedRole = getSelectedRole();
+    const roleName = selectedRole?.name || '';
+    
+    if (!roleName) {
+      throw new Error('Active role is required to save query');
+    }
+    
+    // URL encode the role name for query parameter
+    const encodedRole = encodeURIComponent(roleName);
+    
+    const response = await fetch(`${API_BASE_URL}/saved-queries?activeRole=${encodedRole}`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({
+        question_text: questionText,
+        sql_query: sqlQuery
+      }),
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
@@ -1068,25 +1088,84 @@ export async function saveQuery(query: string): Promise<{ success: boolean; id?:
   }
 }
 
+// Type for saved query with ID
+export interface SavedQuery {
+  id: string;
+  question_text: string;
+  sql_query?: string;
+}
+
 /**
  * Get saved queries
- * GET /api/queries/saved
+ * GET /saved-queries?activeRole={role}
  */
-export async function getSavedQueries(): Promise<string[]> {
+export async function getSavedQueries(): Promise<SavedQuery[]> {
   try {
     const headers = await getAuthHeaders();
-    const response = await fetch(`${API_BASE_URL}/queries/saved`, {
+    
+    // Get active role name for query parameter
+    const { getSelectedRole } = await import('./auth');
+    const selectedRole = getSelectedRole();
+    const roleName = selectedRole?.name || '';
+    
+    if (!roleName) {
+      // Return empty array if no role selected
+      return [];
+    }
+    
+    // URL encode the role name for query parameter
+    const encodedRole = encodeURIComponent(roleName);
+    
+    const url = `${API_BASE_URL}/saved-queries?activeRole=${encodedRole}`;
+    console.log('Fetching saved queries:', { url, roleName, encodedRole });
+    
+    const response = await fetch(url, {
       method: 'GET',
       headers,
       signal: AbortSignal.timeout(API_TIMEOUT),
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      // Log detailed error information
+      const errorText = await response.text().catch(() => 'Unable to read error response');
+      console.error('Error fetching saved queries:', {
+        status: response.status,
+        statusText: response.statusText,
+        url,
+        errorBody: errorText,
+      });
+      
+      // For 403 Forbidden, return empty array instead of throwing
+      // This allows the app to continue working even if the endpoint isn't accessible
+      if (response.status === 403) {
+        console.warn('403 Forbidden: Saved queries endpoint may not be accessible or user lacks permissions. Returning empty array.');
+        return [];
+      }
+      
+      throw new Error(`HTTP error! status: ${response.status} - ${response.statusText}`);
     }
 
     const data = await response.json();
-    return data.queries || [];
+    console.log('Saved queries response:', data);
+    
+    // Handle different response formats
+    // Expected: [{ id: "...", question_text: "...", sql_query: "..." }, ...] or { queries: [...] }
+    let queriesArray: any[] = [];
+    
+    if (Array.isArray(data)) {
+      queriesArray = data;
+    } else if (data.queries && Array.isArray(data.queries)) {
+      queriesArray = data.queries;
+    }
+    
+    // Map to SavedQuery objects, ensuring we have an ID
+    return queriesArray
+      .filter((item: any) => item && (item.question_text || item.question))
+      .map((item: any, index: number) => ({
+        id: item.id || `saved-${index}`, // Use provided ID or generate one
+        question_text: item.question_text || item.question || '',
+        sql_query: item.sql_query || item.sqlQuery || undefined,
+      }));
   } catch (error) {
     console.error('Error getting saved queries:', error);
     // Return empty array on error to allow app to continue
@@ -1433,8 +1512,8 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
       Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
       'Content-Type': headers['Content-Type'],
       'Accept': headers['Accept'],
-      'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id']?.substring(0, 20) + '...',
-      'X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id']?.substring(0, 20) + '...',
+      'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
+      'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
     });
     
     // Verify token is actually present

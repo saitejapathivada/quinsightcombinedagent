@@ -15,6 +15,7 @@ import {
   type SessionMetrics,
   type InfrastructureSpend,
   type SystemMetrics,
+  type SavedQuery,
 } from '../services/api';
 
 interface UseAppDataProps {
@@ -27,7 +28,7 @@ interface UseAppDataProps {
 interface UseAppDataReturn {
   faqQueries: FaqQuestion[];
   recentQueries: string[];
-  savedQueries: string[];
+  savedQueries: SavedQuery[];
   infrastructureSpend: InfrastructureSpend | null;
   systemMetrics: SystemMetrics | null;
   sessionMetrics: SessionMetrics | null;
@@ -47,7 +48,7 @@ export function useAppData({
 }: UseAppDataProps): UseAppDataReturn {
   const [faqQueries, setFaqQueries] = useState<FaqQuestion[]>([]);
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
-  const [savedQueries, setSavedQueries] = useState<string[]>([]);
+  const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
   const [infrastructureSpend, setInfrastructureSpend] = useState<InfrastructureSpend | null>(null);
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null);
   const [sessionMetrics, setSessionMetrics] = useState<SessionMetrics | null>(null);

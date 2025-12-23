@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
 import { QueryInput } from "./components/QueryInput";
-import { SessionTracing } from "./components/SessionTracing";
+import { SessionTracing, type LogEntry } from "./components/SessionTracing";
 import { ExecutionStepper, ExecutionStep } from "./components/ExecutionStepper";
 import { ResultsStack } from "./components/ResultsStack";
 import { RightRail } from "./components/RightRail";
@@ -30,12 +30,14 @@ import { useAppData } from "./hooks/useAppData";
 import { 
   executeQuery as apiExecuteQuery, 
   createSession, 
-  saveQuery as apiSaveQuery, 
+  saveQuery as apiSaveQuery,
+  getSavedQueries,
   executeFaqById,
   generateSessionId,
   type QueryResponse,
   type PipelineProgressEvent,
   type PipelineProgressCallback,
+  type SavedQuery,
 } from "./services/api";
 import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
 // import logoImage from 'figma:asset/e8407959466fc3dfc24991fc33f93d75f5149e73.png';
@@ -95,10 +97,11 @@ export default function App() {
   const [currentQuery, setCurrentQuery] = useState('');
   const [steps, setSteps] = useState<ExecutionStep[]>(executionSteps);
   const [isAnimating, setIsAnimating] = useState(false);
-  const [savedQueries, setSavedQueries] = useState<string[]>([]);
+  const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
   const [sessionKey, setSessionKey] = useState(0);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [sessionLogs, setSessionLogs] = useState<LogEntry[]>([]);
   const [_isLoading, setIsLoading] = useState(false);
   const [_questionsAsked, setQuestionsAsked] = useState(0);
 
@@ -368,14 +371,8 @@ export default function App() {
 
   // Load saved data from localStorage on mount
   useEffect(() => {
-    const storedQueries = localStorage.getItem('quinsight-saved-queries');
-    if (storedQueries) {
-      try {
-        setSavedQueries(JSON.parse(storedQueries));
-      } catch (error) {
-        console.error('Error loading saved queries:', error);
-      }
-    }
+    // Saved queries are now loaded from backend API via useAppData hook
+    // No longer using localStorage for saved queries
 
     const storedConversations = localStorage.getItem('quinsight-saved-conversations');
     if (storedConversations) {
@@ -407,9 +404,8 @@ export default function App() {
   }, []);
 
   // Save data to localStorage whenever it changes
-  useEffect(() => {
-    localStorage.setItem('quinsight-saved-queries', JSON.stringify(savedQueries));
-  }, [savedQueries]);
+  // Saved queries are now stored in backend, no longer using localStorage
+  // Removed: localStorage save for savedQueries
 
   useEffect(() => {
     localStorage.setItem('quinsight-saved-conversations', JSON.stringify(savedConversations));
@@ -461,6 +457,17 @@ export default function App() {
     setConversationSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
   };
 
+  const resetDashboard = () => {
+    setViewMode('dashboard');
+    setAppState('empty');
+    setQueryResult(null);
+    setQuery('');
+    setCurrentQuery('');
+    resetSteps();
+    setApiError(null);
+    setSessionLogs([]); // Clear session logs
+  };
+
   // Handle pipeline progress events from backend
   const handlePipelineProgress: PipelineProgressCallback = (progress: PipelineProgressEvent) => {
     console.log('Pipeline progress received:', progress);
@@ -476,6 +483,94 @@ export default function App() {
     if (viewMode === 'conversation') {
       setConversationSteps(prevSteps => updateStepsSequentially(prevSteps, progress));
     }
+    
+    // Update session logs with pipeline progress message (for AI Assistant Session panel)
+    setSessionLogs(prevLogs => {
+      // Map pipeline stage to a log entry ID
+      const logId = `log_${progress.stage}`;
+      const existingLogIndex = prevLogs.findIndex(log => log.id === logId);
+      const existingLog = existingLogIndex >= 0 ? prevLogs[existingLogIndex] : null;
+      
+      // Map backend status to log status
+      let logStatus: 'running' | 'completed' | 'pending' = 'pending';
+      if (progress.status === 'in_progress') {
+        logStatus = 'running';
+      } else if (progress.status === 'completed' || progress.status === 'skipped') {
+        logStatus = 'completed';
+      } else if (progress.status === 'error') {
+        logStatus = 'completed'; // Treat errors as completed for display
+      }
+      
+      const now = new Date();
+      let duration: number | undefined;
+      let logTimestamp = now;
+      
+      if (existingLog) {
+        // Update existing log - preserve original timestamp for duration calculation
+        logTimestamp = existingLog.timestamp;
+        
+        // Calculate duration if this log is being completed
+        if (logStatus === 'completed') {
+          const calculatedDuration = (now.getTime() - logTimestamp.getTime()) / 1000; // Duration in seconds
+          // Ensure duration is positive and at least 1ms
+          duration = calculatedDuration > 0 ? calculatedDuration : 0.001;
+        }
+      } else if (logStatus === 'completed') {
+        // New log created directly as "completed" (no "in_progress" event)
+        // Calculate duration from the most recent log's timestamp
+        if (prevLogs.length > 0) {
+          // Find the most recent log (could be completed or running)
+          const mostRecentLog = prevLogs[prevLogs.length - 1];
+          const timeSincePrevious = (now.getTime() - mostRecentLog.timestamp.getTime()) / 1000;
+          // Use time since previous log as duration
+          // If it's very small (<= 0), use minimal duration to show it happened
+          duration = timeSincePrevious > 0 ? timeSincePrevious : 0.001; // At least 1ms
+        } else {
+          // First log - can't calculate from previous, but still show minimal duration
+          duration = 0.001; // 1ms minimum to indicate it completed
+        }
+      }
+      // For new logs with "running" status, use current timestamp (will be start time when it completes)
+      
+      // Final safeguard: ensure completed logs always have a valid duration
+      if (logStatus === 'completed' && (!duration || duration <= 0)) {
+        // This should rarely happen, but ensures we always have a duration
+        duration = 0.001; // 1ms minimum fallback
+      }
+      
+      const newLog: LogEntry = {
+        id: logId,
+        message: progress.message, // Use the message from backend
+        status: logStatus,
+        timestamp: logTimestamp, // Preserve original timestamp for duration calculation
+        duration: logStatus === 'completed' ? duration : undefined // Only set duration for completed logs
+      };
+      
+      if (existingLogIndex >= 0) {
+        // Update existing log
+        const updated = [...prevLogs];
+        updated[existingLogIndex] = newLog;
+        return updated;
+      } else {
+        // Add new log (maintain order by stage)
+        const stageOrder = ['router', 'guardrails', 'metadata', 'sql', 'execution', 'results'];
+        const newLogStageIndex = stageOrder.indexOf(progress.stage);
+        const insertIndex = prevLogs.findIndex(log => {
+          const logStage = log.id.replace('log_', '');
+          const logStageIndex = stageOrder.indexOf(logStage);
+          return logStageIndex > newLogStageIndex;
+        });
+        
+        if (insertIndex >= 0) {
+          const updated = [...prevLogs];
+          updated.splice(insertIndex, 0, newLog);
+          return updated;
+        } else {
+          // Append at the end
+          return [...prevLogs, newLog];
+        }
+      }
+    });
     
     // Update app state to 'running' when we receive progress updates
     if (appState === 'tracing' || appState === 'empty') {
@@ -879,6 +974,7 @@ export default function App() {
 
     // Clear old results immediately when new query starts
     setQueryResult(null);
+    setSessionLogs([]); // Clear previous session logs
     clearAllTimers();
     setCurrentQuery(queryText);
     setQuery('');
@@ -1035,6 +1131,7 @@ export default function App() {
     // Execute FAQ query using the ID-based endpoint
     // Clear old results immediately when new query starts
     setQueryResult(null);
+    setSessionLogs([]); // Clear previous session logs
     clearAllTimers();
     setCurrentQuery(questionText);
     setQuery('');
@@ -1234,16 +1331,42 @@ export default function App() {
   };
 
   const handleSaveQuery = async (queryToSave: string) => {
-    if (!savedQueries.includes(queryToSave)) {
-      setSavedQueries(prev => [...prev, queryToSave]);
+    // Get SQL query from current query result
+    const sqlQuery = queryResult?.data?.sqlQuery || '';
+    
+    if (!sqlQuery) {
+      console.warn('Cannot save query: SQL query not available');
+      return;
+    }
+    
+    // Check if query already exists
+    const existingQuery = savedQueries.find(q => q.question_text === queryToSave);
+    if (existingQuery) {
+      console.log('Query already saved:', existingQuery);
+      return;
+    }
+    
+    // Optimistic update: Add to local state immediately with temporary ID
+    const tempId = `temp-${Date.now()}`;
+    const optimisticQuery: SavedQuery = {
+      id: tempId,
+      question_text: queryToSave,
+      sql_query: sqlQuery,
+    };
+    setSavedQueries(prev => [...prev, optimisticQuery]);
+    
+    // Save to backend
+    try {
+      await apiSaveQuery(queryToSave, sqlQuery);
       
-      // Also save to backend if available
-      try {
-        await apiSaveQuery(queryToSave);
-      } catch (error) {
-        console.error('Failed to save query to backend:', error);
-        // Continue even if backend save fails
-      }
+      // After successful save, refresh saved queries from backend to get the real ID
+      const saved = await getSavedQueries();
+      setSavedQueries(saved);
+    } catch (error) {
+      console.error('Failed to save query to backend:', error);
+      // Revert optimistic update on error
+      setSavedQueries(prev => prev.filter(q => q.id !== tempId));
+      // Optionally, show an error message to the user
     }
   };
 
@@ -1840,6 +1963,7 @@ export default function App() {
                 query={currentQuery}
                 onLogsComplete={handleLogsComplete}
                 shouldStop={!isAnimating && appState === 'results'}
+                logs={sessionLogs}
               />
             </div>
             
@@ -1904,6 +2028,7 @@ export default function App() {
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onSignOut={handleSignOut}
+        onLogoClick={resetDashboard}
         userInitials={userInfo?.name ? userInfo.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 3) : (userInfo?.email ? userInfo.email.substring(0, 3).toUpperCase() : 'ZJB')}
       />
 

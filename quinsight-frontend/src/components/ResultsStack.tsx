@@ -44,7 +44,7 @@ interface ResultsStackProps {
         columns: string[];
         rows: any[];
       };
-      visualization?: {
+    visualization?: {
         type: string;
         title: string;
         chart_data: {
@@ -854,6 +854,276 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                 })}
                 {renderReferenceLines()}
               </LineChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle multi_line_chart with dual Y-axes
+      if (chartType === 'multi_line_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+        const secondaryYAxis = config.secondaryYAxis;
+        
+        // Determine which dataKeys should use the secondary Y-axis
+        // If secondaryYAxis is configured, use the last dataKey for secondary axis
+        // Otherwise, all dataKeys use the primary axis
+        let primaryDataKeys = chartData.dataKeys;
+        let secondaryDataKeys: any[] = [];
+        
+        if (secondaryYAxis && chartData.dataKeys.length > 1) {
+          // Split: all but last use primary, last uses secondary
+          primaryDataKeys = chartData.dataKeys.slice(0, -1);
+          secondaryDataKeys = chartData.dataKeys.slice(-1);
+        }
+        
+        return (
+          <div className="w-full h-96" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Multi-Line Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart 
+                data={rechartsData} 
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+              >
+                {renderGradients()}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={config.cartesianGrid?.vertical !== false}
+                />
+                <XAxis 
+                  dataKey={xAxisKey}
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                {/* Primary Y-Axis (left) */}
+                <YAxis 
+                  yAxisId="left"
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  domain={config.yAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return (value / 1000).toFixed(0) + 'K';
+                    }
+                    return value.toFixed(0);
+                  }}
+                />
+                {/* Secondary Y-Axis (right) - if configured */}
+                {secondaryYAxis && (
+                  <YAxis 
+                    yAxisId="right"
+                    orientation="right"
+                    stroke={secondaryYAxis.axisLine?.stroke || '#9CA3AF'}
+                    tick={{ fill: secondaryYAxis.tick?.fill || '#9CA3AF', fontSize: secondaryYAxis.tick?.fontSize || 12 }}
+                    domain={secondaryYAxis.domain || [0, 'auto']}
+                    label={{ 
+                      value: secondaryYAxis.label?.value || '', 
+                      angle: 90, 
+                      position: 'insideRight',
+                      style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                    }}
+                    tickFormatter={(value) => {
+                      return value.toFixed(1);
+                    }}
+                  />
+                )}
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any, name: string) => {
+                    // Format based on field name
+                    if (name.toLowerCase().includes('revenue') || name.toLowerCase().includes('cost') || name.toLowerCase().includes('margin')) {
+                      return formatCurrency(value);
+                    }
+                    return formatNumber(value);
+                  }}
+                />
+                {/* Render primary axis lines */}
+                {primaryDataKeys.map((dataKey, index) => {
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Line
+                      key={dataKey.key}
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      stroke={dataKey.stroke || figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 3}
+                      dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
+                      activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
+                    />
+                  );
+                })}
+                {/* Render secondary axis lines */}
+                {secondaryDataKeys.map((dataKey, index) => {
+                  const figmaColor = getColorForDataKey(dataKey, primaryDataKeys.length + index);
+                  return (
+                    <Line
+                      key={dataKey.key}
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      stroke={dataKey.stroke || figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 3}
+                      dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
+                      activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle composed_chart with mixed chart types (bar, line, area)
+      if (chartType === 'composed_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+        
+        return (
+          <div className="w-full h-96" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Composed Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart 
+                data={rechartsData} 
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+              >
+                {renderGradients(chartData.dataKeys)}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={config.cartesianGrid?.vertical !== false}
+                />
+                <XAxis 
+                  dataKey={xAxisKey}
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <YAxis 
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  domain={config.yAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return (value / 1000).toFixed(0) + 'K';
+                    }
+                    return value.toFixed(0);
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any, name: string) => {
+                    // Format based on field name
+                    if (name.toLowerCase().includes('revenue') || name.toLowerCase().includes('cost') || name.toLowerCase().includes('margin')) {
+                      return formatCurrency(value);
+                    }
+                    return formatNumber(value);
+                  }}
+                />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use Quinsight PL Figma colors instead of backend colors
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  const dataKeyType = dataKey.type || 'bar'; // Default to bar if type not specified
+                  
+                  // Render based on dataKey type
+                  if (dataKeyType === 'bar') {
+                    return (
+                      <Bar
+                        key={dataKey.key}
+                        dataKey={dataKey.key}
+                        name={dataKey.name}
+                        fill={dataKey.fill || figmaColor}
+                        stroke={dataKey.stroke || figmaColor}
+                        strokeWidth={dataKey.strokeWidth || 1}
+                      />
+                    );
+                  } else if (dataKeyType === 'line') {
+                    return (
+                      <Line
+                        key={dataKey.key}
+                        type="monotone"
+                        dataKey={dataKey.key}
+                        name={dataKey.name}
+                        stroke={dataKey.stroke || figmaColor}
+                        strokeWidth={dataKey.strokeWidth || 2}
+                        dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
+                        activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
+                      />
+                    );
+                  } else if (dataKeyType === 'area') {
+                    // Generate gradient ID for area chart
+                    const gradientId = `areaGradient-${index}`;
+                    return (
+                      <Area
+                        key={dataKey.key}
+                        type="monotone"
+                        dataKey={dataKey.key}
+                        name={dataKey.name}
+                        fill={dataKey.fill || `url(#${gradientId})`}
+                        stroke={dataKey.stroke || figmaColor}
+                        strokeWidth={dataKey.strokeWidth || 2}
+                        fillOpacity={0.6}
+                      />
+                    );
+                  }
+                  return null;
+                })}
+                {renderReferenceLines()}
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         );

@@ -1,10 +1,10 @@
 import { Clock, BookOpen, Save } from "lucide-react";
 import { SystemHealthDashboard } from "./SystemHealthDashboard";
-import { SystemMetrics, FaqQuestion } from "../services/api";
+import { SystemMetrics, FaqQuestion, SavedQuery } from "../services/api";
 
 interface SidebarProps {
   onFaqClick: (questionId: string, questionText: string) => void;
-  savedQueries: string[];
+  savedQueries: SavedQuery[];
   // API data - if provided, will be used instead of empty state
   faqQueries?: FaqQuestion[];
   recentQueries?: string[];
@@ -56,13 +56,13 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
             )} */}
           </div>
           <div className="space-y-1">
-            {allSavedQueries.map((query, index) => (
+            {allSavedQueries.map((query) => (
               <button
-                key={index}
-                onClick={() => onFaqClick(`saved-${index}`, query)}
+                key={query.id}
+                onClick={() => onFaqClick(query.id, query.question_text)}
                 className="w-full text-left text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
               >
-                {query}
+                {query.question_text}
               </button>
             ))}
             {allSavedQueries.length === 0 && (

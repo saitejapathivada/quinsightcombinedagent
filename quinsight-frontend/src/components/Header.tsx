@@ -15,16 +15,27 @@ export interface HeaderProps {
   viewMode?: 'dashboard' | 'conversation';
   onViewModeChange?: (mode: 'dashboard' | 'conversation') => void;
   onSignOut?: () => void;
+  onLogoClick?: () => void;
   userInitials?: string;
 }
 
-export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignOut, userInitials = 'ZJB' }: HeaderProps) {
+export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignOut, onLogoClick, userInitials = 'ZJB' }: HeaderProps) {
   return (
     <>
       <header className="border-b border-border/50 bg-background/95 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60">
         <div className="flex h-14 items-center justify-between px-6">
           <div className="flex items-center gap-4">
-            <div className="flex items-center gap-3">
+            <button
+              onClick={() => {
+                if (onLogoClick) {
+                  onLogoClick();
+                } else if (onViewModeChange) {
+                  onViewModeChange('dashboard');
+                }
+              }}
+              className="flex items-center gap-3 cursor-pointer hover:opacity-80 transition-opacity outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-md"
+              aria-label="Go to Dashboard"
+            >
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary">
                 <span className="text-primary-foreground text-sm font-medium">Q</span>
               </div>
@@ -32,7 +43,7 @@ export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignO
                 <h1 className="text-base font-medium text-foreground">Quinsight</h1>
                 <p className="text-xs text-muted-foreground">Analytics Platform</p>
               </div>
-            </div>
+            </button>
             
             {/* View Mode Toggle - Integrated into Header */}
             {onViewModeChange && (
@@ -105,7 +116,7 @@ export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignO
                     >
                       {userInitials}
                     </p>
-                  </div>
+            </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator className="!bg-[#2B354A]" style={{ backgroundColor: '#2B354A' }} />
                 <DropdownMenuItem 
