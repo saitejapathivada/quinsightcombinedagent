@@ -159,6 +159,14 @@ except ImportError as e:
     logging.warning(f"Failed to import metadata_agent_tool: {e}")
     metadata_agent_tool = None
 
+# Cost Calculator: Calculate LLM costs with session-level accumulation
+try:
+    from shared.cost_calculator import calculate_and_accumulate_session_cost
+    COST_CALCULATOR_AVAILABLE = True
+except ImportError as e:
+    COST_CALCULATOR_AVAILABLE = False
+    logging.warning(f"Cost calculator not available - LLM costs will not be calculated: {e}")
+
 # Get logger for this module (after logging is configured)
 logger = logging.getLogger(__name__)
 
@@ -1403,6 +1411,15 @@ async def handler(payload: Dict[str, Any], context):
                                     result["agent_metrics"] = agent_metrics_collected
                                     # Add combined/accumulated metrics
                                     result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                    # Calculate and accumulate LLM cost for session
+                                    if COST_CALCULATOR_AVAILABLE:
+                                        llm_cost_info = calculate_and_accumulate_session_cost(
+                                            result["agent_metrics_combined"],
+                                            session_id=session_id
+                                        )
+                                        if llm_cost_info:
+                                            result["llm_cost"] = llm_cost_info["llm_cost"]
+                                            result["session_total"] = llm_cost_info["session_total"]
                                 
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
@@ -1615,6 +1632,15 @@ async def handler(payload: Dict[str, Any], context):
                                 result["agent_metrics"] = agent_metrics_collected
                                 # Add combined/accumulated metrics
                                 result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                # Calculate and accumulate LLM cost for session
+                                if COST_CALCULATOR_AVAILABLE:
+                                    llm_cost_info = calculate_and_accumulate_session_cost(
+                                        result["agent_metrics_combined"],
+                                        session_id=session_id
+                                    )
+                                    if llm_cost_info:
+                                        result["llm_cost"] = llm_cost_info["llm_cost"]
+                                        result["session_total"] = llm_cost_info["session_total"]
                             yield result
                         else:
                             # Stage 3: Metadata - Grounding payload generated successfully
@@ -1730,6 +1756,15 @@ async def handler(payload: Dict[str, Any], context):
                                                 result["agent_metrics"] = agent_metrics_collected
                                                 # Add combined/accumulated metrics
                                                 result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                                # Calculate and accumulate LLM cost for session
+                                                if COST_CALCULATOR_AVAILABLE:
+                                                    llm_cost_info = calculate_and_accumulate_session_cost(
+                                                        result["agent_metrics_combined"],
+                                                        session_id=session_id
+                                                    )
+                                                    if llm_cost_info:
+                                                        result["llm_cost"] = llm_cost_info["llm_cost"]
+                                                        result["session_total"] = llm_cost_info["session_total"]
                                             yield result
                                         else:
                                             # QueryExec succeeded - extract SQL query and results
@@ -1853,6 +1888,15 @@ async def handler(payload: Dict[str, Any], context):
                                                             result["agent_metrics"] = agent_metrics_collected
                                                             # Add combined/accumulated metrics
                                                             result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                                            # Calculate and accumulate LLM cost for session
+                                                            if COST_CALCULATOR_AVAILABLE:
+                                                                llm_cost_info = calculate_and_accumulate_session_cost(
+                                                                    result["agent_metrics_combined"],
+                                                                    session_id=session_id
+                                                                )
+                                                                if llm_cost_info:
+                                                                    result["llm_cost"] = llm_cost_info["llm_cost"]
+                                                                    result["session_total"] = llm_cost_info["session_total"]
                                                         yield result
                                                             
                                                     except (json.JSONDecodeError, ValueError, TypeError) as e:
@@ -1899,6 +1943,17 @@ async def handler(payload: Dict[str, Any], context):
                                                 # Include collected metrics even when visualization is skipped
                                                 if agent_metrics_collected:
                                                     result["agent_metrics"] = agent_metrics_collected
+                                                    # Add combined/accumulated metrics
+                                                    result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                                    # Calculate and accumulate LLM cost for session
+                                                    if COST_CALCULATOR_AVAILABLE:
+                                                        llm_cost_info = calculate_and_accumulate_session_cost(
+                                                            result["agent_metrics_combined"],
+                                                            session_id=session_id
+                                                        )
+                                                        if llm_cost_info:
+                                                            result["llm_cost"] = llm_cost_info["llm_cost"]
+                                                            result["session_total"] = llm_cost_info["session_total"]
                                                 
                                                 yield result
                                     
