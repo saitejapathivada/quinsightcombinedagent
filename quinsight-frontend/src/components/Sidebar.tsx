@@ -14,6 +14,9 @@ interface SidebarProps {
 export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueries = [], systemMetrics }: SidebarProps) {
   // Use API data only - no hardcoded fallback
   const allSavedQueries = savedQueries;
+  
+  // Feature flag: Set to true when system health metrics APIs are ready
+  const SHOW_SYSTEM_HEALTH_METRICS = false;
 
   return (
     <aside className="w-72 bg-card border-r border-border h-full overflow-y-auto overscroll-contain scroll-thin">
@@ -98,13 +101,15 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
           </div>
         </div>
 
-        {/* System Health Dashboard */}
-        <div>
-          <SystemHealthDashboard 
-            systemMetrics={systemMetrics?.system}
-            databaseMetrics={systemMetrics?.database}
-          />
-        </div>
+        {/* System Health Dashboard - Hidden until APIs are ready */}
+        {SHOW_SYSTEM_HEALTH_METRICS && (
+          <div>
+            <SystemHealthDashboard 
+              systemMetrics={systemMetrics?.system}
+              databaseMetrics={systemMetrics?.database}
+            />
+          </div>
+        )}
       </div>
     </aside>
   );
