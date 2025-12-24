@@ -683,6 +683,97 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           </div>
         );
       }
+
+      // v2 format: Handle horizontal_bar_chart with data array and dataKeys
+      if (chartType === 'horizontal_bar_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        // For horizontal bars: yAxisKey is the category (usually 'name'), xAxis is numeric
+        const yAxisKey = 'name'; // Category labels typically use 'name' field
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel(); // Numeric axis label (horizontal)
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel(); // Category axis label (vertical)
+        
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Horizontal Bar Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart 
+                data={rechartsData} 
+                layout="vertical"
+                margin={config.margin || { top: 20, right: 30, left: 150, bottom: 40 }}
+              >
+                {renderGradients()}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={false}
+                  horizontal={config.cartesianGrid?.horizontal !== false}
+                />
+                <XAxis 
+                  type="number"
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  domain={config.xAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return '$' + (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return '$' + (value / 1000).toFixed(0) + 'K';
+                    }
+                    return '$' + value.toFixed(0);
+                  }}
+                />
+                <YAxis 
+                  type="category"
+                  dataKey={yAxisKey}
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  width={140}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any) => formatCurrency(value)}
+                />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use Quinsight PL Figma colors instead of backend colors
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Bar
+                      key={dataKey.key}
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      fill={figmaColor}
+                      stroke={figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 2}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
       
       // v2 format: Handle area_chart with data array and dataKeys
       if (chartType === 'area_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
