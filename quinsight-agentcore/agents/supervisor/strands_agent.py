@@ -77,6 +77,16 @@ import logging
 import time
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
+# Import retry utilities for Lambda invocations
+try:
+    from shared.retry_utils import retry_with_backoff, get_circuit_breaker, CircuitBreakerError
+    from agents.queryexec.config import Config
+    RETRY_UTILS_AVAILABLE = True
+except ImportError:
+    RETRY_UTILS_AVAILABLE = False
+    logger = logging.getLogger(__name__)
+    logger.warning("Retry utilities not available, Lambda invocations will not have retry logic")
+
 # Ensure project root is on PYTHONPATH (Docker/runtime safety)
 for _p in ("/app", "/app/observability"):
     if _p not in sys.path:
@@ -158,14 +168,6 @@ try:
 except ImportError as e:
     logging.warning(f"Failed to import metadata_agent_tool: {e}")
     metadata_agent_tool = None
-
-# Cost Calculator: Calculate LLM costs with session-level accumulation
-try:
-    from shared.cost_calculator import calculate_and_accumulate_session_cost
-    COST_CALCULATOR_AVAILABLE = True
-except ImportError as e:
-    COST_CALCULATOR_AVAILABLE = False
-    logging.warning(f"Cost calculator not available - LLM costs will not be calculated: {e}")
 
 # Get logger for this module (after logging is configured)
 logger = logging.getLogger(__name__)
@@ -273,6 +275,32 @@ def _validate_role_access(user_groups: List[str], requested_role: Optional[str])
 # Lambda client is created on first use to support both local development and Docker deployment
 _lambda_client = None
 
+# Initialize circuit breakers for Lambda invocations and metadata agent
+if RETRY_UTILS_AVAILABLE:
+    _faq_lambda_circuit_breaker = get_circuit_breaker(
+        name="lambda_faq",
+        failure_threshold=Config.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+        timeout=Config.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
+        success_threshold=Config.CIRCUIT_BREAKER_SUCCESS_THRESHOLD
+    )
+    _queryexec_lambda_circuit_breaker = get_circuit_breaker(
+        name="lambda_queryexec",
+        failure_threshold=Config.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+        timeout=Config.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
+        success_threshold=Config.CIRCUIT_BREAKER_SUCCESS_THRESHOLD
+    )
+    _metadata_agent_circuit_breaker = get_circuit_breaker(
+        name="metadata_agent",
+        failure_threshold=Config.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+        timeout=Config.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
+        success_threshold=Config.CIRCUIT_BREAKER_SUCCESS_THRESHOLD
+    )
+    logger.info("Lambda and metadata agent circuit breakers initialized")
+else:
+    _faq_lambda_circuit_breaker = None
+    _queryexec_lambda_circuit_breaker = None
+    _metadata_agent_circuit_breaker = None
+
 def get_lambda_client():
     """
     Get or create AWS Lambda client using lazy initialization pattern.
@@ -291,6 +319,113 @@ def get_lambda_client():
         region = os.environ.get('AWS_REGION', os.environ.get('AWS_DEFAULT_REGION', 'us-west-2'))
         _lambda_client = boto3.client('lambda', region_name=region)
     return _lambda_client
+
+
+def _invoke_lambda_with_retry(function_arn: str, payload: Dict[str, Any], circuit_breaker=None) -> Dict[str, Any]:
+    """
+    Invoke Lambda function with retry logic and circuit breaker protection.
+    
+    Args:
+        function_arn: ARN of the Lambda function to invoke
+        payload: Payload to send to the Lambda function
+        circuit_breaker: Optional circuit breaker instance for protection
+    
+    Returns:
+        Lambda response payload as dictionary
+    
+    Raises:
+        RuntimeError: If Lambda invocation fails after all retries
+        CircuitBreakerError: If circuit breaker is open
+    """
+    if RETRY_UTILS_AVAILABLE:
+        # Use centralized retry configuration
+        @retry_with_backoff(
+            max_retries=Config.MAX_RETRIES,
+            initial_delay=Config.RETRY_DELAY_SECONDS,
+            max_delay=Config.RETRY_MAX_DELAY_SECONDS,
+            backoff_factor=Config.RETRY_BACKOFF_FACTOR,
+            exceptions=(Exception,)  # Retry on all exceptions
+        )
+        def _invoke():
+            if circuit_breaker:
+                # Wrap with circuit breaker
+                return circuit_breaker._call_with_circuit_breaker(_do_invoke)
+            else:
+                return _do_invoke()
+        
+        def _do_invoke():
+            response = get_lambda_client().invoke(
+                FunctionName=function_arn,
+                InvocationType='RequestResponse',
+                Payload=json.dumps(payload)
+            )
+            return response
+        
+        return _invoke()
+    else:
+        # Fallback: no retry, direct invocation
+        response = get_lambda_client().invoke(
+            FunctionName=function_arn,
+            InvocationType='RequestResponse',
+            Payload=json.dumps(payload)
+        )
+        return response
+
+
+def _invoke_metadata_agent_with_retry(question: str, instructions_type: str, parent_span=None) -> str:
+    """
+    Invoke metadata agent with retry logic and circuit breaker protection.
+    
+    Args:
+        question: User's natural language question
+        instructions_type: Type of instructions to load (e.g., role name)
+        parent_span: Optional parent span for tracing
+    
+    Returns:
+        Grounding payload as JSON string
+    
+    Raises:
+        Exception: If metadata agent invocation fails after all retries
+        CircuitBreakerError: If circuit breaker is open
+    """
+    if not metadata_agent_tool:
+        raise RuntimeError("Metadata agent tool is not available")
+    
+    if RETRY_UTILS_AVAILABLE and Config.ENABLE_METADATA_RETRY:
+        # Use centralized retry configuration
+        max_retries = Config.METADATA_MAX_RETRIES
+        
+        @retry_with_backoff(
+            max_retries=max_retries,
+            initial_delay=Config.RETRY_DELAY_SECONDS,
+            max_delay=Config.RETRY_MAX_DELAY_SECONDS,
+            backoff_factor=Config.RETRY_BACKOFF_FACTOR,
+            exceptions=(Exception,)  # Retry on all exceptions
+        )
+        def _invoke():
+            if _metadata_agent_circuit_breaker:
+                # Wrap with circuit breaker
+                return _metadata_agent_circuit_breaker._call_with_circuit_breaker(_do_invoke)
+            else:
+                return _do_invoke()
+        
+        def _do_invoke():
+            logger.info("Invoking metadata agent tool")
+            return metadata_agent_tool(
+                question=question,
+                instructions_type=instructions_type,
+                parent_span=parent_span
+            )
+        
+        return _invoke()
+    else:
+        # Fallback: no retry, direct invocation
+        logger.info("Invoking metadata agent tool (no retry)")
+        return metadata_agent_tool(
+            question=question,
+            instructions_type=instructions_type,
+            parent_span=parent_span
+        )
 
 
 @contextmanager
@@ -612,17 +747,30 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
             payload['user_id'] = user_id
             payload['business_unit'] = business_unit
         
-        # Invoke FAQ Lambda function synchronously
+        # Invoke FAQ Lambda function synchronously with retry logic and circuit breaker
         # RequestResponse invocation type ensures we wait for the Lambda to complete
         # before proceeding. The Lambda handles DynamoDB lookup and Redshift execution.
         lambda_start = time.time()
-        logger.info("[PERF] Invoking FAQ Lambda - question_id=%s", question_id)
-        response = get_lambda_client().invoke(
-            FunctionName=FAQ_LAMBDA_ARN,
-            InvocationType='RequestResponse',  # Synchronous invocation - wait for result
-            Payload=json.dumps(payload)
-        )
-        lambda_duration = time.time() - lambda_start
+        logger.info("[PERF] Invoking FAQ Lambda with retry logic - question_id=%s", question_id)
+        try:
+            response = _invoke_lambda_with_retry(
+                function_arn=FAQ_LAMBDA_ARN,
+                payload=payload,
+                circuit_breaker=_faq_lambda_circuit_breaker
+            )
+            lambda_duration = time.time() - lambda_start
+        except CircuitBreakerError as e:
+            lambda_duration = time.time() - lambda_start
+            logger.error("FAQ Lambda circuit breaker is open: %s", str(e))
+            return {
+                "error": f"FAQ service is temporarily unavailable. Please try again later."
+            }
+        except Exception as e:
+            lambda_duration = time.time() - lambda_start
+            logger.error("FAQ Lambda invocation failed after retries: %s", str(e), exc_info=True)
+            return {
+                "error": f"Failed to invoke FAQ Lambda after retries: {str(e)}"
+            }
         
         # Parse Lambda response payload
         # Lambda responses are returned as bytes in the Payload field
@@ -1411,15 +1559,6 @@ async def handler(payload: Dict[str, Any], context):
                                     result["agent_metrics"] = agent_metrics_collected
                                     # Add combined/accumulated metrics
                                     result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                                    # Calculate and accumulate LLM cost for session
-                                    if COST_CALCULATOR_AVAILABLE:
-                                        llm_cost_info = calculate_and_accumulate_session_cost(
-                                            result["agent_metrics_combined"],
-                                            session_id=session_id
-                                        )
-                                        if llm_cost_info:
-                                            result["llm_cost"] = llm_cost_info["llm_cost"]
-                                            result["session_total"] = llm_cost_info["session_total"]
                                 
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
@@ -1574,27 +1713,42 @@ async def handler(payload: Dict[str, Any], context):
                         # The role value must match the instructions_type partition key in DynamoDB table
                         instructions_type = active_role
                         
-                        # Wrap metadata agent tool call with timing span
+                        # Wrap metadata agent tool call with timing span and retry logic
                         with _child_span(nonfaq_path_span, "Metadata Agent Tool", span_type="tool",
                                          input={"question": question[:100], "instructions_type": instructions_type}) as metadata_tool_span:
-                            # Call metadata agent tool with parent span for nested tracing
-                            grounding_payload_json = metadata_agent_tool(
-                                question,
-                                instructions_type=instructions_type,
-                                parent_span=metadata_tool_span
-                            )
-                            
-                            # Calculate duration after tool call completes
-                            metadata_duration = time.time() - metadata_start
-                            
-                            # Update span with timing information
-                            if metadata_tool_span:
-                                metadata_tool_span.update(
-                                    output={
-                                        "payload_length": len(grounding_payload_json),
-                                        "duration_seconds": metadata_duration
-                                    }
+                            # Call metadata agent tool with retry logic and circuit breaker protection
+                            try:
+                                grounding_payload_json = _invoke_metadata_agent_with_retry(
+                                    question=question,
+                                    instructions_type=instructions_type,
+                                    parent_span=metadata_tool_span
                                 )
+                                
+                                # Calculate duration after tool call completes
+                                metadata_duration = time.time() - metadata_start
+                                
+                                # Update span with timing information
+                                if metadata_tool_span:
+                                    metadata_tool_span.update(
+                                        output={
+                                            "payload_length": len(grounding_payload_json),
+                                            "duration_seconds": metadata_duration
+                                        }
+                                    )
+                            except CircuitBreakerError as e:
+                                # Circuit breaker is open - metadata service temporarily unavailable
+                                metadata_duration = time.time() - metadata_start
+                                logger.error(f"Metadata agent circuit breaker is open: id={request_id}, error={str(e)}")
+                                yield _emit_pipeline_progress("metadata", "error", error="Metadata service is temporarily unavailable. Please try again later.")
+                                result = {
+                                    "type": "final_response",
+                                    "query": None,
+                                    "data": [],
+                                    "grounding_payload": None,
+                                    "error": "Metadata service is temporarily unavailable. Please try again later."
+                                }
+                                yield result
+                                return
                         
                         logger.info(
                             "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
@@ -1632,15 +1786,6 @@ async def handler(payload: Dict[str, Any], context):
                                 result["agent_metrics"] = agent_metrics_collected
                                 # Add combined/accumulated metrics
                                 result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                                # Calculate and accumulate LLM cost for session
-                                if COST_CALCULATOR_AVAILABLE:
-                                    llm_cost_info = calculate_and_accumulate_session_cost(
-                                        result["agent_metrics_combined"],
-                                        session_id=session_id
-                                    )
-                                    if llm_cost_info:
-                                        result["llm_cost"] = llm_cost_info["llm_cost"]
-                                        result["session_total"] = llm_cost_info["session_total"]
                             yield result
                         else:
                             # Stage 3: Metadata - Grounding payload generated successfully
@@ -1756,15 +1901,6 @@ async def handler(payload: Dict[str, Any], context):
                                                 result["agent_metrics"] = agent_metrics_collected
                                                 # Add combined/accumulated metrics
                                                 result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                                                # Calculate and accumulate LLM cost for session
-                                                if COST_CALCULATOR_AVAILABLE:
-                                                    llm_cost_info = calculate_and_accumulate_session_cost(
-                                                        result["agent_metrics_combined"],
-                                                        session_id=session_id
-                                                    )
-                                                    if llm_cost_info:
-                                                        result["llm_cost"] = llm_cost_info["llm_cost"]
-                                                        result["session_total"] = llm_cost_info["session_total"]
                                             yield result
                                         else:
                                             # QueryExec succeeded - extract SQL query and results
@@ -1888,15 +2024,6 @@ async def handler(payload: Dict[str, Any], context):
                                                             result["agent_metrics"] = agent_metrics_collected
                                                             # Add combined/accumulated metrics
                                                             result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                                                            # Calculate and accumulate LLM cost for session
-                                                            if COST_CALCULATOR_AVAILABLE:
-                                                                llm_cost_info = calculate_and_accumulate_session_cost(
-                                                                    result["agent_metrics_combined"],
-                                                                    session_id=session_id
-                                                                )
-                                                                if llm_cost_info:
-                                                                    result["llm_cost"] = llm_cost_info["llm_cost"]
-                                                                    result["session_total"] = llm_cost_info["session_total"]
                                                         yield result
                                                             
                                                     except (json.JSONDecodeError, ValueError, TypeError) as e:
@@ -1943,17 +2070,6 @@ async def handler(payload: Dict[str, Any], context):
                                                 # Include collected metrics even when visualization is skipped
                                                 if agent_metrics_collected:
                                                     result["agent_metrics"] = agent_metrics_collected
-                                                    # Add combined/accumulated metrics
-                                                    result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                                                    # Calculate and accumulate LLM cost for session
-                                                    if COST_CALCULATOR_AVAILABLE:
-                                                        llm_cost_info = calculate_and_accumulate_session_cost(
-                                                            result["agent_metrics_combined"],
-                                                            session_id=session_id
-                                                        )
-                                                        if llm_cost_info:
-                                                            result["llm_cost"] = llm_cost_info["llm_cost"]
-                                                            result["session_total"] = llm_cost_info["session_total"]
                                                 
                                                 yield result
                                     

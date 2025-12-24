@@ -334,7 +334,8 @@ def _extract_tables_from_sql(sql_text: str) -> List[str]:
 async def generate_sql(
     payload: Dict[str, Any], 
     progress: Optional[List[str]] = None, 
-    prompts: Optional[Dict[str, str]] = None
+    prompts: Optional[Dict[str, str]] = None,
+    previous_error: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """
     Generate SQL query from natural language using Claude 3 Sonnet.
@@ -347,6 +348,11 @@ async def generate_sql(
     4. Extracts SQL query from Agent response (handles various response formats)
     5. Cleans SQL output (removes markdown code blocks, extracts tables)
     6. Extracts table names from SQL for audit trail
+    
+    Self-Healing SQL Generation:
+    - If previous_error is provided, includes error feedback in the prompt
+    - Allows the agent to learn from execution failures and regenerate correct SQL
+    - Supports iterative refinement for complex queries
     
     Args:
         payload: Input payload containing:
@@ -363,6 +369,11 @@ async def generate_sql(
         prompts: Optional dictionary containing loaded prompts:
             - generation_system: System prompt template (loaded in tool.py)
             - generation_fewshots: Few-shot examples (loaded in tool.py)
+        
+        previous_error: Optional dictionary containing error feedback from previous attempt:
+            - failed_sql: The SQL query that failed
+            - error_message: The error message from Redshift
+            - attempt_number: Which attempt this is (for logging)
     
     Returns:
         Dictionary containing:
@@ -559,8 +570,39 @@ async def generate_sql(
     
     constraints_section = "   - Only SELECT queries allowed\n   - Only use allowed tables and columns\n   - Use the grounding payload information above to structure the query" if allowed_tables else "   - Only SELECT queries allowed\n   - Generate SQL that answers the user's question accurately\n   - Use the grounding payload information above to structure the query"
     
-    enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
+    # Build error feedback section if this is a retry with error context
+    error_feedback_section = ""
+    if previous_error:
+        failed_sql = previous_error.get("failed_sql", "")
+        error_message = previous_error.get("error_message", "")
+        attempt_number = previous_error.get("attempt_number", 1)
+        
+        error_feedback_section = f"""
+⚠️ PREVIOUS ATTEMPT FAILED (Attempt #{attempt_number}):
+The following SQL query was generated but failed during execution:
 
+Failed SQL:
+{failed_sql}
+
+Error from Redshift:
+{error_message}
+
+Please analyze the error and generate a CORRECTED SQL query that addresses the issue.
+Common issues to check:
+- Column names (verify they exist in the specified tables)
+- Data types (ensure proper casting and comparisons)
+- Syntax errors (missing commas, parentheses, quotes)
+- Aggregation errors (columns must be in GROUP BY or aggregated)
+- Join conditions (verify table relationships and column references)
+
+"""
+        logger.info(
+            "Self-healing SQL generation: attempt #%d with error feedback",
+            attempt_number
+        )
+    
+    enhanced_message = f"""Generate a safe SQL SELECT query for Amazon Redshift.
+{error_feedback_section}
 User Question:
 {user_question}
 
