@@ -55,6 +55,8 @@ api_stack_v2 = QuinstreetAPIStackV2(
     app,
     "QuinstreetAPIV2",
     faq_table_name=runtime_stack_v2.faq_table.table_name,  # Get table name from Runtime stack V2
+    saved_queries_table_name=runtime_stack_v2.saved_queries_table.table_name,  # Get table name from Runtime stack V2
+    recent_queries_table_name=runtime_stack_v2.recent_queries_table.table_name,  # Get table name from Runtime stack V2
     env=env,
     description="Quinstreet Analytics - API Gateway V2 for standalone REST APIs - Model Optimization Testing"
 )

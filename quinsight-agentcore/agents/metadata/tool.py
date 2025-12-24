@@ -780,7 +780,6 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                     agent_metrics.get('tokens', {}).get('output', 0),
                     agent_metrics.get('latency_ms', 0)
                 )
-            
             # Extract response text for token calculation
             response_text = _parse_agent_response(response)
             

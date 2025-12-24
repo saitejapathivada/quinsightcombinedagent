@@ -50,6 +50,62 @@ ORDER BY month ASC
 - Monthly: `DATE_TRUNC('month', ...)`
 - Quarterly: `DATE_TRUNC('quarter', ...)`
 
+**CRITICAL: Time-Based Queries MUST Return Drill-Down Data**
+
+When users ask for metrics over a time period (e.g., "revenue past 12 weeks", "revenue last 3 months"), you MUST return detailed time-series data, NOT consolidated totals.
+
+**Rules:**
+- **ALWAYS** include date grouping in SELECT and GROUP BY for time-based queries
+- **NEVER** return a single aggregated value when user asks for a time period
+- Use appropriate granularity based on the time period:
+  - Weeks: `DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))`
+  - Months: `DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))`
+  - Quarters: `DATE_TRUNC('quarter', COALESCE(be_conversion_created_date, traffic_day))`
+
+**Examples:**
+
+**WRONG (Single Total):**
+```sql
+-- User asks: "revenue past 12 weeks"
+SELECT SUM(COALESCE(revenue, 0)) AS revenue 
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+-- Returns: Single row with total revenue
+```
+
+**CORRECT (Weekly Drill-Down):**
+```sql
+-- User asks: "revenue past 12 weeks"
+SELECT 
+    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week,
+    SUM(COALESCE(revenue, 0)) AS revenue
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+GROUP BY DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))
+ORDER BY week ASC
+-- Returns: 12 rows, one per week
+```
+
+**CORRECT (Monthly Drill-Down):**
+```sql
+-- User asks: "revenue last 12 months"
+SELECT 
+    DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
+    SUM(COALESCE(revenue, 0)) AS revenue
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -12, CURRENT_DATE)
+GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
+ORDER BY month ASC
+-- Returns: 12 rows, one per month
+```
+
+**Decision Logic:**
+- If user asks for "past N weeks" → Use `DATE_TRUNC('week', ...)` grouping
+- If user asks for "last N months" → Use `DATE_TRUNC('month', ...)` grouping
+- If user asks for "past N quarters" → Use `DATE_TRUNC('quarter', ...)` grouping
+- If user asks for "this year" → Use `DATE_TRUNC('month', ...)` or `DATE_TRUNC('quarter', ...)` grouping
+- Only return single totals when user explicitly asks for "total" or "sum" without time context
+
 ### **2. NULL Handling (MANDATORY)**
 
 **Aggregations:**
@@ -91,7 +147,7 @@ SUM(revenue) / SUM(inquiries)  -- WRONG
 **Pattern:**
 ```sql
 SELECT 
-    [Date field with DATE_TRUNC if grouping],
+    [Date field with DATE_TRUNC if grouping],  -- REQUIRED for time-based queries
     [Grouping columns],
     [Aggregations with COALESCE],
     [Formulas from grounding payload]
@@ -102,6 +158,7 @@ SELECT
 - Include both date columns in FROM if table has them
 - Use COALESCE for all aggregations
 - Use NULLIF for all divisions
+- **CRITICAL**: For time-based queries, ALWAYS include date grouping in SELECT (e.g., `DATE_TRUNC('week', ...)`)
 
 ### **2. FROM Clause**
 
@@ -139,6 +196,7 @@ GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
 - Include all non-aggregated columns
 - Prefer numeric GROUP BY (e.g., `GROUP BY 1`) for cleaner SQL
 - Use DATE_TRUNC for date grouping
+- **CRITICAL**: For time-based queries, ALWAYS include date grouping in GROUP BY to return drill-down data
 
 ### **5. HAVING Clause**
 
@@ -279,6 +337,7 @@ This query will return...
 - [ ] **Date handling**: ALWAYS uses `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations
 - [ ] **Both date columns included** in FROM clause if table contains them
 - [ ] **Never uses individual date columns directly** - always COALESCE
+- [ ] **Time-based queries**: If user asks for metrics over a time period, query MUST include date grouping (DATE_TRUNC) in SELECT and GROUP BY to return drill-down data, NOT a single total
 - [ ] Schema prefix included: `quinsight.` for all table names
 - [ ] No measures in WHERE clause
 - [ ] Proper GROUP BY for all non-aggregated columns
@@ -327,6 +386,28 @@ WHERE date >= DATEADD(month, -3, CURRENT_DATE)  -- CORRECT
 ```sql
 SELECT ... LIMIT 5000  -- WRONG (unless Top N query)
 SELECT ...  -- CORRECT (no LIMIT for general queries)
+```
+
+**Returning single totals for time-based queries (WRONG):**
+```sql
+-- User asks: "revenue past 12 weeks"
+SELECT SUM(COALESCE(revenue, 0)) AS revenue 
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+-- WRONG: Returns single row with total
+```
+
+**CORRECT (Time-series drill-down):**
+```sql
+-- User asks: "revenue past 12 weeks"
+SELECT 
+    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week,
+    SUM(COALESCE(revenue, 0)) AS revenue
+FROM quinsight.bt_pl_summary_13mo_ctas 
+WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
+GROUP BY DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day))
+ORDER BY week ASC
+-- CORRECT: Returns 12 rows, one per week
 ```
 
 **Measures in WHERE clause (WRONG):**

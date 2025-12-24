@@ -91,6 +91,7 @@ class AgentCoreRuntimeStackV2(Stack):
         redshift_config = config.get("redshift", {})
         vpc_config = config.get("vpc", {})
         azure_ad_config = config.get("azure_ad", {})
+        role_mappings_config = config.get("role_mappings", {}) or {}
         langfuse_config = config.get("langfuse", {})
         models_config = config.get("models", {})  # Model IDs from config file (for priority combinations)
         
@@ -350,6 +351,47 @@ def handler(event, context):
         )
 
         # ========================================
+        # DynamoDB Table for Saved Queries (V2)
+        # ========================================
+        self.saved_queries_table = dynamodb.Table(
+            self,
+            "SavedQueriesTable",
+            table_name="quinstreet_saved_queries_V2",
+            partition_key=dynamodb.Attribute(
+                name="user_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="question_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+            point_in_time_recovery=True,
+        )
+
+        # ========================================
+        # DynamoDB Table for Recent Queries (V2)
+        # ========================================
+        self.recent_queries_table = dynamodb.Table(
+            self,
+            "RecentQueriesTable",
+            table_name="quinstreet_recent_queries_V2",
+            partition_key=dynamodb.Attribute(
+                name="user_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="timestamp",
+                type=dynamodb.AttributeType.NUMBER
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+            point_in_time_recovery=True,
+            time_to_live_attribute="ttl",
+        )
+
+        # ========================================
         # VPC Configuration for Redshift Access
         # ========================================
         vpc_id = vpc_config.get("vpc_id")
@@ -434,6 +476,7 @@ def handler(event, context):
             memory_size=512,
             environment={
                 "DYNAMODB_TABLE": self.faq_table.table_name,
+                "SAVED_QUERIES_TABLE_NAME": self.saved_queries_table.table_name,
                 "REDSHIFT_HOST": redshift_config.get("host", ""),
                 "REDSHIFT_PORT": str(redshift_config.get("port", 5439)),
                 "REDSHIFT_USER": redshift_config.get("user", ""),
@@ -498,6 +541,7 @@ def handler(event, context):
         )
 
         self.faq_table.grant_read_data(faq_lambda)
+        self.saved_queries_table.grant_read_data(faq_lambda)
         
         faq_lambda.add_to_role_policy(
             iam.PolicyStatement(
@@ -689,8 +733,8 @@ def handler(event, context):
                         # Inference profile ARN format (needed for Nova and Llama models)
                         model_arns.append(f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
                         # Account-specific inference profile (only for primary region to save space)
-                        if region == self.region:
-                            model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
+                    if region == self.region:
+                        model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
         
         # Also include models from model_config.py if available (for backward compatibility)
         # Only add for primary region to avoid policy size issues
@@ -811,6 +855,17 @@ def handler(event, context):
                 network_mode='PUBLIC'
             ),
             "protocol_configuration": 'HTTP',
+            # Configure header forwarding to handler (now available in CDK 2.232.2+)
+            # Standard headers (X-Amzn-Bedrock-AgentCore-Runtime-Session-Id, X-Amzn-Trace-Id) are
+            # automatically forwarded by Bedrock AgentCore Runtime - no need to add them to allowlist.
+            # Only custom headers that match the pattern X-Amzn-Bedrock-AgentCore-Runtime-Custom-* need to be allowlisted.
+            "request_header_configuration": bedrockagentcore.CfnRuntime.RequestHeaderConfigurationProperty(
+                request_header_allowlist=[
+                    "Authorization",  # JWT token (used by authorizer, also available in handler)
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",  # Custom user ID
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",  # Custom role
+                ]
+            ),
         }
         
         if azure_ad_enabled and azure_discovery_url and azure_client_id:
@@ -897,6 +952,12 @@ def handler(event, context):
             # Legacy compatibility
             "CLAUDE_MODEL_ID": visualization_model,
             "BEDROCK_MODEL_ID": sql_generation_model,
+            # Runtime auth/RBAC configuration (used inside Supervisor runtime container)
+            "AZURE_DISCOVERY_URL": azure_discovery_url or "",
+            "AZURE_ALLOWED_AUDIENCES": json.dumps([azure_client_id, azure_api_audience])
+            if (azure_client_id and azure_api_audience)
+            else "[]",
+            "ROLE_MAPPINGS_JSON": json.dumps(role_mappings_config),
         }
         
         runtime_props["description"] = "Supervisor Agent Runtime V2 for Quinstreet data analytics (model optimization testing)"
@@ -945,6 +1006,28 @@ def handler(event, context):
             description="DynamoDB table for metadata instructions (V2)",
             export_name="MetadataInstructionsTableNameV2",
         )
+
+        CfnOutput(
+            self,
+            "SavedQueriesTableName",
+            value=self.saved_queries_table.table_name,
+            description="DynamoDB table for saved queries (V2)",
+            export_name="SavedQueriesTableNameV2",
+        )
+
+        CfnOutput(
+            self,
+            "RecentQueriesTableName",
+            value=self.recent_queries_table.table_name,
+            description="DynamoDB table for recent queries (V2)",
+            export_name="RecentQueriesTableNameV2",
+        )
+
+        # NOTE:
+        # Do NOT manually define "ExportsOutputRef..." outputs.
+        # CDK auto-generates those outputs when another stack (e.g., QuinstreetAPIV2)
+        # references values from this stack. Manually adding them causes duplicate
+        # output IDs during synth ("section 'Outputs' already contains ...").
 
         CfnOutput(
             self,

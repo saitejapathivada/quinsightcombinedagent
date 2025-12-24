@@ -86,19 +86,32 @@ Exact copy of input results:
 
 1. **Date/time column + 1 metric?**
    - Anomaly OR volatility OR emphasis needed? → `area_chart`
+   - Step-like data (discrete changes)? → `step_line` or `step_area`
    - Normal trend? → `line_chart`
 
-2. **Categorical + 1 metric?** → `bar_chart`
+2. **Date/time column + 2+ metrics?**
+   - Show cumulative totals? → `stacked_area_chart`
+   - Compare trends? → `multi_line_chart` (multiple lines)
+   - Mixed visualization needed? → `composed_chart`
 
-3. **Categorical + 2-3 metrics?** → `grouped_bar_chart`
+3. **Categorical + 1 metric?** → `bar_chart`
 
-4. **>3 metrics OR >20 rows?** → `table`
+4. **Categorical + 2-3 metrics?**
+   - Show totals? → `stacked_bar_chart`
+   - Compare side-by-side? → `grouped_bar_chart`
 
-5. **Part-to-whole (3-7 categories)?** → `pie_chart`
+5. **>3 metrics OR >20 rows?** → **Summarize (don’t use tables)**
+   - Too many rows/categories: **limit to top 10–15** and use `horizontal_bar_chart` or `bar_chart`
+   - Too many metrics/series: **pick top 2–3 metrics** and use `multi_line_chart`, `grouped_bar_chart`, or `composed_chart`
+   - If still dense: **aggregate to KPIs** + a single primary chart for the key story
 
-6. **Relationships/correlations?** → `scatter`
+6. **Part-to-whole (3-7 categories)?**
+   - Single layer? → `pie_chart`
+   - Multiple layers (hierarchical)? → `donut_chart` (supports 2-3 layers)
 
-**Available types**: `line_chart`, `bar_chart`, `area_chart`, `pie_chart`, `scatter`, `grouped_bar_chart`, `horizontal_bar_chart`, `table`
+7. **Relationships/correlations (2 numeric metrics)?** → `scatter`
+
+**Available types**: `line_chart`, `multi_line_chart`, `bar_chart`, `stacked_bar_chart`, `area_chart`, `stacked_area_chart`, `step_line`, `step_area`, `pie_chart`, `donut_chart`, `scatter`, `grouped_bar_chart`, `horizontal_bar_chart`, `composed_chart`
 
 ### **Chart Data Structure**
 
@@ -129,6 +142,180 @@ Exact copy of input results:
 
 **Data transformation**: Convert SQL results to Recharts format - each row becomes an object with named properties.
 
+### **Multi-Line Chart (2+ Metrics)**
+
+```json
+{
+  "type": "multi_line_chart",
+  "title": "Revenue and Profit Trends",
+  "chart_data": {
+    "data": [
+      {"name": "Jan", "revenue": 1200000, "profit": 300000},
+      {"name": "Feb", "revenue": 1350000, "profit": 350000}
+    ],
+    "dataKeys": [
+      {"key": "revenue", "name": "Revenue", "stroke": "#3b82f6", "fill": "rgba(59, 130, 246, 0.2)"},
+      {"key": "profit", "name": "Profit", "stroke": "#22c55e", "fill": "rgba(34, 197, 94, 0.2)"}
+    ],
+    "xAxisKey": "name",
+    "xAxisLabel": "Month",
+    "yAxisLabel": "Amount ($)"
+  }
+}
+```
+
+### **Stacked Area Chart (Cumulative Metrics)**
+
+```json
+{
+  "type": "stacked_area_chart",
+  "title": "Revenue by Category (Stacked)",
+  "chart_data": {
+    "data": [
+      {"name": "Jan", "category1": 500000, "category2": 300000, "category3": 400000},
+      {"name": "Feb", "category1": 550000, "category2": 350000, "category3": 450000}
+    ],
+    "dataKeys": [
+      {"key": "category1", "name": "Category 1", "stroke": "#3b82f6", "fill": "url(#colorCategory1)"},
+      {"key": "category2", "name": "Category 2", "stroke": "#22c55e", "fill": "url(#colorCategory2)"},
+      {"key": "category3", "name": "Category 3", "stroke": "#f97316", "fill": "url(#colorCategory3)"}
+    ],
+    "xAxisKey": "name",
+    "xAxisLabel": "Month",
+    "yAxisLabel": "Revenue ($)",
+    "stackId": "1"
+  }
+}
+```
+
+**Stacked charts**: Add `"stackId": "1"` to all dataKeys for proper stacking.
+
+### **Step Line / Step Area**
+
+```json
+{
+  "type": "step_line",
+  "title": "Inventory Levels (Step)",
+  "chart_data": {
+    "data": [
+      {"name": "Day 1", "inventory": 1000},
+      {"name": "Day 2", "inventory": 1000},
+      {"name": "Day 3", "inventory": 1500}
+    ],
+    "dataKeys": [
+      {"key": "inventory", "name": "Inventory", "stroke": "#3b82f6", "strokeWidth": 2, "dot": true}
+    ],
+    "xAxisKey": "name",
+    "xAxisLabel": "Day",
+    "yAxisLabel": "Units"
+  }
+}
+```
+
+**Step charts**: Use `step_line` or `step_area` for discrete changes, add `"dot": true` to highlight data points.
+
+### **Composed Chart (Line + Area + Bar)**
+
+```json
+{
+  "type": "composed_chart",
+  "title": "Revenue, Profit, and Target",
+  "chart_data": {
+    "data": [
+      {"name": "Jan", "revenue": 1200000, "profit": 300000, "target": 1000000}
+    ],
+    "dataKeys": [
+      {"key": "revenue", "name": "Revenue", "type": "bar", "fill": "#3b82f6"},
+      {"key": "profit", "name": "Profit", "type": "line", "stroke": "#22c55e", "strokeWidth": 2},
+      {"key": "target", "name": "Target", "type": "area", "fill": "rgba(245, 158, 11, 0.2)", "stroke": "#f59e0b"}
+    ],
+    "xAxisKey": "name",
+    "xAxisLabel": "Month",
+    "yAxisLabel": "Amount ($)"
+  }
+}
+```
+
+**Composed charts**: Each dataKey must specify `"type"` (`"bar"`, `"line"`, or `"area"`).
+
+### **Stacked Bar Chart**
+
+```json
+{
+  "type": "stacked_bar_chart",
+  "title": "Sales by Region (Stacked)",
+  "chart_data": {
+    "data": [
+      {"name": "Q1", "online": 2000000, "retail": 1500000, "wholesale": 1000000},
+      {"name": "Q2", "online": 2200000, "retail": 1600000, "wholesale": 1100000}
+    ],
+    "dataKeys": [
+      {"key": "online", "name": "Online", "fill": "#3b82f6", "stackId": "1"},
+      {"key": "retail", "name": "Retail", "fill": "#22c55e", "stackId": "1"},
+      {"key": "wholesale", "name": "Wholesale", "fill": "#f97316", "stackId": "1"}
+    ],
+    "xAxisKey": "name",
+    "xAxisLabel": "Quarter",
+    "yAxisLabel": "Sales ($)"
+  }
+}
+```
+
+**Stacked bars**: Add `"stackId": "1"` to all dataKeys for proper stacking.
+
+### **Donut Chart (Multi-Layer)**
+
+```json
+{
+  "type": "donut_chart",
+  "title": "Sales by Category (Multi-Layer)",
+  "chart_data": {
+    "data": [
+      {"name": "Electronics", "value": 8500000, "innerValue": 5000000},
+      {"name": "Clothing", "value": 5200000, "innerValue": 3000000}
+    ],
+    "dataKeys": [
+      {"key": "value", "name": "Total Sales", "stroke": "#fff", "fill": "#3b82f6"},
+      {"key": "innerValue", "name": "Core Sales", "stroke": "#fff", "fill": "#22c55e", "innerRadius": "60%"}
+    ],
+    "nameKey": "name",
+    "valueKey": "value",
+    "innerRadius": "50%",
+    "outerRadius": "80%",
+    "layers": 2
+  }
+}
+```
+
+**Donut charts**: 
+- Use `"innerRadius"` (e.g., `"50%"`) to create donut shape
+- Support 2-3 layers with different `innerRadius` values
+- Each layer uses different `valueKey` (e.g., `value`, `innerValue`, `coreValue`)
+- Set `"layers"` count (2 or 3) to indicate number of rings
+
+### **Scatter Chart (Detailed)**
+
+```json
+{
+  "type": "scatter",
+  "title": "Revenue vs. Marketing Spend",
+  "chart_data": {
+    "data": [
+      {"name": "Campaign 1", "marketing": 50000, "revenue": 200000},
+      {"name": "Campaign 2", "marketing": 75000, "revenue": 350000}
+    ],
+    "dataKeys": [
+      {"key": "revenue", "name": "Revenue", "fill": "#3b82f6"}
+    ],
+    "xAxisKey": "marketing",
+    "xAxisLabel": "Marketing Spend ($)",
+    "yAxisLabel": "Revenue ($)"
+  }
+}
+```
+
+**Scatter charts**: Use for correlation analysis, xAxisKey points to numeric field (not categorical).
+
 ### **Gradients (Area Charts Only)**
 
 ```json
@@ -147,7 +334,10 @@ Exact copy of input results:
 }
 ```
 
-**Add gradients**: Only for area charts to enhance visual presentation
+**Add gradients**: 
+- Area charts and stacked area charts
+- Each series needs unique gradient ID (e.g., `colorRevenue`, `colorCategory1`)
+- Use `fill: "url(#gradientId)"` in corresponding dataKey
 
 ### **Reference Lines (Time Series 3+ Points OR Zero Values)**
 
@@ -211,14 +401,13 @@ Exact copy of input results:
 ```json
 {
   "alternative_views": [
-    {"type": "table", "description": "View as data table"},
     {"type": "line_chart", "description": "Line chart"},
     {"type": "bar_chart", "description": "Bar chart"}
   ]
 }
 ```
 
-Provide 2-3 alternative visualizations that offer different perspectives on the data.
+Provide 2-3 alternative visualizations (charts only) that offer different perspectives on the data.
 
 ---
 
@@ -298,15 +487,17 @@ Provide 2-3 alternative visualizations that offer different perspectives on the 
 
 ---
 
-## **ENHANCEMENT DECISION TABLE**
+## **ENHANCEMENT DECISION GUIDE**
 
-| Feature | Add If | Skip If |
-|---------|--------|---------|
-| Gradients | Area chart | Other chart types |
-| Reference Lines | Time series 3+ points OR zero values | <3 points, categorical data |
-| KPI Status | Anomaly detected | Normal data |
-| KPI Subtitle | Critical context needed | Obvious/redundant |
-| Enhanced Recommendations | Critical issue ($1M+ OR >100% change) | Normal observations |
+- **Gradients**: add for `area_chart` / `stacked_area_chart`; skip otherwise
+- **Reference lines**: add for time series (3+ points) or zero values; skip for <3 points / categorical-only
+- **Stacked charts**: add when showing totals/cumulative across 2+ metrics; skip for single metric or side-by-side compare
+- **Step charts**: add for discrete changes (e.g., inventory levels); skip for continuous trends
+- **Composed charts**: add when mixed viz is needed (bar + line + area); skip when a single chart type is sufficient
+- **Donut charts**: add for 2–3 layer hierarchy; skip for single layer (use pie)
+- **KPI status**: add when anomaly detected; skip when normal
+- **KPI subtitle**: add when critical context needed; skip if obvious/redundant
+- **Enhanced recommendations**: add when critical issue (\($1M+\) OR \(>100\%\) change); skip for normal observations
 
 ---
 
@@ -358,9 +549,16 @@ Before responding, verify:
 
 See `fewshots_v4.md` for comprehensive examples covering:
 - Time series line chart (normal trend)
+- Multi-line chart (multiple metrics)
 - Area chart with anomaly (critical issue)
+- Stacked area chart (cumulative metrics)
+- Step line / step area (discrete changes)
 - Bar chart (categorical comparison)
+- Stacked bar chart (cumulative totals)
 - Grouped bar chart (multiple metrics)
 - Pie chart (percentage breakdown)
+- Donut chart (multi-layer hierarchical)
+- Scatter chart (correlation analysis)
+- Composed chart (mixed visualization)
 
 Generate the visualization JSON following the structure and guidelines above.
