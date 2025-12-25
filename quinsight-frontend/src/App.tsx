@@ -40,6 +40,7 @@ import {
   type SavedQuery,
 } from "./services/api";
 import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
+import { saveRecentQuery, getRecentQueries, clearRecentQueries, type RecentQuery } from "./utils/recentQueries";
 // import logoImage from 'figma:asset/e8407959466fc3dfc24991fc33f93d75f5149e73.png';
 // TODO: Replace with actual logo image
 const logoImage = '/vite.svg'; // Placeholder - replace with your logo
@@ -104,6 +105,7 @@ export default function App() {
   const [sessionLogs, setSessionLogs] = useState<LogEntry[]>([]);
   const [_isLoading, setIsLoading] = useState(false);
   const [_questionsAsked, setQuestionsAsked] = useState(0);
+  const [isViewingRecentQuery, setIsViewingRecentQuery] = useState(false);
 
   // Initialize Azure AD and check authentication on mount
   useEffect(() => {
@@ -231,6 +233,10 @@ export default function App() {
     };
 
     initializeAuth();
+    
+    // Load recent queries from sessionStorage on mount
+    const stored = getRecentQueries();
+    setRecentQueries(stored);
   }, []);
 
   // Handle login - redirects to Azure AD
@@ -290,6 +296,10 @@ export default function App() {
       sessionStorage.removeItem('quinsight-session-id');
       setSessionId(null);
       
+      // Clear recent queries
+      clearRecentQueries();
+      setRecentQueries([]);
+      
       await azureLogout();
       // azureLogout will redirect, but clear local state just in case
       setIsAuthenticated(false);
@@ -304,6 +314,11 @@ export default function App() {
       // Clear session ID from sessionStorage
       sessionStorage.removeItem('quinsight-session-id');
       setSessionId(null);
+      
+      // Clear recent queries
+      clearRecentQueries();
+      setRecentQueries([]);
+      
       setIsAuthenticated(false);
       setUserInfo(null);
       localStorage.removeItem('isAuthenticated');
@@ -313,10 +328,12 @@ export default function App() {
   // Query result data from API
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   
+  // Recent queries state (stored in sessionStorage, not from backend)
+  const [recentQueries, setRecentQueries] = useState<RecentQuery[]>([]);
+  
   // Use custom hook for data fetching (only fetches when authenticated)
   const {
     faqQueries,
-    recentQueries,
     savedQueries: appDataSavedQueries,
     infrastructureSpend,
     systemMetrics,
@@ -460,6 +477,7 @@ export default function App() {
   const resetDashboard = () => {
     setViewMode('dashboard');
     setAppState('empty');
+    setIsViewingRecentQuery(false); // Reset flag
     setQueryResult(null);
     setQuery('');
     setCurrentQuery('');
@@ -1023,6 +1041,12 @@ export default function App() {
         setApiError(null);
         setIsAnimating(false);
         setAppState('results');
+        
+        // Save to recent queries after successful completion
+        saveRecentQuery(queryText, response, sessionLogs, steps);
+        // Refresh recent queries state
+        setRecentQueries(getRecentQueries());
+        
         // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
         throw new Error(response.error || 'Failed to execute query');
@@ -1130,6 +1154,7 @@ export default function App() {
     // Dashboard mode handling
     // Execute FAQ query using the ID-based endpoint
     // Clear old results immediately when new query starts
+    setIsViewingRecentQuery(false); // Reset flag - we're executing a new query
     setQueryResult(null);
     setSessionLogs([]); // Clear previous session logs
     clearAllTimers();
@@ -1175,6 +1200,12 @@ export default function App() {
         setApiError(null);
         setIsAnimating(false);
         setAppState('results');
+        
+        // Save to recent queries after successful completion
+        saveRecentQuery(questionText, response, sessionLogs, steps);
+        // Refresh recent queries state
+        setRecentQueries(getRecentQueries());
+        
         // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
         throw new Error(response.error || 'Failed to execute FAQ query');
@@ -1188,6 +1219,25 @@ export default function App() {
       setAppState('empty');
       clearAllTimers();
     }
+  };
+
+  const handleRecentQueryClick = async (recentQuery: RecentQuery) => {
+    // Mark that we're viewing a recent query (not executing new one)
+    setIsViewingRecentQuery(true);
+    
+    // Set app state directly to results (no pipeline animation needed)
+    setAppState('results');
+    setIsAnimating(false);
+    setCurrentQuery(recentQuery.questionText);
+    setQuery('');
+    setApiError(null);
+    
+    // Restore query result immediately (don't restore logs or steps - we hide those panels)
+    setQueryResult(recentQuery.queryResult);
+    setSessionLogs([]); // Clear logs - don't show AI Assistant Session
+    resetSteps(); // Reset steps - don't show pipeline
+    
+    setSessionKey(prev => prev + 1);
   };
 
   const handleFaqConversationComplete = async (questionId: string, questionText: string) => {
@@ -1558,6 +1608,7 @@ export default function App() {
             faqQueries={faqQueries}
             recentQueries={recentQueries}
             systemMetrics={systemMetrics}
+            onRecentQueryClick={handleRecentQueryClick}
           />
         </div>
       </div>
@@ -1758,6 +1809,7 @@ export default function App() {
             faqQueries={faqQueries}
             recentQueries={recentQueries}
             systemMetrics={systemMetrics}
+            onRecentQueryClick={handleRecentQueryClick}
           />
           </div>
         </div>
@@ -1840,10 +1892,10 @@ export default function App() {
 
             <div className="flex-1 overflow-y-auto relative z-10 scroll-thin">
               <div className="max-w-6xl mx-auto p-6 space-y-6">
-                {/* Show pipeline as soon as query starts (tracing state shows all grey) */}
+                {/* Show pipeline as soon as query starts (tracing state shows all grey) - hide when viewing recent query */}
                 <ExecutionStepper
                   steps={steps}
-                  isVisible={appState === 'tracing' || appState === 'running' || appState === 'results'}
+                  isVisible={(appState === 'tracing' || appState === 'running' || appState === 'results') && !isViewingRecentQuery}
                   isCompleted={appState === 'results'}
                 />
 
@@ -1956,16 +2008,18 @@ export default function App() {
         {/* Right Sidebar with Collapse Functionality */}
         <div className={`transition-all duration-300 ease-in-out ${isRightSidebarCollapsed ? 'w-0' : 'w-80'} flex-shrink-0`}>
           <div className={`${isRightSidebarCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'} transition-opacity duration-300 bg-sidebar border-l border-sidebar-border flex flex-col h-full relative z-10`}>
-            <div className="p-4 border-b border-sidebar-border">
-              <SessionTracing
-                key={sessionKey}
-                isVisible={appState !== 'empty'}
-                query={currentQuery}
-                onLogsComplete={handleLogsComplete}
-                shouldStop={!isAnimating && appState === 'results'}
-                logs={sessionLogs}
-              />
-            </div>
+            {!isViewingRecentQuery && (
+              <div className="p-4 border-b border-sidebar-border">
+                <SessionTracing
+                  key={sessionKey}
+                  isVisible={appState !== 'empty'}
+                  query={currentQuery}
+                  onLogsComplete={handleLogsComplete}
+                  shouldStop={!isAnimating && appState === 'results'}
+                  logs={sessionLogs}
+                />
+              </div>
+            )}
             
             <div className="flex-1 overflow-y-auto scroll-thin">
               <RightRail 

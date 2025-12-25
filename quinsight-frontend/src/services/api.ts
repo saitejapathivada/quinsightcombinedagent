@@ -1696,31 +1696,6 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
   }
 }
 
-/**
- * Get recent queries
- * GET /api/queries/recent
- */
-export async function getRecentQueries(): Promise<string[]> {
-  try {
-    const headers = await getAuthHeaders();
-    const response = await fetch(`${API_BASE_URL}/queries/recent`, {
-      method: 'GET',
-      headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return data.queries || [];
-  } catch (error) {
-    console.error('Error getting recent queries:', error);
-    // Return empty array on error to allow app to continue
-    return [];
-  }
-}
 
 /**
  * Get infrastructure spend data
