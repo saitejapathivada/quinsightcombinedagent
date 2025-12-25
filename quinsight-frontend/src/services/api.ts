@@ -1093,6 +1093,7 @@ export interface SavedQuery {
   id: string;
   question_text: string;
   sql_query?: string;
+  created_at?: string; // ISO 8601 date string (e.g., "2025-12-25T00:48:54.080848+00:00")
 }
 
 /**
@@ -1159,13 +1160,23 @@ export async function getSavedQueries(): Promise<SavedQuery[]> {
     }
     
     // Map to SavedQuery objects, ensuring we have an ID
-    return queriesArray
+    const savedQueries = queriesArray
       .filter((item: any) => item && (item.question_text || item.question))
       .map((item: any, index: number) => ({
         id: item.id || `saved-${index}`, // Use provided ID or generate one
         question_text: item.question_text || item.question || '',
         sql_query: item.sql_query || item.sqlQuery || undefined,
+        created_at: item.created_at || undefined,
       }));
+    
+    // Sort by created_at (newest first) - queries without created_at go to the end
+    return savedQueries.sort((a, b) => {
+      if (!a.created_at && !b.created_at) return 0;
+      if (!a.created_at) return 1; // a goes to end
+      if (!b.created_at) return -1; // b goes to end
+      // Both have created_at, sort descending (newest first)
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
   } catch (error) {
     console.error('Error getting saved queries:', error);
     // Return empty array on error to allow app to continue
