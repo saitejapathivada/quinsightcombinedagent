@@ -991,6 +991,7 @@ export default function App() {
     }
 
     // Clear old results immediately when new query starts
+    setIsViewingRecentQuery(false); // Reset flag - we're executing a new query
     setQueryResult(null);
     setSessionLogs([]); // Clear previous session logs
     clearAllTimers();
