@@ -32,6 +32,7 @@ import {
   createSession, 
   saveQuery as apiSaveQuery,
   getSavedQueries,
+  deleteSavedQuery,
   executeFaqById,
   generateSessionId,
   type QueryResponse,
@@ -1421,6 +1422,32 @@ export default function App() {
     }
   };
 
+  const handleDeleteSavedQuery = async (queryId: string) => {
+    try {
+      // Optimistic update: Remove from local state immediately
+      setSavedQueries(prev => prev.filter(q => q.id !== queryId));
+      
+      // Delete from backend
+      await deleteSavedQuery(queryId);
+      
+      // Refresh saved queries from backend to ensure sync
+      const saved = await getSavedQueries();
+      setSavedQueries(saved);
+      
+      console.log('Successfully deleted saved query:', queryId);
+    } catch (error) {
+      console.error('Failed to delete saved query:', error);
+      // On error, refresh from backend to revert optimistic update
+      try {
+        const saved = await getSavedQueries();
+        setSavedQueries(saved);
+      } catch (refreshError) {
+        console.error('Failed to refresh saved queries after delete error:', refreshError);
+      }
+      // Optionally, show an error message to the user
+    }
+  };
+
   // Load saved queries from API on mount
   // Saved queries are now loaded via useAppData hook (only when authenticated)
   // This is handled in the useAppData hook above
@@ -1610,6 +1637,7 @@ export default function App() {
             recentQueries={recentQueries}
             systemMetrics={systemMetrics}
             onRecentQueryClick={handleRecentQueryClick}
+            onDeleteSavedQuery={handleDeleteSavedQuery}
           />
         </div>
       </div>
@@ -1811,6 +1839,7 @@ export default function App() {
             recentQueries={recentQueries}
             systemMetrics={systemMetrics}
             onRecentQueryClick={handleRecentQueryClick}
+            onDeleteSavedQuery={handleDeleteSavedQuery}
           />
           </div>
         </div>

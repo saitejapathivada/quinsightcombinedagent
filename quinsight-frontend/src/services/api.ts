@@ -1097,6 +1097,55 @@ export interface SavedQuery {
 }
 
 /**
+ * Delete a saved query
+ * DELETE /saved-queries/{id}?activeRole={role}
+ */
+export async function deleteSavedQuery(queryId: string): Promise<{ success: boolean }> {
+  try {
+    const headers = await getAuthHeaders();
+    
+    // Get active role name for query parameter
+    const { getSelectedRole } = await import('./auth');
+    const selectedRole = getSelectedRole();
+    const roleName = selectedRole?.name || '';
+    
+    if (!roleName) {
+      throw new Error('Active role is required to delete query');
+    }
+    
+    // URL encode the role name for query parameter
+    const encodedRole = encodeURIComponent(roleName);
+    
+    // Extract the ID without the "saved_" prefix if present (backend might expect just the UUID)
+    // But let's send it as-is first, user can adjust based on their API
+    const url = `${API_BASE_URL}/saved-queries/${queryId}?activeRole=${encodedRole}`;
+    console.log('Deleting saved query:', { url, queryId, roleName, encodedRole });
+    
+    const response = await fetch(url, {
+      method: 'DELETE',
+      headers,
+      signal: AbortSignal.timeout(API_TIMEOUT),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => 'Unable to read error response');
+      console.error('Error deleting saved query:', {
+        status: response.status,
+        statusText: response.statusText,
+        errorBody: errorText,
+      });
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+
+    console.log('Successfully deleted saved query:', queryId);
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting saved query:', error);
+    throw error;
+  }
+}
+
+/**
  * Get saved queries
  * GET /saved-queries?activeRole={role}
  */
