@@ -1,6 +1,8 @@
 import { Card } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Separator } from "./ui/separator";
+// Database import kept for future use when Redshift cost is enabled
+// @ts-ignore - intentionally keeping unused imports for future use
 import { DollarSign, MessageSquare, Zap, Database, Server, Clock, TrendingUp, Calendar } from "lucide-react";
 
 import { SessionMetrics, InfrastructureSpend } from "../services/api";
@@ -88,7 +90,8 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
                     </div>
                     <span className="text-xs font-medium text-orange-100">{formatCurrency(sessionStats.cost.bedrock)}</span>
                   </div>
-                  <div className="flex items-center justify-between">
+                  {/* Hidden cost items - can be enabled when APIs are ready */}
+                  {/* <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Zap className="w-3 h-3 text-orange-400" />
                       <span className="text-xs text-orange-200">LLM</span>
@@ -108,7 +111,7 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
                       <span className="text-xs text-orange-200">Infrastructure</span>
                     </div>
                     <span className="text-xs font-medium text-orange-100">{formatCurrency(sessionStats.cost.infrastructure)}</span>
-                  </div>
+                  </div> */}
                 </div>
               </div>
 
