@@ -1,19 +1,24 @@
 import { Clock, BookOpen, Save } from "lucide-react";
 import { SystemHealthDashboard } from "./SystemHealthDashboard";
 import { SystemMetrics, FaqQuestion, SavedQuery } from "../services/api";
+import { RecentQuery } from "../utils/recentQueries";
 
 interface SidebarProps {
   onFaqClick: (questionId: string, questionText: string) => void;
   savedQueries: SavedQuery[];
   // API data - if provided, will be used instead of empty state
   faqQueries?: FaqQuestion[];
-  recentQueries?: string[];
+  recentQueries?: RecentQuery[];
   systemMetrics?: SystemMetrics | null;
+  onRecentQueryClick?: (recentQuery: RecentQuery) => void;
 }
 
-export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueries = [], systemMetrics }: SidebarProps) {
+export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueries = [], systemMetrics, onRecentQueryClick }: SidebarProps) {
   // Use API data only - no hardcoded fallback
   const allSavedQueries = savedQueries;
+  
+  // Feature flag: Set to true when system health metrics APIs are ready
+  const SHOW_SYSTEM_HEALTH_METRICS = false;
 
   return (
     <aside className="w-72 bg-card border-r border-border h-full overflow-y-auto overscroll-contain scroll-thin">
@@ -81,30 +86,32 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
           </div>
           <div className="space-y-1">
             {recentQueries.length > 0 ? (
-              recentQueries.map((query, index) => (
+              recentQueries.map((query) => (
               <button
-                key={index}
-                  onClick={() => onFaqClick(`recent-${index}`, query)}
+                key={query.id}
+                  onClick={() => onRecentQueryClick?.(query)}
                 className="w-full text-left text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
               >
-                {query}
+                {query.questionText}
               </button>
               ))
             ) : (
               <p className="text-xs text-muted-foreground/60 px-2 py-1.5 italic">
-                No recent queries. Waiting for API response...
+                No recent queries.
               </p>
             )}
           </div>
         </div>
 
-        {/* System Health Dashboard */}
-        <div>
-          <SystemHealthDashboard 
-            systemMetrics={systemMetrics?.system}
-            databaseMetrics={systemMetrics?.database}
-          />
-        </div>
+        {/* System Health Dashboard - Hidden until APIs are ready */}
+        {SHOW_SYSTEM_HEALTH_METRICS && (
+          <div>
+            <SystemHealthDashboard 
+              systemMetrics={systemMetrics?.system}
+              databaseMetrics={systemMetrics?.database}
+            />
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -6,7 +6,6 @@
 import { useEffect, useState } from 'react';
 import {
   getFaqQueries,
-  getRecentQueries,
   getInfrastructureSpend,
   getSystemMetrics,
   getSavedQueries,
@@ -27,7 +26,6 @@ interface UseAppDataProps {
 
 interface UseAppDataReturn {
   faqQueries: FaqQuestion[];
-  recentQueries: string[];
   savedQueries: SavedQuery[];
   infrastructureSpend: InfrastructureSpend | null;
   systemMetrics: SystemMetrics | null;
@@ -47,7 +45,6 @@ export function useAppData({
   activeRole,
 }: UseAppDataProps): UseAppDataReturn {
   const [faqQueries, setFaqQueries] = useState<FaqQuestion[]>([]);
-  const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
   const [infrastructureSpend, setInfrastructureSpend] = useState<InfrastructureSpend | null>(null);
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null);
@@ -109,10 +106,6 @@ export function useAppData({
         console.log('FAQ queries sorted by ID:', sortedFaq);
         setFaqQueries(sortedFaq);
 
-        // Fetch recent queries
-        const recent = await getRecentQueries();
-        setRecentQueries(recent);
-
         // Fetch infrastructure spend
         const spend = await getInfrastructureSpend();
         setInfrastructureSpend(spend);
@@ -168,7 +161,6 @@ export function useAppData({
 
   return {
     faqQueries,
-    recentQueries,
     savedQueries,
     infrastructureSpend,
     systemMetrics,

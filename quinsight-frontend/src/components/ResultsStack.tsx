@@ -522,14 +522,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
         
         return (
-          <div className="w-full h-96" id="chart-container">
+          <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Grouped Bar Chart'}
             </h3>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart 
                 data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
               >
                 {renderGradients()}
                 <CartesianGrid 
@@ -607,14 +607,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
         
         return (
-          <div className="w-full h-96" id="chart-container">
+          <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Bar Chart'}
             </h3>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart 
                 data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
               >
                 {renderGradients()}
                 <CartesianGrid 
@@ -683,6 +683,97 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           </div>
         );
       }
+
+      // v2 format: Handle horizontal_bar_chart with data array and dataKeys
+      if (chartType === 'horizontal_bar_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        // For horizontal bars: yAxisKey is the category (usually 'name'), xAxis is numeric
+        const yAxisKey = 'name'; // Category labels typically use 'name' field
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel(); // Numeric axis label (horizontal)
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel(); // Category axis label (vertical)
+        
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Horizontal Bar Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart 
+                data={rechartsData} 
+                layout="vertical"
+                margin={config.margin || { top: 20, right: 30, left: 150, bottom: 40 }}
+              >
+                {renderGradients()}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={false}
+                  horizontal={config.cartesianGrid?.horizontal !== false}
+                />
+                <XAxis 
+                  type="number"
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  domain={config.xAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return '$' + (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return '$' + (value / 1000).toFixed(0) + 'K';
+                    }
+                    return '$' + value.toFixed(0);
+                  }}
+                />
+                <YAxis 
+                  type="category"
+                  dataKey={yAxisKey}
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  width={140}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any) => formatCurrency(value)}
+                />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use Quinsight PL Figma colors instead of backend colors
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Bar
+                      key={dataKey.key}
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      fill={figmaColor}
+                      stroke={figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 2}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
       
       // v2 format: Handle area_chart with data array and dataKeys
       if (chartType === 'area_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
@@ -692,14 +783,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
         
         return (
-          <div className="w-full h-96" id="chart-container">
+          <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Area Chart'}
             </h3>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart 
                 data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
               >
                 {renderGradients(chartData.dataKeys)}
                 <CartesianGrid 
@@ -781,14 +872,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
         
         return (
-          <div className="w-full h-96" id="chart-container">
+          <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Line Chart'}
             </h3>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart 
                 data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
               >
                 {renderGradients()}
                 <CartesianGrid 
@@ -881,14 +972,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         }
         
         return (
-          <div className="w-full h-96" id="chart-container">
+          <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Multi-Line Chart'}
             </h3>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart 
                 data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
               >
                 {renderGradients()}
                 <CartesianGrid 
@@ -1013,14 +1104,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
         
         return (
-          <div className="w-full h-96" id="chart-container">
+          <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Composed Chart'}
             </h3>
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart 
                 data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 5 }}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
               >
                 {renderGradients(chartData.dataKeys)}
                 <CartesianGrid 
@@ -1153,7 +1244,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         }));
 
         return (
-          <div className="w-full h-96" id="chart-container">
+          <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
               {visualization.visualization.title || 'Trend Over Time'}
             </h3>
@@ -1276,7 +1367,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       };
 
       return (
-        <div className="w-full h-96" id="chart-container">
+        <div className="w-full h-96 pb-6" id="chart-container">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               {CHART_GRADIENT_DEFINITIONS}
@@ -1316,7 +1407,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     const tickFormatter = isCurrencyField(firstDataKey) ? createCurrencyAxisFormatter() : createNumberAxisFormatter();
 
     return (
-      <div className="w-full h-96" id="chart-container">
+      <div className="w-full h-96 pb-6" id="chart-container">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={tableData} margin={{ top: 20, right: 30, left: 40, bottom: 60 }}>
             {CHART_GRADIENT_DEFINITIONS}
