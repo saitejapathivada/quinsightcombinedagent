@@ -502,9 +502,11 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
     
     This function takes individual agent metrics and creates a combined view with:
     - Total duration across all agents
-    - Total cycles across all agents
+    - Total cycles across all agents (sum of agent LLM cycles)
+    - Total questions (always 1 per request)
     - Total tokens (input, output, total) across all agents
     - Total latency across all agents
+    - Bedrock cost calculation based on token usage
     - List of agent names that contributed metrics
     
     Args:
@@ -519,7 +521,8 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
         Dictionary with combined metrics:
         {
             "total_duration": float,  # Sum of all agent durations
-            "total_cycles": int,       # Sum of all agent cycles
+            "total_cycles": int,       # Sum of all agent LLM cycles
+            "total_questions": int,    # Question count (always 1 per request)
             "total_tokens": {
                 "input": int,          # Sum of all input tokens
                 "output": int,         # Sum of all output tokens
@@ -527,15 +530,34 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
             },
             "total_latency_ms": float, # Sum of all agent latencies
             "agent_count": int,        # Number of agents that contributed metrics
-            "agents": List[str]        # List of agent names
+            "agents": List[str],       # List of agent names
+            "cost": {                  # Bedrock cost breakdown
+                "input_cost": float,   # Cost for input tokens (USD)
+                "output_cost": float,  # Cost for output tokens (USD)
+                "total_cost": float    # Total cost (USD)
+            }
         }
     """
     if not agent_metrics_collected:
         return {}
     
+    # Load cost configuration from model_config.py
+    # Uses the configured model ID (all agents use the same model currently)
+    try:
+        from shared.model_config import get_bedrock_cost_per_token, get_metadata_model
+        model_id = get_metadata_model()  # Get model ID from config (agents use same model)
+        cost_config = get_bedrock_cost_per_token(model_id)
+        INPUT_TOKEN_COST = cost_config["input"]
+        OUTPUT_TOKEN_COST = cost_config["output"]
+    except Exception as e:
+        logger.warning(f"Failed to load cost config: {e}, using default pricing")
+        # Default fallback: $0.15 per 1M tokens = $0.00000015 per token
+        INPUT_TOKEN_COST = 0.00000015
+        OUTPUT_TOKEN_COST = 0.00000015
+    
     combined = {
         "total_duration": 0.0,
-        "total_cycles": 0,
+        "total_cycles": 0,  # Will accumulate agent cycles
         "total_tokens": {
             "input": 0,
             "output": 0,
@@ -552,7 +574,7 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
         if isinstance(duration, (int, float)):
             combined["total_duration"] += float(duration)
         
-        # Accumulate cycles
+        # Accumulate cycles (sum of all agent LLM cycles)
         cycles = metrics.get("cycles", 0)
         if isinstance(cycles, int):
             combined["total_cycles"] += cycles
@@ -568,6 +590,25 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
         latency_ms = metrics.get("latency_ms", 0.0)
         if isinstance(latency_ms, (int, float)):
             combined["total_latency_ms"] += float(latency_ms)
+    
+    # Add total_questions (always 1 per request - each request represents one question)
+    combined["total_questions"] = 1
+    
+    # Calculate Bedrock cost based on token usage from child agents only
+    # Note: Supervisor agent tokens are not included as supervisor does not invoke LLM
+    # Only tokens from metadata, queryexec, and viz agents are included
+    input_tokens = combined["total_tokens"]["input"]
+    output_tokens = combined["total_tokens"]["output"]
+    
+    input_cost = input_tokens * INPUT_TOKEN_COST
+    output_cost = output_tokens * OUTPUT_TOKEN_COST
+    total_cost = input_cost + output_cost
+    
+    combined["cost"] = {
+        "input_cost": round(input_cost, 6),
+        "output_cost": round(output_cost, 6),
+        "total_cost": round(total_cost, 6)
+    }
     
     return combined
 
