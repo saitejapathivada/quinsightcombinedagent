@@ -278,10 +278,14 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     return null;
   }
 
-  // Don't show anything if no API data yet - let the processing message show instead
-  if (!apiData || !apiData.tableData || apiData.tableData.length === 0) {
+  // Show component if apiData exists (even if tableData is empty) - we want to show the query
+  // Only hide if apiData doesn't exist at all (still processing)
+  if (!apiData) {
     return null;
   }
+
+  // Check if we have data
+  const hasData = apiData.tableData && apiData.tableData.length > 0;
 
   // Extract axis labels from config (supports both new and old formats)
   const getXAxisLabel = () => {
@@ -313,7 +317,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
   // Use API data only
   const data = {
     type: apiData.visualization?.visualization?.type || 'default',
-    tableData: apiData.tableData,
+    tableData: apiData.tableData || [], // Ensure it's always an array
     summary: apiData.summary
   };
   
@@ -1468,7 +1472,12 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       return visualization.insights.key_findings;
     }
     
-    // Fallback to generated insights
+    // If no data, don't generate fallback insights
+    if (!hasData) {
+      return [];
+    }
+    
+    // Fallback to generated insights (only when data exists)
     const insights = [];
     
     if (data.type === 'demographics' && data.summary) {
@@ -1490,7 +1499,8 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       }
     }
     
-    if (insights.length === 0) {
+    // Only add generic fallback insights if we have data but no generated insights
+    if (insights.length === 0 && hasData) {
       insights.push("Data analysis completed successfully.", "Review the data table and visualization for detailed insights.", "Consider exporting this data for further analysis.");
     }
     
@@ -1614,35 +1624,42 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         </div>
 
         <TabsContent value="data" className="p-6">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-slate-700">
-                  {Object.keys(data.tableData[0]).map((key) => (
-                    <TableHead key={key} className="text-slate-300">
-                      {key.charAt(0).toUpperCase() + key.slice(1).replace(/([A-Z])/g, ' $1')}
-                    </TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.tableData.map((row: any, index: number) => (
-                  <TableRow key={index} className="border-slate-700">
-                    {Object.entries(row).map(([key, value]: [string, any]) => (
-                      <TableCell key={key} className="text-slate-200">
-                        {isCurrencyField(key) 
-                          ? formatCurrency(value)
-                          : typeof value === 'number' 
-                            ? formatNumber(value)
-                            : value
-                        }
-                      </TableCell>
+          {hasData ? (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-slate-700">
+                    {Object.keys(data.tableData[0]).map((key) => (
+                      <TableHead key={key} className="text-slate-300">
+                        {key.charAt(0).toUpperCase() + key.slice(1).replace(/([A-Z])/g, ' $1')}
+                      </TableHead>
                     ))}
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+                </TableHeader>
+                <TableBody>
+                  {data.tableData.map((row: any, index: number) => (
+                    <TableRow key={index} className="border-slate-700">
+                      {Object.entries(row).map(([key, value]: [string, any]) => (
+                        <TableCell key={key} className="text-slate-200">
+                          {isCurrencyField(key) 
+                            ? formatCurrency(value)
+                            : typeof value === 'number' 
+                              ? formatNumber(value)
+                              : value
+                          }
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          ) : (
+            <div className="text-center py-12">
+              <p className="text-slate-400 text-lg">No data returned</p>
+              <p className="text-slate-500 text-sm mt-2">The query executed successfully but returned no results.</p>
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="visualization" className="p-6">
@@ -1803,6 +1820,15 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     );
                   })}
                 </div>
+              </div>
+            )}
+
+            {/* Show empty state if no insights data */}
+            {(!visualization?.kpis || visualization.kpis.length === 0) && 
+             generateInsights().length === 0 && 
+             generateRecommendations().length === 0 && (
+              <div className="text-center py-12">
+                <p className="text-slate-400">No insights available</p>
               </div>
             )}
           </div>

@@ -1,7 +1,13 @@
-import { Clock, BookOpen, Save } from "lucide-react";
+import { Clock, BookOpen, Save, MoreVertical, Trash2 } from "lucide-react";
 import { SystemHealthDashboard } from "./SystemHealthDashboard";
 import { SystemMetrics, FaqQuestion, SavedQuery } from "../services/api";
 import { RecentQuery } from "../utils/recentQueries";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 
 interface SidebarProps {
   onFaqClick: (questionId: string, questionText: string) => void;
@@ -11,9 +17,10 @@ interface SidebarProps {
   recentQueries?: RecentQuery[];
   systemMetrics?: SystemMetrics | null;
   onRecentQueryClick?: (recentQuery: RecentQuery) => void;
+  onDeleteSavedQuery?: (queryId: string) => void;
 }
 
-export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueries = [], systemMetrics, onRecentQueryClick }: SidebarProps) {
+export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueries = [], systemMetrics, onRecentQueryClick, onDeleteSavedQuery }: SidebarProps) {
   // Use API data only - no hardcoded fallback
   const allSavedQueries = savedQueries;
   
@@ -62,13 +69,46 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
           </div>
           <div className="space-y-1">
             {allSavedQueries.map((query) => (
-              <button
+              <div
                 key={query.id}
-                onClick={() => onFaqClick(query.id, query.question_text)}
-                className="w-full text-left text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
+                className="group relative flex items-center gap-2 hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
               >
-                {query.question_text}
-              </button>
+                <button
+                  onClick={() => onFaqClick(query.id, query.question_text)}
+                  className="flex-1 text-left text-sm text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  {query.question_text}
+                </button>
+                
+                {onDeleteSavedQuery && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        className="p-1 hover:bg-muted rounded-md flex items-center justify-center flex-shrink-0"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                      >
+                        <MoreVertical className="w-4 h-4 text-muted-foreground" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onDeleteSavedQuery(query.id);
+                        }}
+                      >
+                        <Trash2 className="w-4 h-4 mr-2" />
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
             ))}
             {allSavedQueries.length === 0 && (
               <p className="text-xs text-muted-foreground/60 px-2 py-1.5 italic">
