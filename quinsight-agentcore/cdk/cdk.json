@@ -1,5 +1,5 @@
 {
-  "app": "python app_v2.py",
+  "app": "python app_v12.py",
   "context": {
     "env": "dev",
     "region": "us-west-2",
