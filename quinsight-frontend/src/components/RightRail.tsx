@@ -33,7 +33,7 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
   const thirtyDaySpend = infrastructureSpend?.last30Days?.total || 0;
   const inceptionSpend = infrastructureSpend?.sinceInception?.total || 0;
 
-  const formatCurrency = (amount: number) => `$${amount.toFixed(2)}`;
+  const formatCurrency = (amount: number) => `$${amount.toFixed(4)}`;
   const formatTokens = (tokens: number) => tokens.toLocaleString();
 
   return (

@@ -9,9 +9,7 @@ import {
   getInfrastructureSpend,
   getSystemMetrics,
   getSavedQueries,
-  getSessionMetrics,
   type FaqQuestion,
-  type SessionMetrics,
   type InfrastructureSpend,
   type SystemMetrics,
   type SavedQuery,
@@ -29,7 +27,6 @@ interface UseAppDataReturn {
   savedQueries: SavedQuery[];
   infrastructureSpend: InfrastructureSpend | null;
   systemMetrics: SystemMetrics | null;
-  sessionMetrics: SessionMetrics | null;
   isLoading: boolean;
   error: string | null;
 }
@@ -48,7 +45,6 @@ export function useAppData({
   const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
   const [infrastructureSpend, setInfrastructureSpend] = useState<InfrastructureSpend | null>(null);
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null);
-  const [sessionMetrics, setSessionMetrics] = useState<SessionMetrics | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,38 +129,11 @@ export function useAppData({
     fetchInitialData();
   }, [isAuthenticated, isCheckingAuth, activeRole]);
 
-  /**
-   * Fetch session metrics when sessionId changes
-   * Only runs when user is authenticated and sessionId is available
-   */
-  useEffect(() => {
-    // Don't fetch if still checking auth, not authenticated, or no sessionId
-    if (isCheckingAuth || !isAuthenticated || !sessionId) {
-      return;
-    }
-
-    const fetchSessionMetrics = async () => {
-      try {
-        console.log('Fetching session metrics for sessionId:', sessionId);
-        const metrics = await getSessionMetrics(sessionId);
-        setSessionMetrics(metrics);
-        console.log('Session metrics fetched successfully');
-      } catch (error) {
-        console.error('Error fetching session metrics:', error);
-        // Continue without session metrics - this is not critical
-        // CORS errors are expected for this endpoint, so we don't set error state
-      }
-    };
-
-    fetchSessionMetrics();
-  }, [sessionId, isAuthenticated, isCheckingAuth]);
-
   return {
     faqQueries,
     savedQueries,
     infrastructureSpend,
     systemMetrics,
-    sessionMetrics,
     isLoading,
     error,
   };
