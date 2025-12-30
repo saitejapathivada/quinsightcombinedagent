@@ -75,10 +75,27 @@ class Config:
     REDSHIFT_PASSWORD = os.getenv("REDSHIFT_PASSWORD", "")
     REDSHIFT_DATABASE = os.getenv("REDSHIFT_DATABASE", "")
 
-    # Query Execution
+    # Query Execution - Retry Configuration
     MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
-    RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", "1"))
-    QUERY_TIMEOUT_SECONDS = int(os.getenv("QUERY_TIMEOUT_SECONDS", "300"))
+    RETRY_DELAY_SECONDS = float(os.getenv("RETRY_DELAY_SECONDS", "1.0"))
+    RETRY_MAX_DELAY_SECONDS = float(os.getenv("RETRY_MAX_DELAY_SECONDS", "60.0"))
+    RETRY_BACKOFF_FACTOR = float(os.getenv("RETRY_BACKOFF_FACTOR", "2.0"))
+    # Redshift query execution timeout (actual query running on Redshift, not Lambda timeout)
+    QUERY_TIMEOUT_SECONDS = int(os.getenv("QUERY_TIMEOUT_SECONDS", "60"))
+    
+    # Circuit Breaker Configuration
+    CIRCUIT_BREAKER_FAILURE_THRESHOLD = int(os.getenv("CIRCUIT_BREAKER_FAILURE_THRESHOLD", "5"))
+    CIRCUIT_BREAKER_TIMEOUT_SECONDS = int(os.getenv("CIRCUIT_BREAKER_TIMEOUT_SECONDS", "60"))
+    CIRCUIT_BREAKER_SUCCESS_THRESHOLD = int(os.getenv("CIRCUIT_BREAKER_SUCCESS_THRESHOLD", "2"))
+    
+    # Self-Healing SQL Generation Configuration
+    ENABLE_SQL_SELF_HEALING = os.getenv("ENABLE_SQL_SELF_HEALING", "true").lower() == "true"
+    MAX_SQL_GENERATION_ATTEMPTS = int(os.getenv("MAX_SQL_GENERATION_ATTEMPTS", "2"))
+    
+    # Metadata Agent Retry Configuration
+    ENABLE_METADATA_RETRY = os.getenv("ENABLE_METADATA_RETRY", "true").lower() == "true"
+    METADATA_MAX_RETRIES = int(os.getenv("METADATA_MAX_RETRIES", "2"))
+    
     # No row limit - return ALL data from Redshift
     DEFAULT_MAX_ROWS = None  # None means no LIMIT clause in SQL
 
@@ -128,7 +145,23 @@ class Config:
             "redshift_port": cls.REDSHIFT_PORT,
             "redshift_database": cls.REDSHIFT_DATABASE,
             "max_retries": cls.MAX_RETRIES,
+            "retry_delay": cls.RETRY_DELAY_SECONDS,
+            "retry_max_delay": cls.RETRY_MAX_DELAY_SECONDS,
+            "retry_backoff_factor": cls.RETRY_BACKOFF_FACTOR,
             "query_timeout": cls.QUERY_TIMEOUT_SECONDS,
+            "circuit_breaker": {
+                "failure_threshold": cls.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+                "timeout": cls.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
+                "success_threshold": cls.CIRCUIT_BREAKER_SUCCESS_THRESHOLD,
+            },
+            "self_healing": {
+                "enabled": cls.ENABLE_SQL_SELF_HEALING,
+                "max_attempts": cls.MAX_SQL_GENERATION_ATTEMPTS,
+            },
+            "metadata_retry": {
+                "enabled": cls.ENABLE_METADATA_RETRY,
+                "max_retries": cls.METADATA_MAX_RETRIES,
+            },
             "features": {
                 "query_logging": cls.ENABLE_QUERY_LOGGING,
                 "citations": cls.ENABLE_CITATIONS,

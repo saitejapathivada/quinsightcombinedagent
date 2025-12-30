@@ -41,7 +41,36 @@ try:
 except ImportError:
     REDSHIFT_CONNECTOR_AVAILABLE = False
 
+# Import centralized retry utilities
+try:
+    from shared.retry_utils import retry_with_backoff, get_circuit_breaker, CircuitBreakerError
+    RETRY_UTILS_AVAILABLE = True
+except ImportError:
+    RETRY_UTILS_AVAILABLE = False
+    # Fallback: no-op decorator if retry utils not available
+    def retry_with_backoff(*args, **kwargs):
+        def decorator(func):
+            return func
+        return decorator
+
 logger = logging.getLogger(__name__)
+
+# Load retry configuration from centralized config
+try:
+    from agents.queryexec.config import Config
+    MAX_RETRIES = Config.MAX_RETRIES
+    RETRY_DELAY = Config.RETRY_DELAY_SECONDS
+    RETRY_MAX_DELAY = Config.RETRY_MAX_DELAY_SECONDS
+    RETRY_BACKOFF_FACTOR = Config.RETRY_BACKOFF_FACTOR
+    CIRCUIT_BREAKER_ENABLED = True
+except ImportError:
+    # Fallback to defaults if config not available
+    MAX_RETRIES = 3
+    RETRY_DELAY = 1.0
+    RETRY_MAX_DELAY = 60.0
+    RETRY_BACKOFF_FACTOR = 2.0
+    CIRCUIT_BREAKER_ENABLED = False
+    logger.warning("Could not load retry config, using defaults")
 
 # Environment variables for Redshift cluster connection
 REDSHIFT_HOST = os.getenv("REDSHIFT_HOST", "")
@@ -57,6 +86,23 @@ REDSHIFT_IAM_ROLE = os.getenv("REDSHIFT_IAM_ROLE", None)
 # Feature flag to control which method to use
 # Set USE_REDSHIFT_DATA_API=false to use redshift_connector (legacy method)
 USE_REDSHIFT_DATA_API = os.getenv("USE_REDSHIFT_DATA_API", "true").lower() == "true"
+
+# Initialize circuit breakers for Redshift operations
+if RETRY_UTILS_AVAILABLE and CIRCUIT_BREAKER_ENABLED:
+    try:
+        from agents.queryexec.config import Config
+        _redshift_circuit_breaker = get_circuit_breaker(
+            name="redshift_data_api",
+            failure_threshold=Config.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+            timeout=Config.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
+            success_threshold=Config.CIRCUIT_BREAKER_SUCCESS_THRESHOLD
+        )
+        logger.info("Redshift circuit breaker initialized")
+    except Exception as e:
+        logger.warning("Failed to initialize Redshift circuit breaker: %s", str(e))
+        _redshift_circuit_breaker = None
+else:
+    _redshift_circuit_breaker = None
 
 
 def _extract_cluster_identifier_from_host(host: str) -> Optional[str]:
@@ -250,13 +296,35 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
             batch_statement_id[:8], component_times["batch_submit"]
         )
         
-        # Poll for batch completion (no timeout - let query run as long as needed)
+        # Poll for batch completion with configurable timeout
         # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_DescribeStatement.html
         poll_interval = 0.25  # 250ms polling (AWS recommended)
         poll_count = 0
         polling_start = time.time()
         
+        # Get query timeout from config (default: 60 seconds)
+        try:
+            from agents.queryexec.config import Config
+            query_timeout = Config.QUERY_TIMEOUT_SECONDS
+        except Exception:
+            query_timeout = 60  # Default fallback
+        
+        logger.info("[TIMEOUT] Redshift query timeout set to %d seconds", query_timeout)
+        
         while True:
+            # Check if query execution has exceeded timeout
+            elapsed = time.time() - polling_start
+            if elapsed > query_timeout:
+                error_msg = f"Query execution exceeded timeout of {query_timeout} seconds (elapsed: {elapsed:.1f}s)"
+                logger.error("[TIMEOUT] %s", error_msg)
+                # Attempt to cancel the query
+                try:
+                    data_api.cancel_statement(Id=batch_statement_id)
+                    logger.info("[TIMEOUT] Successfully sent cancel request for statement %s", batch_statement_id[:8])
+                except Exception as cancel_error:
+                    logger.warning("[TIMEOUT] Failed to cancel statement: %s", str(cancel_error))
+                raise RuntimeError(error_msg)
+            
             desc = data_api.describe_statement(Id=batch_statement_id)
             status = desc["Status"]
             poll_count += 1
@@ -275,7 +343,6 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
             
             # Log progress every 20 polls (5 seconds) for long-running queries
             if poll_count % 20 == 0:
-                elapsed = time.time() - polling_start
                 logger.debug("Batch query still running, status: %s (poll #%d, elapsed: %.1fs)", 
                            status, poll_count, elapsed)
             
@@ -318,14 +385,13 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         # Small delay to ensure result set is fully available
         time.sleep(0.2)
         
-        # Fetch results using the sub-statement ID
+        # Fetch results using the sub-statement ID with centralized retry configuration
         # Reference: https://docs.aws.amazon.com/redshift-data/latest/APIReference/API_GetStatementResult.html
-        max_retries = 3
-        retry_delay = 0.5
+        retry_delay = RETRY_DELAY
         result_rows = None
         result_fetch_start = time.time()
         
-        for attempt in range(max_retries):
+        for attempt in range(MAX_RETRIES):
             try:
                 result_rows = data_api.get_statement_result(Id=result_statement_id)
                 component_times["result_fetch"] = time.time() - result_fetch_start
@@ -345,13 +411,14 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                 error_msg = e.response.get("Error", {}).get("Message", "")
                 
                 if error_code == "ResourceNotFoundException" and "does not have result" in error_msg:
-                    if attempt < max_retries - 1:
+                    if attempt < MAX_RETRIES - 1:
                         logger.info(
                             "Result not ready yet for sub-statement %s, retrying in %.1fs (attempt %d/%d)",
-                            result_statement_id[:8], retry_delay, attempt + 1, max_retries
+                            result_statement_id[:8], retry_delay, attempt + 1, MAX_RETRIES
                         )
                         time.sleep(retry_delay)
-                        retry_delay *= 2  # Exponential backoff
+                        # Exponential backoff with max delay from centralized config
+                        retry_delay = min(retry_delay * RETRY_BACKOFF_FACTOR, RETRY_MAX_DELAY)
                         
                         # Re-check the sub-statement status before retrying
                         sub_desc = data_api.describe_statement(Id=result_statement_id)
@@ -368,7 +435,7 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
                             logger.info("Sub-statement has no result set after all retries")
                             return []
                         raise RuntimeError(
-                            f"Query completed but result is not available after {max_retries} retries: {error_msg}"
+                            f"Query completed but result is not available after {MAX_RETRIES} retries: {error_msg}"
                         )
                 else:
                     # Other errors should be raised immediately
