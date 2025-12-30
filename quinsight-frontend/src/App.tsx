@@ -361,7 +361,6 @@ export default function App() {
     savedQueries: appDataSavedQueries,
     infrastructureSpend,
     systemMetrics,
-    sessionMetrics: backendSessionMetrics,
     isLoading: _isAppDataLoading, // Available for future use (e.g., loading indicators)
     error: appDataError,
   } = useAppData({
@@ -370,21 +369,6 @@ export default function App() {
     sessionId,
     activeRole: selectedRole?.name, // Pass the role name (e.g., "Personal Loans", "Credit")
   });
-  
-  // Initialize metrics from backend if available (preserve frontend question count from sessionStorage)
-  useEffect(() => {
-    if (backendSessionMetrics) {
-      setAccumulatedSessionMetrics(prev => {
-        const updated = {
-          ...backendSessionMetrics,
-          questionsAsked: prev.questionsAsked, // Keep frontend-tracked question count from sessionStorage
-        };
-        // Save updated metrics to sessionStorage
-        saveSessionMetrics(updated);
-        return updated;
-      });
-    }
-  }, [backendSessionMetrics]);
   
   // Save metrics to sessionStorage whenever they change
   useEffect(() => {
