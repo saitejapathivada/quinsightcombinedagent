@@ -80,6 +80,12 @@ async function addBedrockHeaders(
   // Add Bedrock Trace ID header (unique per request)
   headers['X-Amzn-Trace-Id'] = traceId;
   
+  // Add Custom Session ID header for Langfuse (same value as Session-Id)
+  headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id'] = sessionId;
+  
+  // Add Custom Trace ID header for Langfuse (same value as Trace-Id)
+  headers['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id'] = traceId;
+  
   // Add Custom Role header (using role name like "Personal Loans" or "Credit")
   try {
     const { getSelectedRole } = await import('./auth');
@@ -429,24 +435,46 @@ function parseResponseText(responseText: string): BedrockAgentCoreResponse {
   );
 }
 
-// Generate unique session ID (33+ characters as required by Bedrock AgentCore)
+// Generate unique session ID (36-character UUID v4 with dashes, uppercase)
+// Format: XXXXXXXX-XXXX-4XXX-YXXX-XXXXXXXXXXXX
+// Example: 086DE295-1FC3-4450-B461-A38AD7F48461
 export function generateSessionId(): string {
-  // Generate a UUID-like string with timestamp to ensure uniqueness and 33+ characters
-  const timestamp = Date.now().toString(36);
-  const random = Math.random().toString(36).substring(2, 15);
-  const extra = Math.random().toString(36).substring(2, 15);
-  return `session-${timestamp}-${random}-${extra}`.substring(0, 40); // Ensure at least 33 chars
+  // Use crypto.randomUUID() if available (Node.js 16.7+ / modern browsers)
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID().toUpperCase();
+  }
+  
+  // Fallback: Generate UUID v4 manually
+  // Format: XXXXXXXX-XXXX-4XXX-YXXX-XXXXXXXXXXXX
+  const hexDigits = '0123456789ABCDEF';
+  const generateHex = (length: number): string => {
+    let result = '';
+    for (let i = 0; i < length; i++) {
+      result += hexDigits[Math.floor(Math.random() * 16)];
+    }
+    return result;
+  };
+  
+  // UUID v4 format with version 4 and variant bits
+  const part1 = generateHex(8);
+  const part2 = generateHex(4);
+  const part3 = '4' + generateHex(3); // Version 4
+  const part4 = (8 + Math.floor(Math.random() * 4)).toString(16).toUpperCase() + generateHex(3); // Variant bits (8, 9, A, B)
+  const part5 = generateHex(12);
+  
+  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
 }
 
-// Generate unique trace ID (33+ characters with timestamp + random combo)
+// Generate unique trace ID (32-character hexadecimal string, lowercase, no dashes)
+// Format: 32 hex characters
+// Example: 78671233ae2145379557f1e5495b4c3c
 export function generateTraceId(): string {
-  // Generate trace ID with timestamp and random combination
-  const timestamp = Date.now().toString(36); // Base36 timestamp
-  const random1 = Math.random().toString(36).substring(2, 15);
-  const random2 = Math.random().toString(36).substring(2, 15);
-  const random3 = Math.random().toString(36).substring(2, 15);
-  // Format: trace-timestamp-random1-random2-random3 (ensures 33+ chars)
-  return `trace-${timestamp}-${random1}-${random2}-${random3}`.substring(0, 50); // Ensure at least 33 chars
+  const hexDigits = '0123456789abcdef';
+  let result = '';
+  for (let i = 0; i < 32; i++) {
+    result += hexDigits[Math.floor(Math.random() * 16)];
+  }
+  return result;
 }
 
 // Pipeline Progress Event Type
