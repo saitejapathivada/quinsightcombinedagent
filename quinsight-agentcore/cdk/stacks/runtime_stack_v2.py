@@ -863,7 +863,9 @@ def handler(event, context):
                 request_header_allowlist=[
                     "Authorization",  # JWT token (used by authorizer, also available in handler)
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",  # Custom user ID
-                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",  # Custom role
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id"
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id"  # Custom role
                 ]
             ),
         }

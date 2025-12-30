@@ -994,11 +994,13 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     Context manager for Langfuse span creation using the Langfuse SDK v3 span-based API.
     
     Creates a root span directly with the given name. This creates the trace automatically.
-    Uses start_span() with TraceContext for Langfuse SDK v3 compatibility.
+    Uses start_as_current_observation() with trace_context dict as per official Langfuse documentation.
+    
+    Reference: https://langfuse.com/docs/observability/features/trace-ids-and-distributed-tracing
     
     Args:
-        trace_id: Trace ID (auto-generated if not provided)
-        parent_obs_id: Parent observation ID from caller (optional, for nested traces)
+        trace_id: Trace ID (32-character hexadecimal string, will be converted to lowercase)
+        parent_obs_id: Parent observation ID from caller (optional, for nested traces, 16 hex chars)
         name: Name for the root span (e.g., "Supervisor Agent")
         session_id: Session ID for grouping traces in Langfuse dashboard (optional)
         trace_input: Input data to set at trace level (optional, shows in Langfuse UI Input panel)
@@ -1014,41 +1016,52 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         return
         
     span = None
+    observation_cm = None
     try:
+        # Convert trace_id to lowercase (Langfuse requirement: 32-char lowercase hex string)
+        # https://langfuse.com/docs/observability/features/trace-ids-and-distributed-tracing
+        trace_id_lower = trace_id.lower() if trace_id else None
+        parent_obs_id_lower = parent_obs_id.lower() if parent_obs_id else None
+        
         app.logger.info(
             "Starting Langfuse span: %s trace_id=%s session_id=%s",
             name,
-            trace_id,
+            trace_id_lower,
             session_id,
         )
         
-        # Import TraceContext type
-        from langfuse.types import TraceContext
+        # Create trace context as dict (per official Langfuse documentation)
+        # Reference: https://langfuse.com/docs/observability/features/trace-ids-and-distributed-tracing
+        trace_context_dict = {
+            "trace_id": trace_id_lower,  # 32-character lowercase hexadecimal string
+        }
+        if parent_obs_id_lower:
+            trace_context_dict["parent_span_id"] = parent_obs_id_lower  # 16-character lowercase hexadecimal string
         
-        # Create trace context
-        trace_context = TraceContext(
-            trace_id=trace_id,
-            parent_observation_id=parent_obs_id
-        )
-        
-        # Create root span directly using span-based API - this creates the trace automatically
-        span = langfuse_client.start_span(
+        # Create root span using start_as_current_observation() as per Langfuse documentation
+        # This returns a context manager that must be entered to get the span object
+        observation_cm = langfuse_client.start_as_current_observation(
+            as_type="span",
             name=name,
-            trace_context=trace_context,
+            trace_context=trace_context_dict,  # Use dict, not TraceContext object
             metadata={"agent": "supervisor", "type": "main"}
         )
-        app.logger.info("Langfuse span started: %s span_id=%s", name, getattr(span, "id", "unknown"))
+        
+        # Enter the context manager to get the actual span object
+        span = observation_cm.__enter__()
+        app.logger.info("Langfuse span started: %s span_id=%s trace_id=%s", name, getattr(span, "id", "unknown"), trace_id_lower)
         
         # Update trace with session_id and input if provided
+        # Use span.update_trace() as per Langfuse SDK documentation
+        # Reference: https://langfuse.com/docs/observability/sdk/instrumentation
         try:
             if session_id:
                 app.logger.debug(
                     "Updating Langfuse trace with session_id (trace_id=%s, session_id=%s)",
-                    str(trace_id)[:30],
+                    trace_id_lower[:30],
                     str(session_id)[:30],
                 )
-                langfuse_client.update_current_trace(
-                    trace_id=trace_id,
+                span.update_trace(
                     session_id=session_id
                 )
                 app.logger.debug("Successfully updated Langfuse trace with session_id")
@@ -1056,9 +1069,8 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
                 app.logger.debug("session_id is None, skipping Langfuse session_id update")
             
             if trace_input:
-                app.logger.debug("Updating Langfuse trace with input (trace_id=%s)", str(trace_id)[:30])
-                langfuse_client.update_current_trace(
-                    trace_id=trace_id,
+                app.logger.debug("Updating Langfuse trace with input (trace_id=%s)", trace_id_lower[:30])
+                span.update_trace(
                     input=trace_input
                 )
                 app.logger.debug("Successfully updated Langfuse trace with input")
@@ -1066,7 +1078,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             app.logger.warning("Failed to update Langfuse trace: %s", update_err, exc_info=True)
         
         # Add helper attributes to span for child operations
-        span.trace_id = trace_id
+        span.trace_id = trace_id_lower
         span.langfuse_client = langfuse_client
         
         yield span
@@ -1076,15 +1088,16 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         app.logger.error("Failed to create Langfuse span: %s", e, exc_info=True)
         yield None
     finally:
-        # End the span and flush
-        if span:
+        # Exit the context manager (which handles ending the span) and flush
+        # The context manager's __exit__ will properly close the span
+        if observation_cm:
             try:
-                span.end()
+                observation_cm.__exit__(None, None, None)
                 app.logger.info("Langfuse span ended: %s", name)
                 langfuse_client.flush()
                 app.logger.info("Langfuse flushed: %s", name)
             except Exception as e:
-                app.logger.error("Failed to end/flush Langfuse span: %s", e, exc_info=True)
+                app.logger.error("Failed to exit/flush Langfuse span: %s", e, exc_info=True)
 
 
 @app.entrypoint
@@ -1361,24 +1374,8 @@ async def handler(payload: Dict[str, Any], context):
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=greeting, duration={total_duration:.2f}s")
             
-            # Set trace-level output
-            if langfuse_client and trace_id:
-                trace_output = {
-                    "query": None,
-                    "data_rows": 0,
-                    "has_visualization": False,
-                    "status": "success",
-                    "message": "General greeting response",
-                    "total_duration_seconds": total_duration
-                }
-                try:
-                    langfuse_client.update_current_trace(
-                        trace_id=trace_id,
-                        output=trace_output
-                    )
-                    logger.info("✅ Langfuse trace updated with greeting output")
-                except Exception as output_err:
-                    logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+            # Note: Greeting responses occur before the Langfuse context manager is entered,
+            # so we cannot update the trace here. Trace will be created when the context manager is entered for other paths.
             
             yield result
             return
@@ -1650,9 +1647,8 @@ async def handler(payload: Dict[str, Any], context):
                             "response_size_bytes": len(json.dumps(result))
                         }
                         try:
-                            if langfuse_client and trace_id:
-                                langfuse_client.update_current_trace(
-                                    trace_id=trace_id,
+                            if obs:
+                                obs.update_trace(
                                     output=trace_output
                                 )
                                 logger.info("✅ Langfuse trace updated with output")
@@ -2216,9 +2212,8 @@ async def handler(payload: Dict[str, Any], context):
                         "viz_duration_seconds": viz_time
                     }
                     try:
-                        if langfuse_client and trace_id:
-                            langfuse_client.update_current_trace(
-                                trace_id=trace_id,
+                        if obs:
+                            obs.update_trace(
                                 output=trace_output
                             )
                             logger.info("✅ Langfuse trace updated with output")
@@ -2243,21 +2238,8 @@ async def handler(payload: Dict[str, Any], context):
             total_duration = time.time() - request_start
             logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
             
-            # Set trace-level output for error case
-            if langfuse_client and trace_id:
-                trace_output = {
-                    "query": None,
-                    "data_rows": 0,
-                    "has_visualization": False,
-                    "status": "error",
-                    "error": result.get("error"),
-                    "total_duration_seconds": total_duration
-                }
-                try:
-                    langfuse_client.update_current_trace(output=trace_output)
-                    logger.info("✅ Langfuse trace updated with error output")
-                except Exception as output_err:
-                    logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+            # Note: Error case occurs before Langfuse context manager is entered,
+            # so we cannot update the trace here. Trace will be created when the context manager is entered for valid paths.
             
             yield result
         
@@ -2275,21 +2257,8 @@ async def handler(payload: Dict[str, Any], context):
             "error": f"Supervisor agent error: {str(e)}"
         }
         
-        # Set trace-level output for exception case
-        if langfuse_client and trace_id:
-            trace_output = {
-                "query": None,
-                "data_rows": 0,
-                "has_visualization": False,
-                "status": "error",
-                "error": result.get("error"),
-                "total_duration_seconds": total_duration
-            }
-            try:
-                langfuse_client.update_current_trace(output=trace_output)
-                logger.info("✅ Langfuse trace updated with exception output")
-            except Exception as output_err:
-                logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+        # Note: Exception case occurs before Langfuse context manager is entered or outside it,
+        # so we cannot update the trace here. Trace updates happen inside the context manager for successful paths.
         
         # Flush Langfuse traces before returning (critical for serverless/container environments)
         if langfuse_client:
