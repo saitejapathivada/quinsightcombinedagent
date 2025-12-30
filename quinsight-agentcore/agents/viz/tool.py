@@ -865,21 +865,51 @@ def visualization_agent_tool(
                         raise ValueError("Empty response from Claude agent - no text content extracted")
                     
                     if claude_span:
-                        # Update span with both manual timing and Strands metrics
-                        span_metadata = {"duration_seconds": claude_duration}
-                        if agent_metrics:
-                            span_metadata.update({
-                                "strands_total_duration": agent_metrics.get('total_duration', 0),
-                                "strands_cycle_count": agent_metrics.get('cycle_count', 0),
-                                "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
-                                "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
-                                "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
-                                "strands_latency_ms": agent_metrics.get('latency_ms', 0)
-                            })
-                        claude_span.update(
-                            output=text_content,  # Actual response text for token calculation
-                            metadata=span_metadata
-                        )
+                        # Calculate usage and cost for Langfuse tracking
+                        # Reference: https://langfuse.com/docs/observability/features/token-and-cost-tracking
+                        try:
+                            from agents.queryexec.query_executor import _calculate_usage_and_cost
+                            usage_cost = _calculate_usage_and_cost(agent_metrics, CLAUDE_MODEL_ID)
+                            
+                            # Update span with usage and cost details
+                            update_kwargs = {
+                                "output": text_content,
+                                "usage_details": usage_cost["usage_details"]
+                            }
+                            if usage_cost["cost_details"]:
+                                update_kwargs["cost_details"] = usage_cost["cost_details"]
+                            
+                            claude_span.update(**update_kwargs)
+                            
+                            # Also update metadata with Strands metrics for backward compatibility
+                            span_metadata = {"duration_seconds": claude_duration}
+                            if agent_metrics:
+                                span_metadata.update({
+                                    "strands_total_duration": agent_metrics.get('total_duration', 0),
+                                    "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                                    "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                                    "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                                    "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                                    "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                                })
+                            claude_span.update(metadata=span_metadata)
+                        except Exception as update_err:
+                            logger.warning(f"Failed to update Langfuse generation with usage/cost: {update_err}")
+                            # Fallback to original update without usage/cost
+                            span_metadata = {"duration_seconds": claude_duration}
+                            if agent_metrics:
+                                span_metadata.update({
+                                    "strands_total_duration": agent_metrics.get('total_duration', 0),
+                                    "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                                    "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                                    "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                                    "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                                    "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                                })
+                            claude_span.update(
+                                output=text_content,
+                                metadata=span_metadata
+                            )
                         
                 except Exception as invoke_error:
                     logger.error(f"Error invoking Claude: {str(invoke_error)}", exc_info=True)

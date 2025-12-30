@@ -29,8 +29,8 @@
     ]
   },
   "langfuse": {
-    "secret_key": "sk-lf-be2603e0-469c-4043-8e92-2228bd155747",
-    "public_key": "pk-lf-2714b907-dcfe-4ad7-acd4-0d4db6f997b0",
+    "secret_key": "sk-lf-e296736d-9cef-4155-8282-08d4419aca3c",
+    "public_key": "pk-lf-0d7231f0-1245-4a16-9d7e-d6e2b0da59ce",
     "base_url": "https://us.cloud.langfuse.com"
   }
 }

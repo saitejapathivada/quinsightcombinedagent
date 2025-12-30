@@ -989,7 +989,7 @@ logger.info("Supervisor Agent initialization complete")
 
 
 @contextmanager
-def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str, session_id: Optional[str] = None, trace_input: Optional[Dict[str, Any]] = None):
+def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str, session_id: Optional[str] = None, trace_input: Optional[Dict[str, Any]] = None, user_id: Optional[str] = None):
     """
     Context manager for Langfuse span creation using the Langfuse SDK v3 span-based API.
     
@@ -997,6 +997,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     Uses start_as_current_observation() with trace_context dict as per official Langfuse documentation.
     
     Reference: https://langfuse.com/docs/observability/features/trace-ids-and-distributed-tracing
+    Reference: https://langfuse.com/docs/observability/features/users
     
     Args:
         trace_id: Trace ID (32-character hexadecimal string, will be converted to lowercase)
@@ -1004,6 +1005,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         name: Name for the root span (e.g., "Supervisor Agent")
         session_id: Session ID for grouping traces in Langfuse dashboard (optional)
         trace_input: Input data to set at trace level (optional, shows in Langfuse UI Input panel)
+        user_id: User ID for user tracking and session grouping (optional, groups sessions by user)
         
     Yields:
         Langfuse span object or None
@@ -1024,10 +1026,11 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         parent_obs_id_lower = parent_obs_id.lower() if parent_obs_id else None
         
         app.logger.info(
-            "Starting Langfuse span: %s trace_id=%s session_id=%s",
+            "Starting Langfuse span: %s trace_id=%s session_id=%s user_id=%s",
             name,
             trace_id_lower,
             session_id,
+            user_id,
         )
         
         # Create trace context as dict (per official Langfuse documentation)
@@ -1051,29 +1054,49 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         span = observation_cm.__enter__()
         app.logger.info("Langfuse span started: %s span_id=%s trace_id=%s", name, getattr(span, "id", "unknown"), trace_id_lower)
         
-        # Update trace with session_id and input if provided
-        # Use span.update_trace() as per Langfuse SDK documentation
-        # Reference: https://langfuse.com/docs/observability/sdk/instrumentation
+        # Import propagate_attributes for user tracking
+        # Reference: https://langfuse.com/docs/observability/features/users
         try:
+            from langfuse import propagate_attributes
+        except ImportError:
+            propagate_attributes = None
+            app.logger.warning("propagate_attributes not available, user_id will not be propagated to child observations")
+        
+        # Update trace with session_id, user_id, and input if provided
+        # Setting both user_id and session_id together groups sessions by user in Langfuse
+        # Reference: https://langfuse.com/docs/observability/sdk/instrumentation
+        # Reference: https://langfuse.com/docs/observability/features/users
+        try:
+            # Build update dict with all trace-level attributes
+            trace_updates = {}
+            
             if session_id:
+                trace_updates["session_id"] = session_id
                 app.logger.debug(
                     "Updating Langfuse trace with session_id (trace_id=%s, session_id=%s)",
                     trace_id_lower[:30],
                     str(session_id)[:30],
                 )
-                span.update_trace(
-                    session_id=session_id
+            
+            if user_id:
+                trace_updates["user_id"] = str(user_id)  # Langfuse requires string, max 200 chars
+                app.logger.debug(
+                    "Updating Langfuse trace with user_id (trace_id=%s, user_id=%s)",
+                    trace_id_lower[:30],
+                    str(user_id)[:30],
                 )
-                app.logger.debug("Successfully updated Langfuse trace with session_id")
-            else:
-                app.logger.debug("session_id is None, skipping Langfuse session_id update")
             
             if trace_input:
+                trace_updates["input"] = trace_input
                 app.logger.debug("Updating Langfuse trace with input (trace_id=%s)", trace_id_lower[:30])
-                span.update_trace(
-                    input=trace_input
-                )
-                app.logger.debug("Successfully updated Langfuse trace with input")
+            
+            # Update trace with all attributes at once
+            if trace_updates:
+                span.update_trace(**trace_updates)
+                app.logger.debug("Successfully updated Langfuse trace with: %s", list(trace_updates.keys()))
+            else:
+                app.logger.debug("No trace updates to apply")
+                
         except Exception as update_err:
             app.logger.warning("Failed to update Langfuse trace: %s", update_err, exc_info=True)
         
@@ -1081,7 +1104,14 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         span.trace_id = trace_id_lower
         span.langfuse_client = langfuse_client
         
-        yield span
+        # Use propagate_attributes to propagate user_id to all child observations
+        # This ensures all nested observations (metadata, queryexec, viz agents) have user_id
+        # Reference: https://langfuse.com/docs/observability/features/users
+        if user_id and propagate_attributes:
+            with propagate_attributes(user_id=str(user_id)):
+                yield span
+        else:
+            yield span
         app.logger.info("Langfuse span yielded: %s", name)
             
     except Exception as e:
@@ -1098,6 +1128,31 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
                 app.logger.info("Langfuse flushed: %s", name)
             except Exception as e:
                 app.logger.error("Failed to exit/flush Langfuse span: %s", e, exc_info=True)
+
+
+def _update_trace_output(obs: Any, result: Dict[str, Any], request_id: str) -> None:
+    """
+    Update Langfuse trace with the final output payload.
+    
+    Uses the actual result dictionary that gets yielded to the client,
+    ensuring the trace output matches exactly what was returned.
+    
+    Reference: https://langfuse.com/faq/all/empty-trace-input-and-output
+    
+    Args:
+        obs: Langfuse observation/span object (can be None)
+        result: Final result dictionary to set as trace output
+        request_id: Request ID for logging
+    """
+    if not obs:
+        return
+    
+    try:
+        # Use the actual result payload as trace output
+        obs.update_trace(output=result)
+        logger.debug(f"✅ Langfuse trace updated with output: id={request_id}")
+    except Exception as output_err:
+        logger.warning(f"⚠️  Failed to update trace output: {output_err}")
 
 
 @app.entrypoint
@@ -1391,8 +1446,8 @@ async def handler(payload: Dict[str, Any], context):
             
             # Wrap execution in Langfuse observation context for distributed tracing
             # This creates "Request" root span and "Supervisor Agent" child span automatically
-            logger.info(f"🔍 [DEBUG] Creating Langfuse context - trace_id: {trace_id[:30] if trace_id else None}..., session_id: {session_id[:30] if session_id else None}...")
-            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input) as obs:
+            logger.info(f"🔍 [DEBUG] Creating Langfuse context - trace_id: {trace_id[:30] if trace_id else None}..., session_id: {session_id[:30] if session_id else None}..., user_id: {user_id[:30] if user_id else None}...")
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input, user_id=user_id) as obs:
                 
                 # Step 0: Parse request - capture input parsing with timing
                 parse_start = time.time()
@@ -1480,6 +1535,8 @@ async def handler(payload: Dict[str, Any], context):
                         "data": [],
                         "error": faq_result["error"]
                     }
+                    # Update trace output with actual result
+                    _update_trace_output(obs, result, request_id)
                     yield result
                 else:
                     # Extract SQL query and results from FAQ Lambda response
@@ -1598,6 +1655,8 @@ async def handler(payload: Dict[str, Any], context):
                                     # Add combined/accumulated metrics
                                     result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
                                 
+                                # Update trace output with actual result
+                                _update_trace_output(obs, result, request_id)
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
                                 logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
@@ -1609,6 +1668,8 @@ async def handler(payload: Dict[str, Any], context):
                                     "query": sql_query,
                                     "data": results
                                 }
+                                # Update trace output with actual result
+                                _update_trace_output(obs, result, request_id)
                                 yield result
                         except Exception as e:
                             logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
@@ -1620,6 +1681,8 @@ async def handler(payload: Dict[str, Any], context):
                                 "query": sql_query,
                                 "data": results
                             }
+                            # Update trace output with actual result
+                            _update_trace_output(obs, result, request_id)
                             yield result
                     else:
                         # No data or visualization tool not available - return basic response
@@ -1636,25 +1699,8 @@ async def handler(payload: Dict[str, Any], context):
                             "query": sql_query,
                             "data": results
                         }
-                        # Set trace-level output (shows in Langfuse UI Output panel)
-                        trace_output = {
-                            "query": result.get("query"),
-                            "data_rows": len(result.get("data", [])),
-                            "has_visualization": "visualization" in result,
-                            "status": "success" if not result.get("error") else "error",
-                            "error": result.get("error"),
-                            "total_duration_seconds": time.time() - request_start,
-                            "response_size_bytes": len(json.dumps(result))
-                        }
-                        try:
-                            if obs:
-                                obs.update_trace(
-                                    output=trace_output
-                                )
-                                logger.info("✅ Langfuse trace updated with output")
-                        except Exception as output_err:
-                            logger.warning(f"⚠️  Failed to update trace output: {output_err}")
-                        
+                        # Update trace output with actual result
+                        _update_trace_output(obs, result, request_id)
                         yield result
             
                 # Note: All result paths now yield immediately after building result
@@ -1682,7 +1728,7 @@ async def handler(payload: Dict[str, Any], context):
             logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
             
             # Wrap execution in Langfuse observation context for distributed tracing
-            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input) as obs:
+            with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input, user_id=user_id) as obs:
                 
                 # Step 0: Parse request - capture input parsing with timing
                 parse_start = time.time()
@@ -1732,6 +1778,8 @@ async def handler(payload: Dict[str, Any], context):
                             }
                             total_duration = time.time() - request_start
                             logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
+                            # Update trace output with actual result
+                            _update_trace_output(obs, result, request_id)
                             yield result
                             return
                         
@@ -1784,6 +1832,8 @@ async def handler(payload: Dict[str, Any], context):
                                     "grounding_payload": None,
                                     "error": "Metadata service is temporarily unavailable. Please try again later."
                                 }
+                                # Update trace output with actual result
+                                _update_trace_output(obs, result, request_id)
                                 yield result
                                 return
                         
@@ -1823,6 +1873,8 @@ async def handler(payload: Dict[str, Any], context):
                                 result["agent_metrics"] = agent_metrics_collected
                                 # Add combined/accumulated metrics
                                 result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                            # Update trace output with actual result
+                            _update_trace_output(obs, result, request_id)
                             yield result
                         else:
                             # Stage 3: Metadata - Grounding payload generated successfully
@@ -1938,6 +1990,8 @@ async def handler(payload: Dict[str, Any], context):
                                                 result["agent_metrics"] = agent_metrics_collected
                                                 # Add combined/accumulated metrics
                                                 result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                            # Update trace output with actual result
+                                            _update_trace_output(obs, result, request_id)
                                             yield result
                                         else:
                                             # QueryExec succeeded - extract SQL query and results
@@ -2061,6 +2115,8 @@ async def handler(payload: Dict[str, Any], context):
                                                             result["agent_metrics"] = agent_metrics_collected
                                                             # Add combined/accumulated metrics
                                                             result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                                        # Update trace output with actual result
+                                                        _update_trace_output(obs, result, request_id)
                                                         yield result
                                                             
                                                     except (json.JSONDecodeError, ValueError, TypeError) as e:
@@ -2073,7 +2129,8 @@ async def handler(payload: Dict[str, Any], context):
                                                             "query": sql_query,
                                                             "data": full_data  # Use full data in fallback response
                                                         }
-                                                    
+                                                        # Update trace output with actual result
+                                                        _update_trace_output(obs, result, request_id)
                                                         yield result
                                                         
                                                 except Exception as e:
@@ -2086,7 +2143,8 @@ async def handler(payload: Dict[str, Any], context):
                                                         "query": sql_query,
                                                         "data": full_data  # Use full data in fallback response
                                                     }
-                                                
+                                                    # Update trace output with actual result
+                                                    _update_trace_output(obs, result, request_id)
                                                     yield result
                                             else:
                                                 # No data or visualization tool not available - return query results only
@@ -2107,7 +2165,8 @@ async def handler(payload: Dict[str, Any], context):
                                                 # Include collected metrics even when visualization is skipped
                                                 if agent_metrics_collected:
                                                     result["agent_metrics"] = agent_metrics_collected
-                                                
+                                                # Update trace output with actual result
+                                                _update_trace_output(obs, result, request_id)
                                                 yield result
                                     
                                     except json.JSONDecodeError as e:
@@ -2122,6 +2181,8 @@ async def handler(payload: Dict[str, Any], context):
                                             "error": f"Failed to parse QueryExec response: {str(e)}",
                                             "raw_response": query_exec_result_json
                                         }
+                                        # Update trace output with actual result
+                                        _update_trace_output(obs, result, request_id)
                                         yield result
                                 
                                 except Exception as e:
@@ -2139,6 +2200,8 @@ async def handler(payload: Dict[str, Any], context):
                                         "message": "Grounding payload generated successfully. Query execution failed - returning grounding payload only.",
                                         "error": f"QueryExec agent failed: {str(e)}"
                                     }
+                                    # Update trace output with actual result
+                                    _update_trace_output(obs, result, request_id)
                                     yield result
                             else:
                                 # QueryExec agent tool not available (not imported or failed to initialize)
@@ -2154,6 +2217,8 @@ async def handler(payload: Dict[str, Any], context):
                                     "grounding_payload": grounding_payload,
                                     "message": "Grounding payload generated successfully. Query execution will be handled separately."
                                 }
+                                # Update trace output with actual result
+                                _update_trace_output(obs, result, request_id)
                                 yield result
                     
                     except json.JSONDecodeError as e:
@@ -2168,6 +2233,8 @@ async def handler(payload: Dict[str, Any], context):
                             "error": f"Failed to parse grounding payload: {str(e)}",
                             "raw_payload": grounding_payload_json
                         }
+                        # Update trace output with actual result
+                        _update_trace_output(obs, result, request_id)
                         yield result
                         return
                         
@@ -2182,6 +2249,8 @@ async def handler(payload: Dict[str, Any], context):
                         "grounding_payload": None,
                         "error": f"Metadata agent failed: {str(e)}"
                     }
+                    # Update trace output with actual result
+                    _update_trace_output(obs, result, request_id)
                     yield result
                     return
                 
@@ -2199,30 +2268,11 @@ async def handler(payload: Dict[str, Any], context):
                         query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
                     )
                     
-                    # Set trace-level output (shows in Langfuse UI Output panel)
-                    trace_output = {
-                        "query": result.get("query"),
-                        "data_rows": len(result.get("data", [])),
-                        "has_visualization": "visualization" in result,
-                        "status": "success" if not result.get("error") else "error",
-                        "error": result.get("error"),
-                        "total_duration_seconds": total_duration,
-                        "metadata_duration_seconds": metadata_duration if 'metadata_duration' in locals() else 0,
-                        "queryexec_duration_seconds": query_exec_duration if 'query_exec_duration' in locals() else 0,
-                        "viz_duration_seconds": viz_time
-                    }
-                    try:
-                        if obs:
-                            obs.update_trace(
-                                output=trace_output
-                            )
-                            logger.info("✅ Langfuse trace updated with output")
-                    except Exception as output_err:
-                        logger.warning(f"⚠️  Failed to update trace output: {output_err}")
-                    
                     # Ensure result has type field if not already present
                     if "type" not in result:
                         result["type"] = "final_response"
+                    # Update trace output with actual result
+                    _update_trace_output(obs, result, request_id)
                     yield result
         # Note: Guardrails validation failure is already handled above with streaming events
         # This else block should not be reached if validation is done correctly above
