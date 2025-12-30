@@ -394,6 +394,12 @@ infrastructure/
 # CDK payload files (temporary)
 payload.json
 
+# V12 Stacks (testing/development stacks - not for production)
+quinsight-agentcore/cdk/app_v12.py
+quinsight-agentcore/cdk/stacks/infra_stack_v12.py
+quinsight-agentcore/cdk/stacks/api_stack_v12.py
+quinsight-agentcore/cdk/stacks/runtime_stack_v12.py
+
 # =============================================================================
 # End of .gitignore
 # =============================================================================

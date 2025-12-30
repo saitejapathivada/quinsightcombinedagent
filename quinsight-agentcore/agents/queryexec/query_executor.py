@@ -52,6 +52,67 @@ from contextlib import contextmanager
 logger = logging.getLogger(__name__)
 
 
+def _calculate_usage_and_cost(agent_metrics: Dict[str, Any], model_id: str) -> Dict[str, Any]:
+    """
+    Calculate usage_details and cost_details for Langfuse generation spans.
+    
+    Extracts token usage from Strands Agent metrics and calculates costs based on
+    model pricing configuration. This enables Langfuse to track token usage and
+    costs for LLM generations.
+    
+    Reference: https://langfuse.com/docs/observability/features/token-and-cost-tracking
+    
+    Args:
+        agent_metrics: Metrics dictionary from Strands Agent with token information.
+                       Expected structure: {"tokens": {"input": int, "output": int, "total": int}}
+        model_id: Bedrock model ID for cost calculation (e.g., "us.meta.llama4-scout-17b-instruct-v1:0")
+    
+    Returns:
+        Dictionary with 'usage_details' and 'cost_details' keys:
+        {
+            "usage_details": {"input": int, "output": int, "total": int},
+            "cost_details": {"input": float, "output": float, "total": float} or None
+        }
+        Returns None for cost_details if calculation fails (Langfuse can infer if model is defined).
+    """
+    tokens = agent_metrics.get('tokens', {}) if agent_metrics else {}
+    input_tokens = tokens.get('input', 0) or 0
+    output_tokens = tokens.get('output', 0) or 0
+    
+    # Build usage_details as per Langfuse documentation
+    usage_details = {
+        "input": input_tokens,
+        "output": output_tokens
+    }
+    # Add total if available, otherwise Langfuse will calculate it
+    if tokens.get('total'):
+        usage_details["total"] = tokens.get('total')
+    
+    # Calculate cost_details using model pricing
+    cost_details = None
+    try:
+        from shared.model_config import get_bedrock_cost_per_token
+        cost_config = get_bedrock_cost_per_token(model_id)
+        input_cost = input_tokens * cost_config["input"]
+        output_cost = output_tokens * cost_config["output"]
+        
+        cost_details = {
+            "input": round(input_cost, 8),  # Round to 8 decimal places for precision
+            "output": round(output_cost, 8)
+        }
+        # Add total cost
+        total_cost = input_cost + output_cost
+        cost_details["total"] = round(total_cost, 8)
+    except Exception as e:
+        logger.debug(f"Failed to calculate cost for model {model_id}: {e}. Langfuse may infer cost if model is defined.")
+        # Continue without cost_details - Langfuse can infer it if model is defined in Langfuse
+    
+    return {
+        "usage_details": usage_details,
+        "cost_details": cost_details
+    }
+
+
 @contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
     """
@@ -234,21 +295,50 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
             )
             
             if sql_gen_span:
-                # Update span with both manual timing and Strands metrics
-                span_metadata = {"duration_seconds": sql_gen_time}
-                if agent_metrics:
-                    span_metadata.update({
-                        "strands_total_duration": agent_metrics.get('total_duration', 0),
-                        "strands_cycle_count": agent_metrics.get('cycle_count', 0),
-                        "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
-                        "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
-                        "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
-                        "strands_latency_ms": agent_metrics.get('latency_ms', 0)
-                    })
-                sql_gen_span.update(
-                    output={"sql_query": sql_query},  # Actual SQL output for token calculation
-                    metadata=span_metadata
-                )
+                # Calculate usage and cost for Langfuse tracking
+                # Reference: https://langfuse.com/docs/observability/features/token-and-cost-tracking
+                try:
+                    usage_cost = _calculate_usage_and_cost(agent_metrics, model_id)
+                    
+                    # Update span with usage and cost details
+                    update_kwargs = {
+                        "output": {"sql_query": sql_query},
+                        "usage_details": usage_cost["usage_details"]
+                    }
+                    if usage_cost["cost_details"]:
+                        update_kwargs["cost_details"] = usage_cost["cost_details"]
+                    
+                    sql_gen_span.update(**update_kwargs)
+                    
+                    # Also update metadata with Strands metrics for backward compatibility
+                    span_metadata = {"duration_seconds": sql_gen_time}
+                    if agent_metrics:
+                        span_metadata.update({
+                            "strands_total_duration": agent_metrics.get('total_duration', 0),
+                            "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                            "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                            "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                            "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                            "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                        })
+                    sql_gen_span.update(metadata=span_metadata)
+                except Exception as update_err:
+                    logger.warning(f"Failed to update Langfuse generation with usage/cost: {update_err}")
+                    # Fallback to original update without usage/cost
+                    span_metadata = {"duration_seconds": sql_gen_time}
+                    if agent_metrics:
+                        span_metadata.update({
+                            "strands_total_duration": agent_metrics.get('total_duration', 0),
+                            "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                            "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                            "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                            "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                            "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                        })
+                    sql_gen_span.update(
+                        output={"sql_query": sql_query},
+                        metadata=span_metadata
+                    )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
         user_question = payload.get("user_question", "")
