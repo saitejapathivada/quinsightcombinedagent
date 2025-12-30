@@ -705,7 +705,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               <BarChart 
                 data={rechartsData} 
                 layout="vertical"
-                margin={config.margin || { top: 20, right: 30, left: 150, bottom: 40 }}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
               >
                 {renderGradients()}
                 <CartesianGrid 
@@ -740,7 +740,6 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                   dataKey={yAxisKey}
                   stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
                   tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  width={140}
                   label={{ 
                     value: yAxisLabel, 
                     angle: -90, 
