@@ -366,7 +366,6 @@ export default function App() {
   } = useAppData({
     isAuthenticated,
     isCheckingAuth,
-    sessionId,
     activeRole: selectedRole?.name, // Pass the role name (e.g., "Personal Loans", "Credit")
   });
   

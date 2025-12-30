@@ -18,7 +18,6 @@ import {
 interface UseAppDataProps {
   isAuthenticated: boolean;
   isCheckingAuth: boolean;
-  sessionId: string | null;
   activeRole?: string; // The selected role name (e.g., "Credit", "Personal Loans")
 }
 
@@ -38,7 +37,6 @@ interface UseAppDataReturn {
 export function useAppData({
   isAuthenticated,
   isCheckingAuth,
-  sessionId,
   activeRole,
 }: UseAppDataProps): UseAppDataReturn {
   const [faqQueries, setFaqQueries] = useState<FaqQuestion[]>([]);
