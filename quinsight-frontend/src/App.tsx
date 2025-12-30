@@ -36,12 +36,18 @@ import {
   executeFaqById,
   generateSessionId,
   type QueryResponse,
+  type SessionMetrics,
   type PipelineProgressEvent,
   type PipelineProgressCallback,
   type SavedQuery,
 } from "./services/api";
 import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
 import { saveRecentQuery, getRecentQueries, clearRecentQueries, type RecentQuery } from "./utils/recentQueries";
+import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
+import { 
+  extractMetricsFromAgentMetrics, 
+  createEmptySessionMetrics 
+} from "./utils/sessionMetrics";
 // import logoImage from 'figma:asset/e8407959466fc3dfc24991fc33f93d75f5149e73.png';
 // TODO: Replace with actual logo image
 const logoImage = '/vite.svg'; // Placeholder - replace with your logo
@@ -105,7 +111,7 @@ export default function App() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [sessionLogs, setSessionLogs] = useState<LogEntry[]>([]);
   const [_isLoading, setIsLoading] = useState(false);
-  const [_questionsAsked, setQuestionsAsked] = useState(0);
+  // questionsAsked is now tracked in accumulatedSessionMetrics
   const [isViewingRecentQuery, setIsViewingRecentQuery] = useState(false);
 
   // Initialize Azure AD and check authentication on mount
@@ -221,8 +227,10 @@ export default function App() {
             console.log('User not authenticated');
             setIsAuthenticated(false);
             setShowRoleSelection(false);
-            // Clear session ID if user is not authenticated
+            // Clear session storage items if user is not authenticated
             sessionStorage.removeItem('quinsight-session-id');
+            clearRecentQueries();
+            clearSessionMetrics();
           }
         }
       } catch (error) {
@@ -301,6 +309,10 @@ export default function App() {
       clearRecentQueries();
       setRecentQueries([]);
       
+      // Clear session metrics
+      clearSessionMetrics();
+      setAccumulatedSessionMetrics(createEmptySessionMetrics());
+      
       await azureLogout();
       // azureLogout will redirect, but clear local state just in case
       setIsAuthenticated(false);
@@ -320,6 +332,10 @@ export default function App() {
       clearRecentQueries();
       setRecentQueries([]);
       
+      // Clear session metrics
+      clearSessionMetrics();
+      setAccumulatedSessionMetrics(createEmptySessionMetrics());
+      
       setIsAuthenticated(false);
       setUserInfo(null);
       localStorage.removeItem('isAuthenticated');
@@ -332,13 +348,20 @@ export default function App() {
   // Recent queries state (stored in sessionStorage, not from backend)
   const [recentQueries, setRecentQueries] = useState<RecentQuery[]>([]);
   
+  // Local accumulated session metrics (from agent_metrics_combined in query responses)
+  // Initialize from sessionStorage if available, otherwise start with empty metrics
+  const [accumulatedSessionMetrics, setAccumulatedSessionMetrics] = useState<SessionMetrics>(() => {
+    const stored = getSessionMetrics();
+    return stored || createEmptySessionMetrics();
+  });
+  
   // Use custom hook for data fetching (only fetches when authenticated)
   const {
     faqQueries,
     savedQueries: appDataSavedQueries,
     infrastructureSpend,
     systemMetrics,
-    sessionMetrics,
+    sessionMetrics: backendSessionMetrics,
     isLoading: _isAppDataLoading, // Available for future use (e.g., loading indicators)
     error: appDataError,
   } = useAppData({
@@ -347,6 +370,29 @@ export default function App() {
     sessionId,
     activeRole: selectedRole?.name, // Pass the role name (e.g., "Personal Loans", "Credit")
   });
+  
+  // Initialize metrics from backend if available (preserve frontend question count from sessionStorage)
+  useEffect(() => {
+    if (backendSessionMetrics) {
+      setAccumulatedSessionMetrics(prev => {
+        const updated = {
+          ...backendSessionMetrics,
+          questionsAsked: prev.questionsAsked, // Keep frontend-tracked question count from sessionStorage
+        };
+        // Save updated metrics to sessionStorage
+        saveSessionMetrics(updated);
+        return updated;
+      });
+    }
+  }, [backendSessionMetrics]);
+  
+  // Save metrics to sessionStorage whenever they change
+  useEffect(() => {
+    saveSessionMetrics(accumulatedSessionMetrics);
+  }, [accumulatedSessionMetrics]);
+  
+  // Use metrics for display (backend provides cumulative totals in agent_metrics_combined)
+  const sessionMetrics = accumulatedSessionMetrics;
   
   // Merge saved queries from hook with local state if needed
   useEffect(() => {
@@ -985,7 +1031,7 @@ export default function App() {
     // No longer need to manually animate steps here
   };
 
-  const executeQuery = async (queryText: string, isRetry = false) => {
+  const executeQuery = async (queryText: string, _isRetry = false) => {
     if (viewMode === 'conversation') {
       processConversationQuery(queryText);
       return;
@@ -1005,9 +1051,7 @@ export default function App() {
     resetSteps();
     setSessionKey(prev => prev + 1);
     
-    if (!isRetry) {
-      setQuestionsAsked((prev: number) => prev + 1);
-    }
+    // Note: questionsAsked is now tracked in accumulatedSessionMetrics when metrics are extracted from response
 
     // Create or get session ID - ensure we have one before making query
     // Check sessionStorage first, then state, then create new one
@@ -1043,6 +1087,22 @@ export default function App() {
         setApiError(null);
         setIsAnimating(false);
         setAppState('results');
+        
+        // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
+        // Note: questionsAsked is tracked on frontend, not from backend
+        if (response.agent_metrics_combined) {
+          const metrics = extractMetricsFromAgentMetrics(response.agent_metrics_combined);
+          setAccumulatedSessionMetrics(prev => ({
+            ...metrics,
+            questionsAsked: prev.questionsAsked + 1, // Increment frontend question count
+          }));
+        } else {
+          // If no metrics, still increment question count
+          setAccumulatedSessionMetrics(prev => ({
+            ...prev,
+            questionsAsked: prev.questionsAsked + 1,
+          }));
+        }
         
         // Save to recent queries after successful completion
         saveRecentQuery(queryText, response, sessionLogs, steps);
@@ -1169,7 +1229,7 @@ export default function App() {
     resetSteps();
     setSessionKey(prev => prev + 1);
     
-    setQuestionsAsked(prev => prev + 1);
+    // Note: questionsAsked is now tracked in accumulatedSessionMetrics when metrics are extracted from response
 
     // Create or get session ID - ensure we have one (FAQ queries don't require session ID, but we'll maintain consistency)
     // Check sessionStorage first, then state, then create new one
@@ -1202,6 +1262,22 @@ export default function App() {
         setApiError(null);
         setIsAnimating(false);
         setAppState('results');
+        
+        // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
+        // Note: questionsAsked is tracked on frontend, not from backend
+        if (response.agent_metrics_combined) {
+          const metrics = extractMetricsFromAgentMetrics(response.agent_metrics_combined);
+          setAccumulatedSessionMetrics(prev => ({
+            ...metrics,
+            questionsAsked: prev.questionsAsked + 1, // Increment frontend question count
+          }));
+        } else {
+          // If no metrics, still increment question count
+          setAccumulatedSessionMetrics(prev => ({
+            ...prev,
+            questionsAsked: prev.questionsAsked + 1,
+          }));
+        }
         
         // Save to recent queries after successful completion
         saveRecentQuery(questionText, response, sessionLogs, steps);

@@ -217,11 +217,13 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
                   hasQuery: !!parsed.query,
                   hasData: !!parsed.data,
                   hasVisualization: !!parsed.visualization,
+                  hasAgentMetrics: !!parsed.agent_metrics_combined,
                 });
                 // Transform the final response to QueryResponse format
                 const bedrockResponse: BedrockAgentCoreResponse = {
                   query: parsed.query,
                   data: parsed.data || [],
+                  agent_metrics_combined: parsed.agent_metrics_combined,
                   visualization: parsed.visualization,
                 };
                 const transformed = transformBedrockResponse(bedrockResponse);
@@ -261,6 +263,7 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
               const bedrockResponse: BedrockAgentCoreResponse = {
                 query: parsed.query,
                 data: parsed.data || [],
+                agent_metrics_combined: parsed.agent_metrics_combined,
                 visualization: parsed.visualization,
               };
               return transformBedrockResponse(bedrockResponse);
@@ -457,6 +460,26 @@ export interface PipelineProgressEvent {
   error?: string;        // Present when status is "error"
 }
 
+// Agent Metrics Combined Type
+export interface AgentMetricsCombined {
+  total_duration?: number;
+  total_cycles?: number;
+  total_tokens?: {
+    input?: number;
+    output?: number;
+    total?: number;
+  };
+  total_latency_ms?: number;
+  agent_count?: number;
+  agents?: string[];
+  total_questions?: number;
+  cost?: {
+    input_cost?: number;
+    output_cost?: number;
+    total_cost?: number;
+  };
+}
+
 // Final Response Event Type
 export interface FinalResponseEvent {
   type: "final_response";
@@ -558,6 +581,7 @@ export interface FinalResponseEvent {
       visualization_rows?: number;
     };
   };
+  agent_metrics_combined?: AgentMetricsCombined;
 }
 
 // Progress callback type
@@ -684,6 +708,7 @@ export interface QueryResponse {
     tokensUsed?: number;
     cost?: number;
   };
+  agent_metrics_combined?: AgentMetricsCombined;
   error?: string;
 }
 
@@ -1283,6 +1308,7 @@ export interface FaqQuestion {
 interface BedrockAgentCoreResponse {
   query: string;
   data: any[];
+  agent_metrics_combined?: AgentMetricsCombined;
   visualization?: {
     query?: string; // Optional query string in visualization wrapper
     status?: string;
@@ -1524,6 +1550,7 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
         tokensUsed: 0,
         cost: 0,
       },
+      agent_metrics_combined: bedrockResponse.agent_metrics_combined,
     };
 }
 
