@@ -351,6 +351,57 @@ class QuinstreetAPIStackV2(Stack):
         recent_queries_session_resource.add_method("DELETE", recent_queries_integration, **method_options)
 
         # ========================================
+        # Infrastructure Spend Lambda (V2)
+        # ========================================
+        infrastructure_spend_lambda = lambda_.Function(
+            self,
+            "InfrastructureSpendLambda",
+            function_name=f"{lambda_name}-infrastructure-spend",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            code=lambda_.Code.from_asset(
+                str(Path(__file__).parent.parent.parent / "lambda"),
+                exclude=["*.pyc", "__pycache__", "*.md", "faq_redshift_handler.py", "azure_ad_authorizer.py"]
+            ),
+            handler="infrastructure_spend_handler.lambda_handler",
+            timeout=Duration.seconds(30),
+            memory_size=256,
+            log_retention=logs.RetentionDays.ONE_WEEK,
+        )
+
+        # Grant Cost Explorer API permissions
+        # Reference: https://docs.aws.amazon.com/cost-management/latest/userguide/ce-api.html
+        # Best practice: Create unique role with minimal required permissions
+        infrastructure_spend_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="CostExplorerReadOnlyAccess",
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "ce:GetCostAndUsage",  # Primary API for cost data
+                    "ce:GetDimensionValues",  # Get dimension values (service names, etc.)
+                ],
+                resources=["*"],  # Cost Explorer doesn't support resource-level permissions
+            )
+        )
+
+        # ========================================
+        # Infrastructure Spend API Route
+        # ========================================
+        infrastructure_spend_resource = api.root.add_resource("infrastructure-spend")
+        infrastructure_spend_integration = apigw.LambdaIntegration(
+            infrastructure_spend_lambda,
+            proxy=True,
+        )
+
+        # Use the same method_options (includes Azure AD authorizer if enabled)
+        # method_options is already defined above (line ~259-261) and includes authorizer
+        infrastructure_spend_resource.add_method(
+            "GET",
+            infrastructure_spend_integration,
+            **method_options  # Reuses the same authorizer configuration as other endpoints
+        )
+
+        # ========================================
         # Outputs (V2 exports)
         # ========================================
         CfnOutput(
