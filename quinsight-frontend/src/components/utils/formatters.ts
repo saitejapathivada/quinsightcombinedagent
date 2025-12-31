@@ -463,8 +463,6 @@ export const exportToPDF = async (
     // 1. Metadata Header
     doc.setFontSize(10);
     doc.setTextColor(0, 0, 0); // Black text
-    doc.text(`Chart Export: ${chartTitle}`, margin, yPos);
-    yPos += 6;
     doc.text('Exported from Quinsight Workspace', margin, yPos);
     yPos += 6;
     
@@ -605,6 +603,11 @@ export const exportToPDF = async (
             doc.text('Visualization:', margin, yPos);
             yPos += 8;
             
+            doc.setFontSize(10);
+            doc.setFont('helvetica', 'normal');
+            doc.text(`Chart Export: ${chartTitle}`, margin, yPos);
+            yPos += 6;
+            
             doc.addImage(imgData, 'PNG', margin, yPos, imgWidth, imgHeight);
             yPos += imgHeight + 15; // Extra spacing after visualization
             URL.revokeObjectURL(url);
@@ -678,12 +681,12 @@ const addDataAndInsightsToPDF = (
     });
     yPos += 7;
 
-    // Table rows
+    // Table rows - display all rows (with automatic page breaks)
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(0, 0, 0); // Black text
     
-    tableData.slice(0, 20).forEach((row: any) => { // Limit to 20 rows to avoid page overflow
+    tableData.forEach((row: any) => {
       checkPageBreak(6);
       
       columns.forEach((col, index) => {
@@ -695,14 +698,6 @@ const addDataAndInsightsToPDF = (
       });
       yPos += 6;
     });
-
-    if (tableData.length > 20) {
-      yPos += 5;
-      doc.setFontSize(8);
-      doc.setTextColor(0, 0, 0); // Black text
-      doc.text(`... and ${tableData.length - 20} more rows`, margin, yPos);
-      yPos += 10;
-    }
     
     yPos += 10; // Extra spacing after table
   }

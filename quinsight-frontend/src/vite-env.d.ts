@@ -11,6 +11,11 @@ interface ImportMetaEnv {
   readonly VITE_AZURE_API_SCOPE?: string;
   readonly VITE_AZURE_GROUP_PERSONAL_LOANS?: string;
   readonly VITE_AZURE_GROUP_CREDIT?: string;
+  // Application Configuration
+  readonly VITE_MAX_RECENT_QUERIES?: string;
+  readonly VITE_API_TIMEOUT?: string;
+  readonly VITE_MAX_RETRIES?: string;
+  readonly VITE_RETRY_DELAY?: string;
 }
 
 interface ImportMeta {

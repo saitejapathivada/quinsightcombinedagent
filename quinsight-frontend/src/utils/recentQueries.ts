@@ -1,6 +1,7 @@
 import { QueryResponse } from "../services/api";
 import { LogEntry } from "../components/SessionTracing";
 import { ExecutionStep } from "../components/ExecutionStepper";
+import { APP_CONFIG } from "../config/app";
 
 export interface RecentQuery {
   id: string; // timestamp-based ID: `recent-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`
@@ -12,11 +13,10 @@ export interface RecentQuery {
 }
 
 const STORAGE_KEY = 'quinsight-recent-queries';
-const MAX_RECENT_QUERIES = 10;
 
 /**
  * Save a recent query to sessionStorage
- * Enforces sliding window of MAX_RECENT_QUERIES (10)
+ * Enforces sliding window of MAX_RECENT_QUERIES (configurable via VITE_MAX_RECENT_QUERIES)
  */
 export function saveRecentQuery(
   questionText: string,
@@ -45,7 +45,7 @@ export function saveRecentQuery(
     const updated = [newQuery, ...existing];
     
     // Enforce sliding window - keep only last MAX_RECENT_QUERIES
-    const trimmed = updated.slice(0, MAX_RECENT_QUERIES);
+    const trimmed = updated.slice(0, APP_CONFIG.MAX_RECENT_QUERIES);
     
     // Save to sessionStorage
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));

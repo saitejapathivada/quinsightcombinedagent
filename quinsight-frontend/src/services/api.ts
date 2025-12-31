@@ -24,7 +24,9 @@ console.log('API Configuration:', {
     VITE_BEDROCK_AGENTCORE_ENDPOINT: import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT,
   }
 });
-const API_TIMEOUT = 120000; // 120 seconds - Bedrock queries can take longer
+
+// Import app configuration for timeouts and retries
+import { APP_CONFIG } from '../config/app';
 
 // Helper function to get headers with Azure AD bearer token
 async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Record<string, string>> {
@@ -783,8 +785,6 @@ export interface SystemHealthResponse {
  */
 export async function executeQuery(request: QueryRequest, retryCount: number = 0): Promise<QueryResponse> {
   const sessionId = request.sessionId || generateSessionId();
-  const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
-  const RETRY_DELAY = 2000; // Wait 2 seconds before retry
   
   // Generate unique trace ID for this request (new for each query)
   const traceId = generateTraceId();
@@ -830,7 +830,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
       method: 'POST',
         headers,
         body: requestBody,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
       const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -943,14 +943,14 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
           const isEmptyStreamError = sseError instanceof Error && 
             sseError.message.includes('SSE stream was empty');
           
-          if (isEmptyStreamError && retryCount < MAX_RETRIES) {
+          if (isEmptyStreamError && retryCount < APP_CONFIG.MAX_RETRIES) {
             console.warn(
               `Empty SSE stream detected (possible backend cold start). ` +
-              `Retrying in ${RETRY_DELAY}ms... (attempt ${retryCount + 1}/${MAX_RETRIES})`
+              `Retrying in ${APP_CONFIG.RETRY_DELAY}ms... (attempt ${retryCount + 1}/${APP_CONFIG.MAX_RETRIES})`
             );
             
             // Wait before retrying to allow backend to initialize
-            await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+            await new Promise(resolve => setTimeout(resolve, APP_CONFIG.RETRY_DELAY));
             
             // Retry the query
             return executeQuery(request, retryCount + 1);
@@ -960,7 +960,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
           const enhancedError = new Error(
             `SSE stream was empty - no data received from backend. ` +
             `AWS Request ID: ${awsRequestId}. ` +
-            `${retryCount >= MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
+            `${retryCount >= APP_CONFIG.MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
             `This may indicate: (1) Backend cold start/initialization delay, (2) Backend processing error, ` +
             `(3) Authentication/authorization issue (check token expiration), ` +
             `(4) Query processing failure, or (5) Rate limiting. ` +
@@ -1021,7 +1021,7 @@ export async function getPipelineStatus(sessionId: string): Promise<PipelineResp
     const response = await fetch(`${API_BASE_URL}/query/pipeline/${sessionId}`, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1046,7 +1046,7 @@ export async function getSessionMetrics(sessionId: string): Promise<SessionMetri
     const response = await fetch(`${API_BASE_URL}/session/metrics/${sessionId}`, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1126,7 +1126,7 @@ export async function saveQuery(questionText: string, sqlQuery: string): Promise
         question_text: questionText,
         sql_query: sqlQuery
       }),
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1177,7 +1177,7 @@ export async function deleteSavedQuery(queryId: string): Promise<{ success: bool
     const response = await fetch(url, {
       method: 'DELETE',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1225,7 +1225,7 @@ export async function getSavedQueries(): Promise<SavedQuery[]> {
     const response = await fetch(url, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1305,7 +1305,7 @@ export async function createSession(): Promise<{ sessionId: string }> {
     const response = await fetch(url, {
       method: 'POST',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1473,7 +1473,7 @@ export async function getFaqQueries(activeRole?: string): Promise<FaqQuestion[]>
     const response = await fetch(url, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1593,8 +1593,6 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
 export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0, onProgress?: PipelineProgressCallback): Promise<QueryResponse> {
   // Use provided sessionId or generate a new one (for backward compatibility)
   const currentSessionId = sessionId || generateSessionId();
-  const MAX_RETRIES = 1; // Retry once for empty SSE streams (backend cold start)
-  const RETRY_DELAY = 2000; // Wait 2 seconds before retry
   
   // Generate unique trace ID for this request (new for each query)
   const traceId = generateTraceId();
@@ -1641,7 +1639,7 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
         method: 'POST',
         headers,
         body: requestBody,
-        signal: AbortSignal.timeout(API_TIMEOUT),
+        signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
       });
 
       console.log('FAQ Response received:', {
@@ -1736,14 +1734,14 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
           const isEmptyStreamError = sseError instanceof Error && 
             sseError.message.includes('SSE stream was empty');
           
-          if (isEmptyStreamError && retryCount < MAX_RETRIES) {
+          if (isEmptyStreamError && retryCount < APP_CONFIG.MAX_RETRIES) {
             console.warn(
               `Empty SSE stream detected for FAQ query (possible backend cold start). ` +
-              `Retrying in ${RETRY_DELAY}ms... (attempt ${retryCount + 1}/${MAX_RETRIES})`
+              `Retrying in ${APP_CONFIG.RETRY_DELAY}ms... (attempt ${retryCount + 1}/${APP_CONFIG.MAX_RETRIES})`
             );
             
             // Wait before retrying to allow backend to initialize
-            await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+            await new Promise(resolve => setTimeout(resolve, APP_CONFIG.RETRY_DELAY));
             
             // Retry the FAQ query with same sessionId and onProgress callback
             return executeFaqById(questionId, currentSessionId, retryCount + 1, onProgress);
@@ -1753,7 +1751,7 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
           const enhancedError = new Error(
             `SSE stream was empty - no data received from backend. ` +
             `AWS Request ID: ${awsRequestId}. ` +
-            `${retryCount >= MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
+            `${retryCount >= APP_CONFIG.MAX_RETRIES ? '(Retries exhausted) ' : ''}` +
             `This may indicate: (1) Backend cold start/initialization delay, (2) Backend processing error, ` +
             `(3) Authentication/authorization issue (check token expiration), ` +
             `(4) Query processing failure, or (5) Rate limiting. ` +
@@ -1845,7 +1843,7 @@ export async function getInfrastructureSpend(): Promise<InfrastructureSpend | nu
     const response = await fetch(`${API_BASE_URL}/infrastructure/spend`, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
@@ -1888,7 +1886,7 @@ export async function getSystemMetrics(): Promise<SystemMetrics | null> {
     const response = await fetch(`${API_BASE_URL}/system/metrics`, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
     });
 
     if (!response.ok) {
