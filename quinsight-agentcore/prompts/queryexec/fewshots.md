@@ -2,7 +2,8 @@
 
 **CRITICAL: Date Handling (MANDATORY FOR ALL QUERIES)**
 - **ALWAYS** use `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations
-- **ALWAYS** include both date columns in FROM clause if table contains them
+- **IMPORTANT:** trx_Date is NOT a column in the table - it must always be written as the full COALESCE expression
+- **NEVER** write `trx_Date` as a column name in SQL - always use `COALESCE(be_conversion_created_date, traffic_day)`
 - **NEVER** use individual date columns directly - always use COALESCE calculation
 - Applies to: SELECT, WHERE, GROUP BY, ORDER BY clauses
 
@@ -25,6 +26,8 @@ Grounding Payload:
   "group_by": ["week"],
   "aggregations": [{"function": "SUM", "column": "revenue"}]
 }
+
+NOTE: "trx_Date" in the filter is a logical reference that you must expand to COALESCE(be_conversion_created_date, traffic_day) in your SQL
 ```
 
 **Output:**
@@ -59,6 +62,8 @@ Grounding Payload:
   "group_by": ["month"],
   "aggregations": [{"function": "SUM", "column": "revenue"}]
 }
+
+NOTE: "trx_Date" in the filter is a logical reference that you must expand to COALESCE(be_conversion_created_date, traffic_day) in your SQL
 ```
 
 **Output:**
@@ -100,6 +105,8 @@ Grounding Payload:
     "expression": "SUM(COALESCE(revenue, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0)"
   }]
 }
+
+NOTE: "trx_Date" in the filter is a logical reference that you must expand to COALESCE(be_conversion_created_date, traffic_day) in your SQL
 ```
 
 **Output:**
@@ -143,6 +150,8 @@ Grounding Payload:
   "limit": 5,
   "having": [{"column": "revenue", "operator": ">", "value": 0}]
 }
+
+NOTE: "trx_Date" in the filter is a logical reference that you must expand to COALESCE(be_conversion_created_date, traffic_day) in your SQL
 ```
 
 **Output:**
@@ -203,6 +212,8 @@ Grounding Payload:
   "limit": 5,
   "having": [{"column": "media_margin", "operator": ">", "value": 0}]
 }
+
+NOTE: "trx_Date" in the filter is a logical reference that you must expand to COALESCE(be_conversion_created_date, traffic_day) in your SQL
 ```
 
 **Output:**
@@ -241,6 +252,8 @@ Grounding Payload:
   "group_by": ["week"],
   "aggregations": [{"function": "SUM", "column": "revenue"}]
 }
+
+NOTE: "trx_Date" in the filter is a logical reference that you must expand to COALESCE(be_conversion_created_date, traffic_day) in your SQL
 ```
 
 **WRONG (Single Total - DO NOT DO THIS):**
@@ -274,6 +287,50 @@ ORDER BY week ASC
 - If user asks for metrics "past N weeks/months" → MUST return time-series drill-down
 - If user explicitly asks for "total" or "sum" without time context → Can return single value
 - When in doubt, return drill-down data for time-based queries
+
+---
+
+## Example 7: Bot Traffic Analysis (String Field Handling)
+
+**Input:**
+```
+User Question: Show bot clicks ratio by media channel
+
+Grounding Payload:
+{
+  "tables": ["bt_pl_summary_13mo_ctas"],
+  "columns": ["be_conversion_created_date", "traffic_day", "tdc_media_channel", "quad_is_robot", "tdc_clicks", "tdc_hostpost_click", "unique_sh_offer_clicks"],
+  "filters": [{"column": "trx_Date", "operator": ">=", "value": {"relative": "last", "unit": "months", "count": 3}}],
+  "group_by": ["tdc_media_channel"],
+  "aggregations": [
+    {"function": "SUM", "column": "tdc_clicks"},
+    {"function": "SUM", "column": "tdc_hostpost_click"},
+    {"function": "SUM", "column": "unique_sh_offer_clicks"}
+  ]
+}
+
+NOTE: "trx_Date" in the filter is a logical reference that you must expand to COALESCE(be_conversion_created_date, traffic_day) in your SQL
+```
+
+**Output:**
+```sql
+SELECT 
+    tdc_media_channel,
+    SUM(CASE WHEN quad_is_robot = '1' THEN 1 ELSE 0 END) AS bot_clicks,
+    SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0)) AS total_clicks,
+    SUM(CASE WHEN quad_is_robot = '1' THEN 1 ELSE 0 END) / NULLIF(SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0)), 0) AS bot_ratio
+FROM quinsight.bt_pl_summary_13mo_ctas
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
+GROUP BY 1
+ORDER BY 1 ASC
+```
+
+**Key Points:**
+- **CRITICAL:** `quad_is_robot` is a VARCHAR field - uses string comparison `= '1'` with quotes
+- NEVER use `COALESCE(quad_is_robot, 0) = 1` - this causes type mismatch errors
+- Total clicks formula uses proper aggregation of click fields
+- Bot ratio uses NULLIF to avoid division by zero
+- Uses CASE WHEN to count bot records
 
 ---
 
@@ -324,10 +381,25 @@ ORDER BY month ASC  -- Default ordering
 
 ## Common Mistakes to Avoid
 
+**Using trx_Date as a column name (WRONG):**
+```sql
+WHERE trx_Date >= DATEADD(month, -3, CURRENT_DATE)  -- WRONG - trx_Date is not a column
+WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)  -- CORRECT
+```
+
 **Using individual date columns (WRONG):**
 ```sql
 WHERE be_conversion_created_date >= DATEADD(month, -3, CURRENT_DATE)  -- WRONG
 WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)  -- CORRECT
+```
+
+**Treating quad_is_robot as numeric (WRONG):**
+```sql
+-- WRONG: Numeric comparison without quotes
+SUM(CASE WHEN COALESCE(quad_is_robot, 0) = 1 THEN 1 ELSE 0 END)  -- WRONG - it's a string field
+
+-- CORRECT: String comparison with quotes
+SUM(CASE WHEN quad_is_robot = '1' THEN 1 ELSE 0 END)  -- CORRECT
 ```
 
 **Missing COALESCE in aggregations (WRONG):**
@@ -393,15 +465,18 @@ HAVING SUM(COALESCE(revenue, 0)) > 0  -- CORRECT
 ## Key Reminders
 
 1. **Column names are CASE-SENSITIVE** - Use exactly as provided
-2. **Always use COALESCE** - Every aggregation must wrap column in COALESCE
+2. **Always use COALESCE** - Every numeric aggregation must wrap column in COALESCE (not for string fields)
 3. **Always use NULLIF** - Every division must use NULLIF for denominator
 4. **Date handling (MANDATORY)** - ALWAYS use `COALESCE(be_conversion_created_date, traffic_day)` for ALL date operations
-5. **Time-based queries (CRITICAL)** - When user asks for metrics over a time period (past N weeks/months), ALWAYS return drill-down data with date grouping, NOT a single total
-6. **Relative dates** - Always use CURRENT_DATE with DATEADD (not MAX date from data)
-7. **Formulas** - Use exact formula expressions from grounding payload
-8. **Table names** - Always include schema prefix `quinsight.`
-9. **Column aliases** - Simple names, no spaces, no quotes
-10. **ORDER BY** - Include for consistent results (especially time series)
-11. **LIMIT** - Only for Top N queries (Top 5, Top 10, etc.), NOT for general queries
+5. **"trx_Date" is NOT a column** - When grounding payload mentions "trx_Date", replace it with `COALESCE(be_conversion_created_date, traffic_day)` in SQL
+6. **NEVER write trx_Date in SQL** - It's a logical reference, not a real column. Always expand to full COALESCE expression
+7. **quad_is_robot is a VARCHAR** - Use string comparisons: `quad_is_robot = '1'` (with quotes), NOT numeric comparisons
+8. **Time-based queries (CRITICAL)** - When user asks for metrics over a time period (past N weeks/months), ALWAYS return drill-down data with date grouping, NOT a single total
+9. **Relative dates** - Always use CURRENT_DATE with DATEADD (not MAX date from data)
+10. **Formulas** - Use exact formula expressions from grounding payload
+11. **Table names** - Always include schema prefix `quinsight.`
+12. **Column aliases** - Simple names, no spaces, no quotes
+13. **ORDER BY** - Include for consistent results (especially time series)
+14. **LIMIT** - Only for Top N queries (Top 5, Top 10, etc.), NOT for general queries
 
 **Remember: Return ONLY the SQL query - nothing else!**

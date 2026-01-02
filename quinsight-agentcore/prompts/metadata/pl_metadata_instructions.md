@@ -49,15 +49,17 @@ Columns that represent dates or periods:
 
 Unified transaction date (trx_Date):
 
+* **CRITICAL:** trx_Date is NOT an actual column in the table - it is a calculated expression
 * Define trx_Date as:
   COALESCE(be_conversion_created_date, traffic_day)
-* Use trx_Date in the grounding when the user refers to generic “date”, “day”, “time period”, “over time”, etc.
+* When the user refers to generic "date", "day", "time period", "over time", the grounding payload should use "trx_Date" as the filter column name, but understand that the SQL generator will replace this with the full COALESCE expression
+* When using trx_Date in filters, you MUST include both be_conversion_created_date and traffic_day in the columns array
 
 Time grouping guidance:
 
-* Daily: use trx_Date
-* Monthly: use DATE_TRUNC('month', trx_Date)
-* Yearly: use EXTRACT(YEAR FROM trx_Date)
+* Daily: use the COALESCE expression directly
+* Monthly: use DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
+* Yearly: use EXTRACT(YEAR FROM COALESCE(be_conversion_created_date, traffic_day))
 * “By commission month” or “by payout month”: use publisher_commission_month or qmp_commissionable_month when explicitly mentioned.
 
 3. Column classification and meanings
@@ -166,8 +168,12 @@ These are numeric measures that represent volume at different stages in the funn
 
 3.9 Data quality and bot-related flags
 
-* quad_is_robot: indicator that the traffic/record is from a robot or not.
-  This can be used to exclude robot traffic if business rules require.
+* quad_is_robot: indicator that the traffic/record is from a robot or not (character varying/string field, not numeric).
+  - **IMPORTANT:** This is a VARCHAR field - use string comparisons like `quad_is_robot = '1'` or `quad_is_robot IS NULL`
+  - **NEVER** use numeric comparisons like `= 1` or `= 0` without quotes
+  - To count bot clicks: `SUM(CASE WHEN quad_is_robot = '1' THEN 1 ELSE 0 END)`
+  - To filter out bots: `WHERE quad_is_robot IS NULL OR quad_is_robot != '1'`
+  - This can be used to exclude robot traffic if business rules require.
 
 4. SQL and calculation rules
 

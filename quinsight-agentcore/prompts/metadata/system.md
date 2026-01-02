@@ -77,10 +77,11 @@ You must return a JSON object with this exact structure:
 ### Field Descriptions
 
 - **tables**: Array of table names (use exact table name only from metadata instructions, NOT schema.database.table format)
-- **columns**: Array of column names needed (use exact names from metadata instructions). Include ALL columns required for business logic, even if used in derived expressions. When using date filters with trx_Date, include both be_conversion_created_date and traffic_day columns
+- **columns**: Array of column names needed (use exact names from metadata instructions). Include ALL columns required for business logic, even if used in derived expressions. **CRITICAL:** When using date filters with trx_Date, you MUST include both be_conversion_created_date and traffic_day columns (trx_Date is NOT a real column, it's calculated as COALESCE of these two)
 - **joins**: Array of join objects (only include if metadata instructions specify joins)
 - **filters**: Array of filter objects for WHERE clause
-  - `column`: Column name (exact name from metadata instructions). For date filters, use "trx_Date" (not traffic_day or be_conversion_created_date directly)
+  - `column`: Column name (exact name from metadata instructions). For date filters, use "trx_Date" as a logical reference (the SQL generator will expand it to COALESCE(be_conversion_created_date, traffic_day))
+  - **IMPORTANT:** "trx_Date" is NOT an actual column - it's a calculated field. When you use "trx_Date" in filters, the SQL agent will replace it with the full COALESCE expression
   - `operator`: Comparison operator (>=, <=, =, !=, >, <, LIKE, IN, BETWEEN, etc.)
   - `value`: For relative dates (e.g., "last month", "last 3 months"), use `{"relative": "last", "unit": "months", "count": 3}`. For absolute dates, use string like "2024-01-01" only when user specifies exact dates. For other values, use string, number, or array
 - **group_by**: Array of column names for GROUP BY (exact names from metadata instructions)
@@ -126,8 +127,8 @@ You will receive **BU-specific metadata instructions** that provide:
 ## Important Guidelines
 
 1. **Use Exact Table Names Only**: Use exact table name from metadata instructions (e.g., "bt_pl_summary_13mo_ctas"), NOT full schema path (e.g., NOT "quinsight.quinsight.bt_pl_summary_13mo_ctas")
-2. **Include ALL Required Columns**: Include all columns needed for business logic, even if used in derived expressions. When using date filters, include be_conversion_created_date and traffic_day columns
-3. **Use trx_Date for Date Filters**: When filtering by date, use "trx_Date" as the column name in filters (not traffic_day or be_conversion_created_date directly)
+2. **Include ALL Required Columns**: Include all columns needed for business logic, even if used in derived expressions. **CRITICAL:** When using date filters with trx_Date, you MUST include BOTH be_conversion_created_date AND traffic_day in the columns array (trx_Date is not a real column)
+3. **Use trx_Date for Date Filters**: When filtering by date, use "trx_Date" as the logical column name in filters. The SQL agent will automatically expand this to COALESCE(be_conversion_created_date, traffic_day)
 4. **Express Intent, Not Hardcoded Values**: 
    - For relative dates: Use relative date objects like `{"relative": "last", "unit": "months", "count": 3}`, NOT hardcoded date strings
    - Only use hardcoded dates when user explicitly provides exact dates

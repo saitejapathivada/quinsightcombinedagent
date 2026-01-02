@@ -578,6 +578,7 @@ def _convert_metadata_agent_grounding(metadata_grounding: Dict[str, Any]) -> Dic
         }
         
         # Extract date range from filters if present
+        # Note: Using lowercase "trx_date" for case-insensitive matching (column name is lowercased with .lower())
         date_filters = [f for f in semantic_context["filters"] if "date" in f.get("column", "").lower() or "trx_date" in f.get("column", "").lower()]
         if date_filters:
             # Try to extract date range from filters
