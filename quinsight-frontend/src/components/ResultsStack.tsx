@@ -1624,35 +1624,35 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
 
         <TabsContent value="data" className="p-6">
           {hasData ? (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="border-slate-700">
-                    {Object.keys(data.tableData[0]).map((key) => (
-                      <TableHead key={key} className="text-slate-300">
-                        {key.charAt(0).toUpperCase() + key.slice(1).replace(/([A-Z])/g, ' $1')}
-                      </TableHead>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="border-slate-700">
+                  {Object.keys(data.tableData[0]).map((key) => (
+                    <TableHead key={key} className="text-slate-300">
+                      {key.charAt(0).toUpperCase() + key.slice(1).replace(/([A-Z])/g, ' $1')}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.tableData.map((row: any, index: number) => (
+                  <TableRow key={index} className="border-slate-700">
+                    {Object.entries(row).map(([key, value]: [string, any]) => (
+                      <TableCell key={key} className="text-slate-200">
+                        {isCurrencyField(key) 
+                          ? formatCurrency(value)
+                          : typeof value === 'number' 
+                            ? formatNumber(value)
+                            : value
+                        }
+                      </TableCell>
                     ))}
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.tableData.map((row: any, index: number) => (
-                    <TableRow key={index} className="border-slate-700">
-                      {Object.entries(row).map(([key, value]: [string, any]) => (
-                        <TableCell key={key} className="text-slate-200">
-                          {isCurrencyField(key) 
-                            ? formatCurrency(value)
-                            : typeof value === 'number' 
-                              ? formatNumber(value)
-                              : value
-                          }
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
           ) : (
             <div className="text-center py-12">
               <p className="text-slate-400 text-lg">No data returned</p>

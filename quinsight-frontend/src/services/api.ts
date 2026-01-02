@@ -1812,35 +1812,55 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
 
 /**
  * Get infrastructure spend data
- * GET /api/infrastructure/spend
+ * GET /api/infrastructure-spend
  */
 export interface InfrastructureSpend {
-  last30Days: {
-    total: number;
-    dailyAvg: number;
-    changePercent: number;
-    breakdown: {
-      compute: number;
-      storage: number;
-      network: number;
+  total_spend: number;
+  previous_period_spend: number;
+  trend_percentage: number;
+  daily_average: number;
+  cost_centers: {
+    Compute: {
+      amount: number;
+      percentage: number;
+    };
+    Storage: {
+      amount: number;
+      percentage: number;
+    };
+    Network: {
+      amount: number;
+      percentage: number;
     };
   };
-  sinceInception: {
-    total: number;
-    avgPerQuery: number;
-    memberSince: string;
-    totalQueries: number;
-    mostExpensiveQuery?: {
-      query: string;
-      cost: number;
-    };
+  period: {
+    start: string; // Date string like "2025-12-01"
+    end: string;   // Date string like "2025-12-31"
+  };
+}
+
+/**
+ * Infrastructure spend since inception (for future use)
+ * API endpoint not yet implemented
+ */
+export interface InfrastructureSpendSinceInception {
+  total: number;
+  avgPerQuery: number;
+  memberSince: string;
+  totalQueries: number;
+  mostExpensiveQuery?: {
+    query: string;
+    cost: number;
   };
 }
 
 export async function getInfrastructureSpend(): Promise<InfrastructureSpend | null> {
   try {
     const headers = await getAuthHeaders();
-    const response = await fetch(`${API_BASE_URL}/infrastructure/spend`, {
+    const url = `${API_BASE_URL}/infrastructure-spend`;
+    console.log('Fetching infrastructure spend from:', url);
+    
+    const response = await fetch(url, {
       method: 'GET',
       headers,
       signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
@@ -1850,7 +1870,8 @@ export async function getInfrastructureSpend(): Promise<InfrastructureSpend | nu
       throw new Error(`HTTP error! status: ${response.status}`);
     }
 
-    const data = await response.json();
+    const data: InfrastructureSpend = await response.json();
+    console.log('Infrastructure spend API response:', JSON.stringify(data, null, 2));
     return data;
   } catch (error) {
     console.error('Error getting infrastructure spend:', error);
