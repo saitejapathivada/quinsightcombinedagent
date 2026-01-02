@@ -1340,6 +1340,8 @@ interface BedrockAgentCoreResponse {
   visualization?: {
     query?: string; // Optional query string in visualization wrapper
     status?: string;
+    error?: string; // Error message when status is "error"
+    raw_response?: string; // Raw response JSON string when parsing fails
     kpis?: Array<{
       label: string;
       value: string;
@@ -1534,7 +1536,27 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   // The backend returns visualization with a nested structure:
   // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
   // v1 format: visualization.visualization contains everything
-  const visWrapper = bedrockResponse.visualization;
+  let visWrapper = bedrockResponse.visualization;
+  
+  // If status is "error" but raw_response exists, try to parse it as fallback
+  if (visWrapper?.status === 'error' && visWrapper?.raw_response) {
+    try {
+      console.log('Visualization status is error, attempting to parse raw_response as fallback');
+      const parsedRaw = JSON.parse(visWrapper.raw_response);
+      // If raw_response contains visualization data, use it
+      if (parsedRaw.visualization) {
+        console.log('Successfully parsed raw_response, using parsed visualization data');
+        // Replace visWrapper with the parsed visualization data and change status to complete
+        visWrapper = {
+          ...parsedRaw.visualization,
+          status: 'complete', // Override error status since we successfully parsed the data
+        };
+      }
+    } catch (parseError) {
+      console.error('Failed to parse raw_response as JSON:', parseError);
+      // Continue with original visWrapper (will show error state)
+    }
+  }
   
   // Extract visualization data - handle both v1 and v2 formats
   // v2 format: visualization has direct properties (status, kpis, data) and nested visualization

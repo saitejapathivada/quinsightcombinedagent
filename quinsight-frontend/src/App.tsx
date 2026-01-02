@@ -2043,12 +2043,13 @@ export default function App() {
                     )}
                     
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-2xl mx-auto">
-                      {/* Revenue Analysis - Uses 1st FAQ question (index 0) */}
+                      {/* Revenue Analysis - Uses FAQ with ID faq_001 */}
                       <Card 
                         className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" 
                         onClick={() => {
-                          if (faqQueries.length > 0 && faqQueries[0]) {
-                            handleFaqClick(faqQueries[0].id, faqQueries[0].question);
+                          const faq001 = faqQueries.find(faq => faq.id === 'faq_001');
+                          if (faq001) {
+                            handleFaqClick(faq001.id, faq001.question);
                           } else {
                             // Fallback if FAQ not loaded yet
                             executeQuery("Revenue this month");
@@ -2058,12 +2059,13 @@ export default function App() {
                         <h3 className="text-primary mb-2">Revenue Analysis</h3>
                         <p className="text-sm text-muted-foreground">Analyze monthly revenue performance</p>
                       </Card>
-                      {/* Publisher Performance - Uses 8th FAQ question (index 7) */}
+                      {/* Publisher Performance - Uses FAQ with ID faq_008 */}
                       <Card 
                         className="p-4 hover:bg-card/80 cursor-pointer transition-colors backdrop-blur-sm bg-card/60" 
                         onClick={() => {
-                          if (faqQueries.length > 7 && faqQueries[7]) {
-                            handleFaqClick(faqQueries[7].id, faqQueries[7].question);
+                          const faq008 = faqQueries.find(faq => faq.id === 'faq_008');
+                          if (faq008) {
+                            handleFaqClick(faq008.id, faq008.question);
                           } else {
                             // Fallback if FAQ not loaded yet
                             executeQuery("Top 5 publishers by Media Margin$");
