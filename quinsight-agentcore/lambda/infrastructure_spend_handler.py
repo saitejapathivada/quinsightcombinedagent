@@ -96,10 +96,10 @@ def lambda_handler(event: dict, context: Any) -> dict:
         cost_centers = categorize_cost_centers(cost_by_service, total_spend)
         
         response_data = {
-            'total_spend': round(float(total_spend), 2),
-            'previous_period_spend': round(float(previous_total), 2),
-            'trend_percentage': round(trend_percentage, 1),
-            'daily_average': round(daily_average, 2),
+            'total_spend': round(float(total_spend), 4),
+            'previous_period_spend': round(float(previous_total), 4),
+            'trend_percentage': round(trend_percentage, 2),
+            'daily_average': round(daily_average, 4),
             'cost_centers': cost_centers,
             'period': {
                 'start': start_date.isoformat(),
@@ -378,16 +378,16 @@ def categorize_cost_centers(cost_by_service: Dict[str, float], total_cost: float
     
     return {
         'Compute': {
-            'amount': round(float(compute_cost), 2),
-            'percentage': round(compute_pct)
+            'amount': round(float(compute_cost), 4),
+            'percentage': round(compute_pct, 2)
         },
         'Storage': {
-            'amount': round(float(storage_cost), 2),
-            'percentage': round(storage_pct)
+            'amount': round(float(storage_cost), 4),
+            'percentage': round(storage_pct, 2)
         },
         'Network': {
-            'amount': round(float(network_cost), 2),
-            'percentage': round(network_pct)
+            'amount': round(float(network_cost), 4),
+            'percentage': round(network_pct, 2)
         }
     }
 
