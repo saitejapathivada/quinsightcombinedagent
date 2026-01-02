@@ -1,9 +1,8 @@
 import { Card } from "./ui/card";
-import { Badge } from "./ui/badge";
 import { Separator } from "./ui/separator";
 // Database import kept for future use when Redshift cost is enabled
 // @ts-ignore - intentionally keeping unused imports for future use
-import { DollarSign, MessageSquare, Zap, Database, Server, Clock, TrendingUp, Calendar } from "lucide-react";
+import { DollarSign, MessageSquare, Zap, Database, Server, TrendingUp, Calendar } from "lucide-react";
 
 import { SessionMetrics, InfrastructureSpend } from "../services/api";
 
@@ -29,12 +28,21 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
 
   const totalSessionCost = sessionStats.cost.total;
 
-  // Use API data for infrastructure spend
-  const thirtyDaySpend = infrastructureSpend?.last30Days?.total || 0;
-  const inceptionSpend = infrastructureSpend?.sinceInception?.total || 0;
-
   const formatCurrency = (amount: number) => `$${amount.toFixed(4)}`;
   const formatTokens = (tokens: number) => tokens.toLocaleString();
+
+  // Helper function to calculate days from period
+  const calculateDaysFromPeriod = (start: string, end: string): number => {
+    try {
+      const startDate = new Date(start);
+      const endDate = new Date(end);
+      const diffTime = Math.abs(endDate.getTime() - startDate.getTime());
+      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      return diffDays;
+    } catch {
+      return 30; // Default fallback
+    }
+  };
 
   return (
     <div className="p-6 space-y-6">
@@ -133,7 +141,12 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
         <div>
           <div className="flex items-center gap-2 mb-4">
             <Calendar className="w-4 h-4 text-emerald-400" />
-            <h2 className="font-medium text-emerald-300">Last 30 Days</h2>
+            <h2 className="font-medium text-emerald-300">
+              {infrastructureSpend?.period 
+                ? `Last ${calculateDaysFromPeriod(infrastructureSpend.period.start, infrastructureSpend.period.end)} Days`
+                : 'Last 30 Days'
+              }
+            </h2>
           </div>
           
           <Card className="p-4 bg-card/50 border-border/50">
@@ -143,10 +156,12 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
                   <DollarSign className="w-4 h-4 text-emerald-400" />
                   <span className="text-sm text-emerald-200">Infrastructure Spend</span>
                 </div>
-                <span className="font-semibold text-emerald-100">{formatCurrency(thirtyDaySpend)}</span>
+                <span className="font-semibold text-emerald-100">
+                  {formatCurrency(infrastructureSpend?.total_spend || 0)}
+                </span>
               </div>
               
-              {infrastructureSpend?.last30Days ? (
+              {infrastructureSpend ? (
                 <>
               <div className="bg-emerald-500/10 p-3 rounded">
                 <div className="flex items-center gap-2 mb-2">
@@ -154,11 +169,11 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
                   <span className="text-xs text-emerald-300">Trend Analysis</span>
                 </div>
                     <p className="text-xs text-emerald-200">
-                      {infrastructureSpend.last30Days.changePercent > 0 ? '+' : ''}
-                      {infrastructureSpend.last30Days.changePercent.toFixed(1)}% vs previous 30 days
+                      {infrastructureSpend.trend_percentage > 0 ? '+' : ''}
+                      {infrastructureSpend.trend_percentage.toFixed(1)}% vs previous period
                     </p>
                     <p className="text-xs text-emerald-200/70">
-                      Daily avg: {formatCurrency(infrastructureSpend.last30Days.dailyAvg)}
+                      Daily avg: {formatCurrency(infrastructureSpend.daily_average)}
                     </p>
               </div>
 
@@ -167,21 +182,21 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <span className="text-emerald-200">Compute</span>
-                        <span className="text-emerald-100">
-                          {((infrastructureSpend.last30Days.breakdown.compute / infrastructureSpend.last30Days.total) * 100).toFixed(0)}%
-                        </span>
+                    <span className="text-emerald-100">
+                      {infrastructureSpend.cost_centers.Compute.percentage.toFixed(2)}%
+                    </span>
                   </div>
                   <div className="flex justify-between text-xs">
                     <span className="text-emerald-200">Storage</span>
-                        <span className="text-emerald-100">
-                          {((infrastructureSpend.last30Days.breakdown.storage / infrastructureSpend.last30Days.total) * 100).toFixed(0)}%
-                        </span>
+                    <span className="text-emerald-100">
+                      {infrastructureSpend.cost_centers.Storage.percentage.toFixed(2)}%
+                    </span>
                   </div>
                   <div className="flex justify-between text-xs">
                     <span className="text-emerald-200">Network</span>
-                        <span className="text-emerald-100">
-                          {((infrastructureSpend.last30Days.breakdown.network / infrastructureSpend.last30Days.total) * 100).toFixed(0)}%
-                        </span>
+                    <span className="text-emerald-100">
+                      {infrastructureSpend.cost_centers.Network.percentage.toFixed(2)}%
+                    </span>
                   </div>
                 </div>
               </div>
@@ -195,79 +210,7 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
           </Card>
         </div>
 
-        {/* Since Inception */}
-        <div>
-          <div className="flex items-center gap-2 mb-4">
-            <Clock className="w-4 h-4 text-blue-400" />
-            <h2 className="font-medium text-blue-300">Since Inception</h2>
-          </div>
-          
-          <Card className="p-4 bg-card/50 border-border/50">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-blue-400" />
-                  <span className="text-sm text-blue-200">Total Spend</span>
-                </div>
-                <span className="font-semibold text-blue-100">{formatCurrency(inceptionSpend)}</span>
-              </div>
-
-              {infrastructureSpend?.sinceInception ? (
-                <>
-              <div className="bg-blue-500/10 p-3 rounded">
-                <div className="flex items-center gap-2 mb-2">
-                  <MessageSquare className="w-3 h-3 text-blue-400" />
-                  <span className="text-xs text-blue-300">Query Statistics</span>
-                </div>
-                <div className="space-y-1">
-                      <p className="text-xs text-blue-200">
-                        Total queries: {infrastructureSpend.sinceInception.totalQueries.toLocaleString()}
-                      </p>
-                      <p className="text-xs text-blue-200">
-                        Avg cost/query: {formatCurrency(infrastructureSpend.sinceInception.avgPerQuery)}
-                      </p>
-                      <p className="text-xs text-blue-200/70">
-                        Member since: {infrastructureSpend.sinceInception.memberSince}
-                      </p>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs text-blue-200/70">Usage milestones:</div>
-                <div className="space-y-1">
-                      {infrastructureSpend.sinceInception.totalQueries >= 1000 && (
-                  <Badge variant="outline" className="text-xs bg-blue-500/10 text-blue-300 border-blue-500/20">
-                    ✨ Power User (1000+ queries)
-                  </Badge>
-                      )}
-                      {infrastructureSpend.sinceInception.avgPerQuery < 3 && (
-                  <Badge variant="outline" className="text-xs bg-blue-500/10 text-blue-300 border-blue-500/20">
-                    🎯 Cost Optimizer (&lt;$3 avg/query)
-                  </Badge>
-                      )}
-                      {infrastructureSpend.sinceInception.totalQueries < 1000 && infrastructureSpend.sinceInception.avgPerQuery >= 3 && (
-                        <p className="text-xs text-blue-200/60 italic">No milestones yet</p>
-                      )}
-                </div>
-              </div>
-
-                  {infrastructureSpend.sinceInception.mostExpensiveQuery && (
-              <div className="bg-blue-500/10 p-2 rounded">
-                <div className="text-xs text-blue-300 mb-1">Most expensive query:</div>
-                      <div className="text-xs text-blue-200">
-                        {infrastructureSpend.sinceInception.mostExpensiveQuery.query} - {formatCurrency(infrastructureSpend.sinceInception.mostExpensiveQuery.cost)}
-                      </div>
-              </div>
-                  )}
-                </>
-              ) : (
-                <p className="text-xs text-blue-200/60 italic">
-                  Inception data not available. Waiting for API response...
-                </p>
-              )}
-            </div>
-          </Card>
-        </div>
+        {/* Since Inception - Hidden until API is ready */}
       </div>
     </div>
   );
