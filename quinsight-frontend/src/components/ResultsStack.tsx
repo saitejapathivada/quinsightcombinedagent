@@ -1423,8 +1423,11 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               textAnchor="end"
               height={80}
               interval={0}
+              axisLine={{ stroke: '#9CA3AF' }}
+              tick={{ fill: '#9CA3AF', fontSize: 11 }}
+              tickLine={{ stroke: '#9CA3AF' }}
               label={{ 
-                value: getXAxisLabel(), 
+                value: getXAxisLabel() || Object.keys(tableData[0])[0], 
                 position: 'insideBottom', 
                 offset: -5,
                 style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
@@ -1434,8 +1437,11 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               stroke="#9CA3AF" 
               fontSize={11}
               tickFormatter={tickFormatter}
+              axisLine={{ stroke: '#9CA3AF' }}
+              tick={{ fill: '#9CA3AF', fontSize: 11 }}
+              tickLine={{ stroke: '#9CA3AF' }}
               label={{ 
-                value: getYAxisLabel(), 
+                value: getYAxisLabel() || firstDataKey, 
                 angle: -90, 
                 position: 'insideLeft',
                 style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
