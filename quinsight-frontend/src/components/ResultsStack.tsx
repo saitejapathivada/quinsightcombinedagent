@@ -57,10 +57,12 @@ interface ResultsStackProps {
             stroke?: string;
             strokeWidth?: number;
             fill?: string;
+            stackId?: string; // For stacked bar charts
           }>;
           xAxisKey?: string;
           xAxisLabel?: string;
           yAxisLabel?: string;
+          stackId?: string; // For stacked bar charts
           // Legacy format (for backward compatibility)
           labels?: string[];
           datasets?: Array<{
@@ -514,6 +516,94 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                 </TableBody>
               </Table>
             </div>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle stacked_bar_chart with multiple dataKeys using stackId
+      if (chartType === 'stacked_bar_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+        const stackId = (chartData as any).stackId || chartData.dataKeys[0]?.stackId || '1';
+        
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Stacked Bar Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart 
+                data={rechartsData} 
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
+              >
+                {renderGradients()}
+                <CartesianGrid 
+                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
+                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
+                  vertical={config.cartesianGrid?.vertical !== false}
+                />
+                <XAxis 
+                  dataKey={xAxisKey}
+                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
+                  label={{ 
+                    value: xAxisLabel, 
+                    position: 'insideBottom', 
+                    offset: -5,
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                />
+                <YAxis 
+                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
+                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
+                  domain={config.yAxis?.domain || [0, 'auto']}
+                  label={{ 
+                    value: yAxisLabel, 
+                    angle: -90, 
+                    position: 'insideLeft',
+                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+                  }}
+                  tickFormatter={(value) => {
+                    if (value >= 1000000) {
+                      return '$' + (value / 1000000).toFixed(1) + 'M';
+                    }
+                    if (value >= 1000) {
+                      return '$' + (value / 1000).toFixed(0) + 'K';
+                    }
+                    return '$' + value.toFixed(0);
+                  }}
+                />
+                <Tooltip 
+                  contentStyle={config.tooltip?.contentStyle || {
+                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    color: '#fff'
+                  }}
+                  formatter={(value: any) => formatCurrency(value)}
+                />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  // Use backend color if provided, otherwise use Figma colors
+                  const barColor = dataKey.fill || getColorForDataKey(dataKey, index);
+                  const barStackId = dataKey.stackId || stackId;
+                  return (
+                    <Bar
+                      key={dataKey.key}
+                      dataKey={dataKey.key}
+                      name={dataKey.name}
+                      fill={barColor}
+                      stackId={barStackId}
+                      stroke={barColor}
+                      strokeWidth={dataKey.strokeWidth || 1}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         );
       }
