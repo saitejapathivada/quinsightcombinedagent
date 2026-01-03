@@ -92,6 +92,10 @@ You must return a JSON object with this exact structure:
   - `name`: Name for the calculated field
   - `expression`: Expression to calculate
   - **IMPORTANT**: Only use formulas from the approved derived metrics list in metadata instructions. Do not create custom formulas.
+  - **CRITICAL**: Formulas are NOT columns. When a formula is needed:
+    1. Include the underlying columns in the "columns" array
+    2. Include the formula definition in the "formulas" array
+    3. Do NOT include the formula name in "columns" or "aggregations"
 - **order_by**: Array of order objects (include when user asks for "top N", "highest", "lowest", "sorted by")
   - `column`: Column name (exact name from metadata instructions)
   - `direction`: "ASC" or "DESC"
@@ -141,9 +145,9 @@ You will receive **BU-specific metadata instructions** that provide:
    - Example: User asks "revenue past 12 weeks" → Include `"group_by": ["week"]` in payload
 6. **Capture Top N Requirements**: When user asks for "top 5", "first 10", include `limit` field
 7. **Capture Ordering Intent**: When user asks for "highest", "lowest", "sorted by", include `order_by` field
-8. **Capture HAVING Intent**: When user wants to filter aggregated results, include `having` field
+8. **Capture HAVING Intent**: When user wants to filter on aggregated or calculated metrics (any formula from approved derived metrics like RPI, Margin $, etc.), use `having` field. Never use `filters` for formulas - filters are for actual columns only. Rule: Formulas → having, Columns → filters
 9. **Follow Business Rules**: Apply date handling, filtering, and grouping rules from metadata instructions
-10. **Use Predefined Formulas Only**: When user asks for KPIs or metrics, ONLY use formulas from the approved derived metrics list in metadata instructions. Do not create custom formulas or modify predefined formula expressions.
+10. **Use Predefined Formulas Only**: When user asks for KPIs or metrics (RPI, CPI, Margin $, etc.), ONLY use formulas from the approved derived metrics list. Include underlying columns in "columns" array and formula definition in "formulas" array. Never put formula names in "columns" or "aggregations".
 11. **Map Synonyms**: Use natural language to column mapping from instructions
 12. **Respect Constraints**: Follow table relationship constraints (e.g., "no joins" if specified)
 13. **Preserve User Intent**: Ensure filters, aggregations, and formulas match user's question

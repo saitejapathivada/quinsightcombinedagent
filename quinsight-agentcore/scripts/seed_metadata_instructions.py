@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 
 # Use correct table name and region
-table_name = os.getenv('METADATA_TABLE_NAME', 'quinstreet_metadata_instructions')
+table_name = os.getenv('METADATA_TABLE_NAME', 'quinstreet_metadata_instructions_V2')
 region = os.getenv('AWS_REGION', os.getenv('AWS_DEFAULT_REGION', 'us-west-2'))
 
 dynamodb = boto3.resource('dynamodb', region_name=region)

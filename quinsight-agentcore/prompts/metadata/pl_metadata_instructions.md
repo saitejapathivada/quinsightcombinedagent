@@ -186,6 +186,56 @@ The grounding agent should describe formulas, not raw SQL, but must follow these
   numerator / NULLIF(denominator, 0)
 * Use trx_Date (COALESCE(be_conversion_created_date, traffic_day)) as the primary date for time-based analysis unless the user explicitly calls out another specific date column.
 
+**IMPORTANT: Columns vs Formulas - Complete Rules**
+
+Metrics that require calculation (RPI, CPI, Margin $, Margin %, Match Rate, etc.) are NOT columns.
+
+**When user asks for a calculated metric:**
+
+1. **Always include:**
+   - Underlying columns in `"columns"` array (e.g., revenue, ld_commission, quad_cpc_commission)
+   - Formula definition in `"formulas"` array with name and expression
+
+2. **Where you CAN use the formula name:**
+   - `"order_by"`: `[{"column": "media_margin", "direction": "DESC"}]`
+   - `"having"`: `[{"column": "media_margin", "operator": "<", "value": 0}]`
+
+3. **Where you CANNOT use the formula name:**
+   - `"columns"`: Never put "Margin $", "RPI", etc.
+   - `"aggregations"`: Never aggregate a formula name
+   - `"filters"`: Never filter on formulas (use "having" instead)
+   - `"group_by"`: Never group by calculated metrics
+
+**Examples:**
+
+**CORRECT - "Top 5 publishers by Margin $":**
+```json
+{
+  "columns": ["ld_publisher", "revenue", "ld_commission", "quad_cpc_commission"],
+  "formulas": [{"name": "media_margin", "expression": "SUM(revenue) - (SUM(ld_commission) + SUM(quad_cpc_commission))"}],
+  "order_by": [{"column": "media_margin", "direction": "DESC"}],
+  "limit": 5
+}
+```
+
+**CORRECT - "Publishers with negative Margin $":**
+```json
+{
+  "columns": ["ld_publisher", "revenue", "ld_commission", "quad_cpc_commission"],
+  "formulas": [{"name": "media_margin", "expression": "SUM(revenue) - (SUM(ld_commission) + SUM(quad_cpc_commission))"}],
+  "having": [{"column": "media_margin", "operator": "<", "value": 0}]
+}
+```
+
+**WRONG - Don't do this:**
+```json
+{
+  "columns": ["Margin $"],
+  "aggregations": [{"function": "SUM", "column": "Margin $"}],
+  "filters": [{"column": "Margin $", "operator": "<", "value": 0}]
+}
+```
+
 Approved derived metrics:
 
 ESSENTIAL FORMULAS (Use Exactly) DO NOT IGNORE THIS SECTION Use the following formulas exactly as written. Any deviation will result in incorrect financial output. Core Metrics 
