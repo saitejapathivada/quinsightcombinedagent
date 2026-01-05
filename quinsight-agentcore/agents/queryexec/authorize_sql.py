@@ -214,6 +214,166 @@ def _extract_tables_from_sql(sql_text: str) -> List[str]:
     return list(set(tables))
 
 
+def _remove_all_functions(expr: str) -> str:
+    """
+    Recursively remove all function calls from expression.
+    
+    Handles nested functions by removing them from outside in:
+    - Input: "SUM(COALESCE(revenue, 0))"
+    - Step 1: "COALESCE(revenue, 0)"  (removed SUM)
+    - Step 2: "revenue, 0"  (removed COALESCE)
+    - Output: "revenue, 0"
+    
+    Args:
+        expr: SQL expression string (uppercase recommended)
+    
+    Returns:
+        Expression with all function calls removed, leaving only arguments
+    """
+    max_iterations = 20  # Prevent infinite loops
+    iteration = 0
+    
+    while iteration < max_iterations:
+        iteration += 1
+        # Find function pattern: FUNC_NAME(arguments)
+        func_match = re.search(r'([A-Z_][A-Z0-9_]*)\s*\(', expr)
+        if not func_match:
+            break
+        
+        # Find matching closing parenthesis (handle nested parentheses)
+        start_pos = func_match.end() - 1  # Position of opening (
+        paren_count = 0
+        end_pos = start_pos
+        
+        for i in range(start_pos, len(expr)):
+            if expr[i] == '(':
+                paren_count += 1
+            elif expr[i] == ')':
+                paren_count -= 1
+                if paren_count == 0:
+                    end_pos = i
+                    break
+        
+        if paren_count != 0:
+            # Unmatched parentheses - stop processing
+            break
+        
+        # Extract function arguments (content between parentheses)
+        func_args = expr[start_pos + 1:end_pos]
+        
+        # Replace function call with just its arguments
+        expr = expr[:func_match.start()] + func_args + expr[end_pos + 1:]
+    
+    return expr
+
+
+def _extract_column_identifiers(text: str) -> set:
+    """
+    Extract column identifiers from text (functions already removed).
+    
+    Pattern: identifier starts with letter/underscore, followed by alphanumeric/underscore
+    Filters: SQL keywords, function names, literals
+    Handles table.column format (extracts only column part)
+    
+    Args:
+        text: SQL text with functions removed (uppercase recommended)
+    
+    Returns:
+        Set of column names (lowercase)
+    """
+    columns = set()
+    
+    # First, extract table.column patterns and extract only the column part
+    # Pattern: identifier.identifier (table.column or schema.table.column)
+    table_col_pattern = r'\b([A-Z_][A-Z0-9_]*\.[A-Z_][A-Z0-9_]*(?:\.[A-Z_][A-Z0-9_]*)?)\b'
+    table_col_matches = re.findall(table_col_pattern, text, re.IGNORECASE)
+    
+    # Extract column names from table.column patterns (last part after dot)
+    for match in table_col_matches:
+        parts = match.split('.')
+        col_name = parts[-1]  # Last part is the column
+        if len(col_name) > 1:  # At least 2 characters
+            columns.add(col_name.lower())
+    
+    # Remove table.column patterns from text to avoid double extraction
+    text_no_table_col = re.sub(table_col_pattern, '', text)
+    
+    # Pattern for simple column identifiers (not table.column)
+    # Starts with letter or underscore, followed by alphanumeric/underscore
+    identifier_pattern = r'\b([A-Z_][A-Z0-9_]*)\b'
+    matches = re.findall(identifier_pattern, text_no_table_col, re.IGNORECASE)
+    
+    # SQL keywords and function names to exclude
+    sql_exclusions = {
+        # SQL keywords
+        'AND', 'OR', 'NOT', 'IN', 'LIKE', 'ILIKE', 'BETWEEN', 'IS', 'NULL',
+        'TRUE', 'FALSE', 'SELECT', 'FROM', 'WHERE', 'GROUP', 'BY', 'ORDER',
+        'HAVING', 'LIMIT', 'OFFSET', 'ASC', 'DESC', 'AS', 'CASE', 'WHEN',
+        'THEN', 'ELSE', 'END', 'DISTINCT',
+        # SQL functions
+        'SUM', 'COUNT', 'AVG', 'MAX', 'MIN', 'COALESCE', 'NULLIF',
+        'DATE_TRUNC', 'DATEADD', 'CAST', 'EXTRACT', 'CURRENT_DATE',
+        'CURRENT_TIME', 'CURRENT_TIMESTAMP', 'SUBSTRING', 'TRIM', 'UPPER', 'LOWER',
+        # SQL operators (as words)
+        'DATE', 'MONTH', 'YEAR', 'WEEK', 'DAY', 'TIME', 'HOUR', 'MINUTE', 'SECOND'
+    }
+    
+    for match in matches:
+        match_upper = match.upper()
+        
+        # Exclude SQL keywords and functions
+        if match_upper in sql_exclusions:
+            continue
+        
+        # Exclude numeric literals
+        if match.isdigit():
+            continue
+        
+        # Valid column identifier (must be at least 2 characters to avoid single letter false positives)
+        if len(match) > 1:
+            columns.add(match.lower())
+    
+    return columns
+
+
+def _split_by_comma_respecting_parens(text: str) -> list:
+    """
+    Split text by commas, but don't split inside parentheses.
+    
+    Example:
+    - Input: "col1, SUM(COALESCE(col2, 0)), col3"
+    - Output: ["col1", "SUM(COALESCE(col2, 0))", "col3"]
+    
+    Args:
+        text: SQL text to split
+    
+    Returns:
+        List of items split by comma, respecting parentheses
+    """
+    items = []
+    current_item = ""
+    paren_depth = 0
+    
+    for char in text:
+        if char == '(':
+            paren_depth += 1
+            current_item += char
+        elif char == ')':
+            paren_depth -= 1
+            current_item += char
+        elif char == ',' and paren_depth == 0:
+            if current_item.strip():
+                items.append(current_item.strip())
+            current_item = ""
+        else:
+            current_item += char
+    
+    if current_item.strip():
+        items.append(current_item.strip())
+    
+    return items
+
+
 def _extract_columns_from_sql(sql_text: str) -> List[str]:
     """
     Extract column references from SQL query.
@@ -224,8 +384,11 @@ def _extract_columns_from_sql(sql_text: str) -> List[str]:
     
     Handles:
     - Schema-qualified columns (table.column)
-    - Function calls (SUM(column))
+    - Function calls (SUM(column), COALESCE(col1, col2))
+    - Nested functions (SUM(COALESCE(revenue, 0)))
     - Alias references (excludes aliases, returns base columns)
+    - CASE statements
+    - Complex expressions with operators
     
     Note: This extracts base column names, not aliases. For example, 
     "SELECT revenue AS rev" will extract "revenue", not "rev".
@@ -238,77 +401,55 @@ def _extract_columns_from_sql(sql_text: str) -> List[str]:
         List of unique base column names referenced in the SQL
     
     Example:
-        >>> sql = "SELECT revenue, SUM(cost) FROM vendors WHERE revenue > 0 GROUP BY revenue"
+        >>> sql = "SELECT revenue, SUM(COALESCE(cost, 0)) FROM vendors WHERE revenue > 0 GROUP BY revenue"
         >>> columns = _extract_columns_from_sql(sql)
         >>> print(columns)
         ['revenue', 'cost']
     """
     sql_upper = sql_text.upper()
-    
-    # Extract columns from different clauses
     columns = set()
-    
-    # Extract column names from function calls (SUM(column), COALESCE(col1, col2))
-    func_pattern = r'[A-Z_]+\s*\(([^)]+)\)'
-    func_matches = re.findall(func_pattern, sql_upper)
-    for match in func_matches:
-        # Split by comma and extract column names
-        parts = re.split(r',', match)
-        for part in parts:
-            # Remove table qualifiers
-            col = part.strip().split('.')[-1].strip()
-            if col and col not in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']:
-                columns.add(col.lower())
-    
-    # Extract from GROUP BY, ORDER BY
-    for clause_type in ['GROUP BY', 'ORDER BY']:
-        clause_pattern = rf'\b{clause_type}\s+([^\n\r]+?)(?:\s+ASC|\s+DESC|,|$)'
-        clause_matches = re.findall(clause_pattern, sql_upper, re.IGNORECASE)
-        for match in clause_matches:
-            parts = re.split(r',', match)
-            for part in parts:
-                col = part.strip().split('.')[-1].strip()
-                if col and not col.isdigit():
-                    columns.add(col.lower())
-    
-    # Extract from WHERE/HAVING conditions (simplified)
-    for clause_type in ['WHERE', 'HAVING']:
-        clause_pattern = rf'\b{clause_type}\s+([^\n\r]+?)(?:\s+GROUP|\s+ORDER|\s+HAVING|$)'
-        clause_matches = re.findall(clause_pattern, sql_upper, re.IGNORECASE)
-        for match in clause_matches:
-            # Extract column names before operators
-            col_pattern = r'\b([A-Z0-9_]+)\s*(?:=|>|<|>=|<=|!=|LIKE|ILIKE|IN|BETWEEN)'
-            col_matches = re.findall(col_pattern, match, re.IGNORECASE)
-            for col in col_matches:
-                # Remove table qualifiers
-                col_name = col.split('.')[-1].lower()
-                if col_name and not col_name.isdigit():
-                    columns.add(col_name)
     
     # Extract from SELECT clause (base columns, not aliases)
     select_match = re.search(r'\bSELECT\s+([^\n\r]+?)\s+FROM', sql_upper, re.DOTALL | re.IGNORECASE)
     if select_match:
         select_clause = select_match.group(1)
-        # Split by comma
-        select_items = re.split(r',', select_clause)
+        # Split by comma respecting parentheses
+        select_items = _split_by_comma_respecting_parens(select_clause)
         for item in select_items:
             # Remove AS alias part
             item = re.sub(r'\s+AS\s+[A-Z0-9_]+', '', item, flags=re.IGNORECASE)
-            # Extract column name (handle functions, table qualifiers)
-            # Remove function calls to get base column
-            item_clean = re.sub(r'[A-Z_]+\s*\(', '', item)
-            item_clean = item_clean.replace(')', '')
-            # Split by table qualifier if present
-            parts = item_clean.split('.')
-            if parts:
-                col = parts[-1].strip()
-                # Remove common SQL keywords and operators
-                col = re.sub(r'\b(COALESCE|NULLIF|DATE_TRUNC|DATEADD|CURRENT_DATE)\b', '', col, flags=re.IGNORECASE)
-                col = re.sub(r'[^A-Z0-9_]', ' ', col)
-                col_words = col.split()
-                for word in col_words:
-                    if word and len(word) > 1 and not word.isdigit():
-                        columns.add(word.lower())
+            # Recursively remove all functions
+            item_no_funcs = _remove_all_functions(item)
+            # Extract column identifiers
+            cols = _extract_column_identifiers(item_no_funcs)
+            columns.update(cols)
+    
+    # Extract from GROUP BY, ORDER BY
+    for clause_type in ['GROUP BY', 'ORDER BY']:
+        clause_pattern = rf'\b{clause_type}\s+([^\n\r]+?)(?:\s+ASC|\s+DESC|$|\s+FROM)'
+        clause_matches = re.findall(clause_pattern, sql_upper, re.IGNORECASE)
+        for match in clause_matches:
+            # Split by comma respecting parentheses
+            parts = _split_by_comma_respecting_parens(match)
+            for part in parts:
+                # Check if it's a numeric position (GROUP BY 1, 2, etc.)
+                part_stripped = part.strip()
+                if part_stripped.isdigit():
+                    continue  # Skip numeric GROUP BY positions
+                # Remove functions and extract columns
+                part_no_funcs = _remove_all_functions(part_stripped)
+                cols = _extract_column_identifiers(part_no_funcs)
+                columns.update(cols)
+    
+    # Extract from WHERE/HAVING conditions
+    for clause_type in ['WHERE', 'HAVING']:
+        clause_pattern = rf'\b{clause_type}\s+([^\n\r]+?)(?:\s+GROUP|\s+ORDER|\s+HAVING|\s+LIMIT|$)'
+        clause_matches = re.findall(clause_pattern, sql_upper, re.IGNORECASE)
+        for match in clause_matches:
+            # Remove functions and extract columns
+            match_no_funcs = _remove_all_functions(match)
+            cols = _extract_column_identifiers(match_no_funcs)
+            columns.update(cols)
     
     return list(columns)
 
