@@ -81,7 +81,21 @@ const executionSteps: ExecutionStep[] = [
 // Error handling helper
 const handleApiError = (error: any): string => {
   if (error instanceof Error) {
-    return error.message;
+    const errorMessage = error.message;
+    
+    // Simplify SSE empty stream errors for end users
+    if (errorMessage.includes('SSE stream was empty')) {
+      // Still log technical details to console for debugging
+      console.error('SSE Stream Error (technical details):', errorMessage);
+      return 'No data received. Please try again.';
+    }
+    
+    // Simplify network/fetch errors
+    if (errorMessage.includes('Failed to fetch') || errorMessage.includes('network')) {
+      return 'Unable to connect. Please check your connection and try again.';
+    }
+    
+    return errorMessage;
   }
   if (typeof error === 'string') {
     return error;
@@ -2031,11 +2045,9 @@ export default function App() {
                       <div className="mb-6 max-w-md mx-auto">
                         <Card className="p-4 bg-yellow-900/20 border-yellow-700/50">
                           <div className="text-yellow-400 text-sm">
-                            <strong>Backend API Not Connected</strong>
+                            <strong>Unable to Process Request</strong>
                             <p className="text-yellow-500/80 mt-1 text-xs">
-                              {apiError.includes('Failed to fetch') || apiError.includes('network') 
-                                ? 'Unable to connect to backend API. Please ensure the API is running and VITE_API_BASE_URL is configured.'
-                                : apiError}
+                              {apiError}
                             </p>
                           </div>
                         </Card>
