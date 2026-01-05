@@ -1159,7 +1159,16 @@ async def authorize_sql_hybrid(
     """
     execution_context = execution_context or {}
     
+    # Check if SQL validation is enabled (feature flag)
+    try:
+        from shared.model_config import get_sql_validation_enabled
+        sql_validation_enabled = get_sql_validation_enabled()
+    except Exception as e:
+        logger.warning(f"Failed to get SQL validation feature flag: {e}, defaulting to enabled")
+        sql_validation_enabled = True
+    
     logger.info("[VALIDATION] Starting hybrid SQL validation (Python checks + LLM semantic validation)")
+    logger.info(f"[VALIDATION] SQL validation enabled: {sql_validation_enabled}")
     logger.info(f"[VALIDATION] SQL query length: {len(sql_query)} chars")
     logger.info(f"[VALIDATION] User question: {user_question[:100]}..." if len(user_question) > 100 else f"[VALIDATION] User question: {user_question}")
     
@@ -1206,9 +1215,26 @@ async def authorize_sql_hybrid(
     
     logger.info("[VALIDATION] Python table/column validation PASSED")
     
-    # Step 3: LLM semantic validation (only if Python checks pass)
+    # Step 3: LLM semantic validation (only if Python checks pass and validation is enabled)
+    if not sql_validation_enabled:
+        logger.info("[VALIDATION] Step 3: LLM semantic validation SKIPPED (feature flag disabled)")
+        logger.info("[VALIDATION] SQL validation is disabled - authorizing based on Python checks only")
+        # Return authorized result based on Python checks only
+        return {
+            "authorized": True,
+            "authorization_message": "Query authorized (SQL validation disabled - Python checks passed)",
+            "validation_result": {
+                "security_check": {"passed": True},
+                "table_column_check": {"passed": True},
+                "python_validation": {"passed": True, "safety_check": True, "table_column_check": True},
+                "llm_validation": {"skipped": True, "reason": "feature_flag_disabled"}
+            },
+            "confidence_score": 0.8,  # Lower confidence since LLM validation was skipped
+            "llm_used": False
+        }
+    
     # This handles CTE disambiguation, alias handling, intent matching, business logic
-    logger.info("[VALIDATION] Step 3: Performing LLM semantic validation (Llama 4 Scout)")
+    logger.info("[VALIDATION] Step 3: Performing LLM semantic validation (QueryExec Agent)")
     logger.info("[VALIDATION] Python checks passed - proceeding to LLM validation")
     llm_result = await validate_sql_with_llm(
         sql_query=sql_query,

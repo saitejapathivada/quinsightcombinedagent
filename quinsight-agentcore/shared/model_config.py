@@ -55,6 +55,7 @@ BEDROCK_COST = {
 
 FEATURES = {
     "viz_heuristics": False,  # Enable/disable heuristics layer in visualization agent
+    "sql_validation": True,   # Enable/disable SQL validation (LLM semantic validation)
 }
 
 # =============================================================================
@@ -127,6 +128,16 @@ def get_viz_heuristics_enabled():
         return env_value.lower() in ('true', '1', 'yes', 'on')
     # Return from config
     return FEATURES.get("viz_heuristics", True)
+
+
+def get_sql_validation_enabled():
+    """Get whether SQL validation (LLM semantic validation) is enabled."""
+    # Check environment variable first (allows runtime override)
+    env_value = os.getenv("ENABLE_SQL_VALIDATION")
+    if env_value is not None:
+        return env_value.lower() in ('true', '1', 'yes', 'on')
+    # Return from config
+    return FEATURES.get("sql_validation", True)
 
 
 def get_bedrock_cost_per_token(model_id):
