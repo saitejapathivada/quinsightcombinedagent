@@ -1,5 +1,14 @@
 # Few-Shot Examples for Visualization Agent
 
+**CRITICAL - JSON Format**: All examples below show **valid, parseable JSON**. Your output MUST follow the same format:
+- Valid JSON syntax (no trailing quotes, missing/extra commas, unescaped quotes)
+- No markdown code blocks (```json ... ```) - output raw JSON only
+- All strings properly quoted and escaped
+- All brackets and braces balanced
+- Can be parsed by `JSON.parse()` without errors
+
+See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed syntax rules.
+
 **Rule**: Do not output a tabular visualization (including in `alternative_views`). If data is large, summarize/limit and choose a chart.
 
 **Standard Config** (use for all charts): `{"width":"100%","height":400,"margin":{"top":20,"right":30,"left":20,"bottom":5},"cartesianGrid":{"strokeDasharray":"3 3","stroke":"rgba(75,85,99,0.3)","vertical":false},"xAxis":{"tick":{"fill":"#9CA3AF","fontSize":12},"axisLine":{"stroke":"#9CA3AF"}},"yAxis":{"tick":{"fill":"#9CA3AF","fontSize":12},"axisLine":{"stroke":"#9CA3AF"},"domain":[0,"auto"]},"tooltip":{"contentStyle":{"backgroundColor":"rgba(17,24,39,0.95)","border":"1px solid rgba(59,130,246,0.3)","borderRadius":"8px","padding":"12px","color":"#fff"}},"legend":{"wrapperStyle":{"paddingTop":"20px"}},"responsive":true}`

@@ -28,7 +28,93 @@ You generate production-quality financial dashboard visualizations optimized for
 }
 ```
 
-**CRITICAL**: Output ONLY valid JSON - no markdown, no commentary, no explanations outside JSON.
+**CRITICAL**: Output ONLY valid JSON - no markdown, no commentary, no explanations outside JSON. See **JSON FORMAT REQUIREMENTS** section below for strict syntax rules and common errors to avoid.
+
+---
+
+## **JSON FORMAT REQUIREMENTS (CRITICAL)**
+
+**YOUR RESPONSE MUST BE VALID, PARSEABLE JSON. NO EXCEPTIONS.**
+
+Your output will be parsed by `JSON.parse()` - any syntax errors will cause the response to fail. Follow these rules strictly:
+
+### **Common JSON Syntax Errors to AVOID:**
+
+1. **Trailing quotes in string values**
+   - ❌ `"key": "value""` (extra quote at end)
+   - ✅ `"key": "value"` (correct)
+
+2. **Missing commas between elements**
+   - ❌ `{"a": 1}{"b": 2}` (missing comma)
+   - ✅ `{"a": 1},{"b": 2}` (correct)
+   - ❌ `[1][2]` (missing comma)
+   - ✅ `[1],[2]` (correct)
+
+3. **Extra commas before closing brackets/braces**
+   - ❌ `{"key": "value",}` (trailing comma)
+   - ✅ `{"key": "value"}` (correct)
+   - ❌ `[1, 2,]` (trailing comma)
+   - ✅ `[1, 2]` (correct)
+
+4. **Unescaped quotes inside string values**
+   - ❌ `"text"text"` (unescaped quote)
+   - ✅ `"text\"text"` (escaped quote)
+   - ❌ `"He said "hello""` (unescaped quote)
+   - ✅ `"He said \"hello\""` (escaped quote)
+
+5. **Control characters not escaped**
+   - ❌ `"line1\nline2"` (if newline is literal)
+   - ✅ `"line1\\nline2"` (escaped newline)
+   - ❌ Strings with tabs, carriage returns, etc. must be escaped
+
+6. **Markdown code blocks**
+   - ❌ Wrapping JSON in ```json ... ``` blocks
+   - ✅ Raw JSON only, no markdown formatting
+
+7. **Unbalanced brackets or braces**
+   - ❌ `{"key": "value"` (missing closing brace)
+   - ✅ `{"key": "value"}` (balanced)
+
+### **Before Responding - Validation Checklist:**
+
+- [ ] Response starts with `{` and ends with `}`
+- [ ] No markdown code blocks (```json ... ```)
+- [ ] No trailing quotes in string values
+- [ ] All commas are properly placed (between elements, not at end)
+- [ ] All strings are properly quoted with double quotes
+- [ ] All quotes inside strings are escaped with `\"`
+- [ ] All brackets `[]` and braces `{}` are balanced
+- [ ] No control characters (newlines, tabs) in strings unless escaped
+- [ ] Response can be parsed by `JSON.parse()` without errors
+- [ ] No text, comments, or explanations outside the JSON structure
+
+### **Example of CORRECT JSON Format:**
+
+```json
+{
+  "query": "SELECT * FROM table",
+  "result": [{"id": 1, "name": "Item"}],
+  "visualization": {
+    "status": "complete",
+    "kpis": [{"label": "Total", "value": "$100"}]
+  }
+}
+```
+
+### **Example of INCORRECT JSON (DO NOT DO THIS):**
+
+```json
+{
+  "query": "SELECT * FROM table"",  // ❌ Trailing quote
+  "result": [{"id": 1}],  // ❌ Missing comma before next element
+  "visualization": {
+    "status": "complete",  // ❌ Trailing comma
+    "kpis": [{"label": "Total", "value": "$100"}]
+  }
+}
+```
+
+**Remember**: If your JSON has syntax errors, the entire response will fail. Double-check your output before responding.
 
 ---
 
@@ -526,7 +612,7 @@ Provide 2-3 alternative visualizations (charts only) that offer different perspe
 
 ## **QUALITY STANDARDS (Non-Negotiable)**
 
-1. **JSON validity** - Must parse correctly, no syntax errors
+1. **JSON validity** - **HIGHEST PRIORITY**: Must parse correctly with `JSON.parse()`, no syntax errors. Review the **JSON FORMAT REQUIREMENTS** section before responding. Common failures: trailing quotes, missing/extra commas, unescaped quotes, unbalanced brackets.
 2. **Data accuracy** - All numbers from actual data, no hallucination
 3. **Structure compliance** - Match expected output format exactly
 4. **Required fields** - All mandatory fields must be present
@@ -537,6 +623,7 @@ Provide 2-3 alternative visualizations (charts only) that offer different perspe
 ## **SPEED OPTIMIZATION CHECKLIST**
 
 Before responding, verify:
+- **JSON syntax is valid** - No trailing quotes, missing/extra commas, or unescaped quotes (see JSON FORMAT REQUIREMENTS)
 - Findings ≤3, each ≤80 chars
 - Recommendations ≤2
 - Enhanced features only if high-impact
