@@ -16,15 +16,17 @@ Architecture Flow:
     5. Query executes if authorized
 
 Validation Strategy:
-    Python (Fast, Deterministic - handles 80% of validation cases):
+    Python (Fast, Deterministic - handles clear validation cases):
     - SELECT-only enforcement (including WITH...SELECT for CTEs)
     - Dangerous keyword blocking (DROP, DELETE, UPDATE, INSERT, etc.)
     - Table extraction and validation (regex-based, excludes CTEs)
-    - Column extraction and validation (regex-based, excludes aliases)
+    - Column extraction and validation from SELECT/WHERE/HAVING only (regex-based, excludes aliases)
+    - ORDER BY and GROUP BY validation deferred to LLM (often contain aliases/expressions)
     
-    LLM (Semantic Understanding - only for edge cases Python can't handle):
+    LLM (Semantic Understanding - handles complex cases Python can't reliably parse):
     - CTE disambiguation (distinguishes CTE names from actual database tables)
     - Alias disambiguation (distinguishes column aliases from base columns)
+    - ORDER BY and GROUP BY validation (handles aliases, expressions, complex references)
     - Intent matching (SQL correctly answers user question)
     - Grounding compliance (filters, aggregations, formulas match requirements)
 
@@ -314,8 +316,9 @@ def _extract_column_identifiers(text: str) -> set:
         'SUM', 'COUNT', 'AVG', 'MAX', 'MIN', 'COALESCE', 'NULLIF',
         'DATE_TRUNC', 'DATEADD', 'CAST', 'EXTRACT', 'CURRENT_DATE',
         'CURRENT_TIME', 'CURRENT_TIMESTAMP', 'SUBSTRING', 'TRIM', 'UPPER', 'LOWER',
-        # SQL operators (as words)
-        'DATE', 'MONTH', 'YEAR', 'WEEK', 'DAY', 'TIME', 'HOUR', 'MINUTE', 'SECOND'
+        # SQL operators (as words) - includes plural forms for function parameters
+        'DATE', 'MONTH', 'YEAR', 'WEEK', 'DAY', 'TIME', 'HOUR', 'MINUTE', 'SECOND',
+        'DAYS', 'HOURS', 'MONTHS', 'YEARS', 'WEEKS', 'MINUTES', 'SECONDS'
     }
     
     for match in matches:
@@ -378,33 +381,38 @@ def _extract_columns_from_sql(sql_text: str) -> List[str]:
     """
     Extract column references from SQL query.
     
-    Extracts base column names from SELECT, WHERE, GROUP BY, HAVING, and ORDER BY clauses.
-    This is used for fast Python validation - catches 80% of unauthorized column access
-    before expensive LLM validation. LLM validation still needed for complex alias cases.
+    Extracts base column names from SELECT, WHERE, and HAVING clauses only.
+    ORDER BY and GROUP BY validation is deferred to LLM semantic validation because
+    these clauses often contain aliases, expressions, and complex references that Python
+    regex cannot reliably distinguish from actual column names.
+    
+    This is used for fast Python validation - catches clear violations before expensive
+    LLM validation. LLM validation handles complex cases (aliases, ORDER BY, GROUP BY).
     
     Handles:
     - Schema-qualified columns (table.column)
     - Function calls (SUM(column), COALESCE(col1, col2))
     - Nested functions (SUM(COALESCE(revenue, 0)))
-    - Alias references (excludes aliases, returns base columns)
+    - Alias references (excludes aliases, returns base columns from SELECT)
     - CASE statements
     - Complex expressions with operators
     
     Note: This extracts base column names, not aliases. For example, 
     "SELECT revenue AS rev" will extract "revenue", not "rev".
-    This is a simplified extraction - complex cases are handled by LLM semantic validation.
+    ORDER BY/GROUP BY validation is deferred to LLM semantic validation.
     
     Args:
         sql_text: SQL query string to parse
     
     Returns:
-        List of unique base column names referenced in the SQL
+        List of unique base column names referenced in SELECT/WHERE/HAVING clauses
     
     Example:
-        >>> sql = "SELECT revenue, SUM(COALESCE(cost, 0)) FROM vendors WHERE revenue > 0 GROUP BY revenue"
+        >>> sql = "SELECT revenue, SUM(COALESCE(cost, 0)) FROM vendors WHERE revenue > 0 ORDER BY rpi"
         >>> columns = _extract_columns_from_sql(sql)
         >>> print(columns)
         ['revenue', 'cost']
+        # Note: 'rpi' from ORDER BY is not extracted (deferred to LLM validation)
     """
     sql_upper = sql_text.upper()
     columns = set()
@@ -424,22 +432,9 @@ def _extract_columns_from_sql(sql_text: str) -> List[str]:
             cols = _extract_column_identifiers(item_no_funcs)
             columns.update(cols)
     
-    # Extract from GROUP BY, ORDER BY
-    for clause_type in ['GROUP BY', 'ORDER BY']:
-        clause_pattern = rf'\b{clause_type}\s+([^\n\r]+?)(?:\s+ASC|\s+DESC|$|\s+FROM)'
-        clause_matches = re.findall(clause_pattern, sql_upper, re.IGNORECASE)
-        for match in clause_matches:
-            # Split by comma respecting parentheses
-            parts = _split_by_comma_respecting_parens(match)
-            for part in parts:
-                # Check if it's a numeric position (GROUP BY 1, 2, etc.)
-                part_stripped = part.strip()
-                if part_stripped.isdigit():
-                    continue  # Skip numeric GROUP BY positions
-                # Remove functions and extract columns
-                part_no_funcs = _remove_all_functions(part_stripped)
-                cols = _extract_column_identifiers(part_no_funcs)
-                columns.update(cols)
+    # Note: ORDER BY and GROUP BY validation is skipped - deferred to LLM semantic validation
+    # These clauses often contain aliases, expressions, and complex references that Python
+    # regex cannot reliably distinguish from actual column names. LLM validation handles these.
     
     # Extract from WHERE/HAVING conditions
     for clause_type in ['WHERE', 'HAVING']:
@@ -467,13 +462,17 @@ def _validate_tables_columns(
     
     Validation Strategy:
     - Extracts tables from FROM/JOIN clauses (excludes CTE names)
-    - Extracts columns from SELECT/WHERE/GROUP BY/HAVING/ORDER BY (excludes aliases)
+    - Extracts columns from SELECT/WHERE/HAVING clauses only (excludes aliases)
+    - ORDER BY and GROUP BY validation is deferred to LLM semantic validation
     - Compares against allowed_tables and allowed_columns from metadata_context
     - Returns fast failure if unauthorized resources detected
     
-    Note: This validation uses regex and handles common cases. Complex edge cases
-    (CTE disambiguation, nested aliases, complex expressions) are handled by LLM
-    semantic validation which is only called if this validation passes.
+    Note: This validation uses regex and handles common cases. ORDER BY and GROUP BY
+    clauses often contain aliases, expressions, and complex references that Python regex
+    cannot reliably distinguish from actual column names, so validation of these clauses
+    is deferred to LLM semantic validation. Complex edge cases (CTE disambiguation,
+    nested aliases, ORDER BY/GROUP BY expressions) are handled by LLM validation which
+    is only called if this validation passes.
     
     Args:
         sql_query: Generated SQL query to validate
