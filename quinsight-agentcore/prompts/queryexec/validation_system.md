@@ -70,6 +70,24 @@ You perform semantic validation that Python cannot do:
 
 ---
 
+## **TRX_DATE HANDLING (CRITICAL)**
+
+**trx_Date is NOT a column - it's a logical reference:**
+
+When grounding payload uses `"column": "trx_Date"` in filters:
+- ✅ **AUTHORIZE** if SQL expands it to `COALESCE(be_conversion_created_date, traffic_day)`
+- ✅ **AUTHORIZE** if both `be_conversion_created_date` and `traffic_day` are in allowed columns
+- ❌ **DENY** only if SQL uses `trx_Date` directly as a column name (without COALESCE)
+
+**Example:**
+- Grounding: `{"column": "trx_Date", "operator": ">=", "value": {"relative": "last", "unit": "months", "count": 3}}`
+- SQL: `WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)`
+- **Result: AUTHORIZE** ✅ (trx_Date correctly expanded to COALESCE expression)
+
+**Rule:** trx_Date in grounding payload is valid if SQL uses the COALESCE expression and both date columns are authorized.
+
+---
+
 ## **VALIDATION DECISION**
 
 **AUTHORIZE if:**
