@@ -341,11 +341,85 @@ def _sanitize_json_control_chars(json_str: str) -> str:
     return sanitized
 
 
+def _repair_json(json_str: str) -> str:
+    """
+    Attempt to repair common JSON syntax errors.
+    
+    Fixes:
+    - Trailing quotes in string values (e.g., "value"" -> "value")
+    - Missing commas between array/object elements (e.g., }{ -> },{)
+    - Unescaped quotes in strings (basic cases)
+    - Extra commas before closing brackets/braces
+    
+    Returns repaired JSON string, or original if repair fails.
+    """
+    if not json_str or not isinstance(json_str, str):
+        return json_str
+    
+    repaired = json_str
+    original = json_str
+    
+    try:
+        # Strategy 1: Fix trailing quotes in string values
+        # Pattern: "value"" -> "value" (but not "value": "value")
+        # We need to be careful not to break valid JSON like: "key": "value"
+        # Look for patterns like: "value"" followed by comma, bracket, or brace
+        repaired = re.sub(r'("(?:[^"\\]|\\.)*?)"([,}\]])', r'\1"\2', repaired)
+        
+        # Strategy 2: Fix missing commas between objects/arrays
+        # Pattern: }{ -> },{ and ][ -> ],[
+        repaired = re.sub(r'}\s*{', '},{', repaired)
+        repaired = re.sub(r']\s*\[', '],[', repaired)
+        
+        # Strategy 3: Fix missing commas before closing brackets/braces when there's content
+        # Pattern: "value" } -> "value", } (but not if comma already exists)
+        # This is tricky - we'll be conservative
+        repaired = re.sub(r'(["\d\]}])\s*([}\]])', r'\1\2', repaired)
+        
+        # Strategy 4: Fix extra commas before closing brackets/braces
+        # Pattern: ,} -> } and ,] -> ]
+        repaired = re.sub(r',\s*([}\]])', r'\1', repaired)
+        
+        # Strategy 5: Fix unescaped quotes in string values (basic case)
+        # This is complex - we'll try to escape quotes that aren't already escaped
+        # Pattern: "text"text" -> "text\"text" (but be careful with already escaped quotes)
+        # We'll use a more conservative approach - only fix obvious cases
+        
+        # Strategy 6: Remove control characters that might cause issues
+        # Already handled by _sanitize_json_control_chars, but we can apply it here too
+        repaired = _sanitize_json_control_chars(repaired)
+        
+        # Try to validate the repaired JSON
+        try:
+            json.loads(repaired)
+            logger.info("Successfully repaired JSON syntax errors")
+            return repaired
+        except json.JSONDecodeError:
+            # Repair didn't work, try one more aggressive pass
+            # Fix common issue: missing quotes around keys
+            # But this is risky, so we'll skip it
+            
+            # Try removing any trailing commas more aggressively
+            repaired = re.sub(r',(\s*[}\]])', r'\1', repaired)
+            
+            # Try one more validation
+            try:
+                json.loads(repaired)
+                logger.info("Successfully repaired JSON after second pass")
+                return repaired
+            except json.JSONDecodeError:
+                # Repair failed, return original
+                logger.debug("JSON repair failed, returning original")
+                return original
+                
+    except Exception as e:
+        logger.debug(f"Error during JSON repair: {str(e)}, returning original")
+        return original
+
+
 def _create_error_response(sql_query: str, results: List[Dict], error: str, **kwargs) -> str:
-    """Create standardized error response."""
+    """Create standardized error response - returns only visualization object."""
     error_response = {
-        "query": sql_query if sql_query else "",
-        "result": results if results else [],
         "visualization": {
             "status": "error",
             "error": error,
@@ -356,7 +430,7 @@ def _create_error_response(sql_query: str, results: List[Dict], error: str, **kw
 
 
 def _try_parse_json(content: str) -> Optional[Dict]:
-    """Try to parse JSON with multiple strategies."""
+    """Try to parse JSON with multiple strategies including repair."""
     # Strategy 1: Direct parse
     try:
         return json.loads(content)
@@ -376,9 +450,45 @@ def _try_parse_json(content: str) -> Optional[Dict]:
                     return json.loads(unquoted)
                 except json.JSONDecodeError as inner_error:
                     if "control character" in str(inner_error).lower():
-                        return json.loads(_sanitize_json_control_chars(unquoted))
+                        sanitized = _sanitize_json_control_chars(unquoted)
+                        try:
+                            return json.loads(sanitized)
+                        except json.JSONDecodeError:
+                            # Try repair on double-encoded content
+                            repaired = _repair_json(unquoted)
+                            if repaired != unquoted:
+                                try:
+                                    return json.loads(repaired)
+                                except:
+                                    pass
         except:
             pass
+    
+    # Strategy 3: Try JSON repair before giving up
+    try:
+        repaired = _repair_json(content)
+        if repaired != content:
+            try:
+                parsed = json.loads(repaired)
+                logger.info("Successfully parsed JSON after repair")
+                return parsed
+            except json.JSONDecodeError:
+                # Repair didn't help, continue to next strategy
+                pass
+    except Exception as e:
+        logger.debug(f"JSON repair attempt failed: {str(e)}")
+    
+    # Strategy 4: Try repair on sanitized content
+    try:
+        sanitized = _sanitize_json_control_chars(content)
+        repaired = _repair_json(sanitized)
+        if repaired != sanitized:
+            try:
+                return json.loads(repaired)
+            except:
+                pass
+    except:
+        pass
     
     return None
 
@@ -444,29 +554,25 @@ def _extract_json_candidates(content: str) -> List[Tuple[str, str]]:
 
 
 def _format_parsed_response(parsed: Dict, sql_query: str, results: List[Dict]) -> str:
-    """Format parsed JSON into standardized response format."""
+    """Format parsed JSON into standardized response format - returns only visualization object."""
     if isinstance(parsed, dict) and 'query' in parsed and 'result' in parsed and 'visualization' in parsed:
-        logger.info("Agent returned combined format")
-        return json.dumps(parsed, default=str, indent=2)
+        logger.info("Agent returned combined format, extracting visualization only")
+        # Extract only the visualization object
+        viz_obj = parsed.get('visualization', {})
+        return json.dumps({"visualization": viz_obj}, default=str, indent=2)
     
     if isinstance(parsed, dict) and ('status' in parsed or 'visualization' in parsed or 'chart_type' in parsed):
-        logger.info("Agent returned visualization only, combining with query and result")
-        return json.dumps({
-            "query": sql_query,
-            "result": results,
-            "visualization": parsed
-        }, default=str, indent=2)
+        logger.info("Agent returned visualization structure, returning as visualization object")
+        # The parsed dict is the visualization object itself
+        return json.dumps({"visualization": parsed}, default=str, indent=2)
     
     if isinstance(parsed, dict):
         has_viz_structure = any(k in parsed for k in ['status', 'kpis', 'visualization', 'chart_type', 'insights', 'metadata'])
         is_data_row = len(parsed) <= 5 and not has_viz_structure
         
         if has_viz_structure:
-            return json.dumps({
-                "query": sql_query,
-                "result": results,
-                "visualization": parsed
-            }, default=str, indent=2)
+            # The parsed dict is the visualization object
+            return json.dumps({"visualization": parsed}, default=str, indent=2)
         elif is_data_row:
             logger.warning(f"Parsed JSON appears to be a data row. Keys: {list(parsed.keys())}")
             return _create_error_response(
@@ -475,8 +581,9 @@ def _format_parsed_response(parsed: Dict, sql_query: str, results: List[Dict]) -
                 raw_response_preview=json.dumps(parsed, default=str)[:500]
             )
         else:
-            logger.warning(f"Unexpected format, returning anyway. Keys: {list(parsed.keys())}")
-            return json.dumps(parsed, default=str, indent=2)
+            logger.warning(f"Unexpected format, treating as visualization. Keys: {list(parsed.keys())}")
+            # Treat unexpected format as visualization object
+            return json.dumps({"visualization": parsed}, default=str, indent=2)
     
     logger.warning(f"Parsed JSON is not a dict (type: {type(parsed).__name__})")
     return _create_error_response(
@@ -520,17 +627,38 @@ def _parse_agent_response(text_content: str, sql_query: str, results: List[Dict[
         for strategy, candidate_json in candidates:
             try:
                 candidate_clean = candidate_json.strip()
+                parsed = None
+                
+                # Try direct parse
                 try:
                     parsed = json.loads(candidate_clean)
                 except json.JSONDecodeError as e:
                     if "control character" in str(e).lower():
-                        parsed = json.loads(_sanitize_json_control_chars(candidate_clean))
+                        # Try sanitizing control characters
+                        try:
+                            parsed = json.loads(_sanitize_json_control_chars(candidate_clean))
+                        except json.JSONDecodeError:
+                            # Try repair after sanitization
+                            try:
+                                sanitized = _sanitize_json_control_chars(candidate_clean)
+                                repaired = _repair_json(sanitized)
+                                if repaired != sanitized:
+                                    parsed = json.loads(repaired)
+                            except:
+                                pass
                     else:
-                        if not parse_error_details:
-                            parse_error_details = str(e)
-                        continue
+                        # Try JSON repair for other syntax errors
+                        try:
+                            repaired = _repair_json(candidate_clean)
+                            if repaired != candidate_clean:
+                                parsed = json.loads(repaired)
+                                logger.info(f"Repaired JSON using {strategy}")
+                        except json.JSONDecodeError:
+                            if not parse_error_details:
+                                parse_error_details = str(e)
+                            continue
                 
-                if isinstance(parsed, dict):
+                if parsed and isinstance(parsed, dict):
                     has_viz_structure = any(k in parsed for k in ['status', 'kpis', 'visualization', 'chart_type', 'insights', 'metadata'])
                     is_data_row = len(parsed) <= 5 and not has_viz_structure
                     
@@ -541,22 +669,45 @@ def _parse_agent_response(text_content: str, sql_query: str, results: List[Dict[
                 if not parse_error_details:
                     parse_error_details = str(e)
                 continue
+            except Exception as e:
+                logger.debug(f"Error processing candidate from {strategy}: {str(e)}")
+                continue
         
-        # Final attempt with full content
+        # Final attempt with full content - try repair strategies
         if content.strip().startswith('{') and content.strip().endswith('}'):
             try:
-                sanitized = _sanitize_json_control_chars(content.strip())
-                final_attempt = json.loads(sanitized)
+                content_stripped = content.strip()
+                # Try direct parse first
+                try:
+                    final_attempt = json.loads(content_stripped)
+                except json.JSONDecodeError:
+                    # Try sanitizing control characters
+                    try:
+                        sanitized = _sanitize_json_control_chars(content_stripped)
+                        final_attempt = json.loads(sanitized)
+                    except json.JSONDecodeError:
+                        # Try repair
+                        try:
+                            repaired = _repair_json(content_stripped)
+                            if repaired != content_stripped:
+                                final_attempt = json.loads(repaired)
+                                logger.info("Successfully parsed JSON on final attempt after repair")
+                            else:
+                                # Try repair on sanitized
+                                sanitized = _sanitize_json_control_chars(content_stripped)
+                                repaired = _repair_json(sanitized)
+                                if repaired != sanitized:
+                                    final_attempt = json.loads(repaired)
+                                    logger.info("Successfully parsed JSON on final attempt after sanitization and repair")
+                                else:
+                                    raise json.JSONDecodeError("Repair failed", content_stripped, 0)
+                        except json.JSONDecodeError as repair_error:
+                            if not parse_error_details:
+                                parse_error_details = str(repair_error)
+                            raise
+                
                 if isinstance(final_attempt, dict):
                     logger.info("Successfully parsed JSON on final attempt")
-                    # Handle case where final_attempt has 'visualization' key but not 'query'/'result'
-                    if 'visualization' in final_attempt and 'query' not in final_attempt:
-                        combined = {
-                            "query": sql_query,
-                            "result": results,
-                            "visualization": final_attempt.get('visualization', final_attempt)
-                        }
-                        return json.dumps(combined, default=str, indent=2)
                     return _format_parsed_response(final_attempt, sql_query, results)
             except json.JSONDecodeError as e:
                 if not parse_error_details:

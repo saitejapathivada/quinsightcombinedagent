@@ -1627,7 +1627,7 @@ async def handler(payload: Dict[str, Any], context):
                                     raise ValueError(f"Expected dict, got {type(viz_response).__name__}")
                                 
                                 # Extract visualization object from response
-                                # The viz agent returns: {query, result, visualization}
+                                # The viz agent returns: {visualization: {...}} (minimal format)
                                 # Handle None case: if visualization key is missing or None, default to empty dict
                                 viz_obj = viz_response.get("visualization", {}) or {}
                                 
@@ -2089,7 +2089,7 @@ async def handler(payload: Dict[str, Any], context):
                                                             raise ValueError(f"Expected dict, got {type(viz_response).__name__}")
                                                         
                                                         # Extract visualization object from response
-                                                        # Viz agent returns: {query, result, visualization}
+                                                        # Viz agent returns: {visualization: {...}} (minimal format)
                                                         # Handle None case: if visualization key is missing or None, default to empty dict
                                                         viz_obj = viz_response.get("visualization", {}) or {}
                                                         
