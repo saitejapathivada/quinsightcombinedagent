@@ -42,8 +42,6 @@ from typing import Dict, Any
 
 import boto3
 
-from strands.models.bedrock import BedrockModel
-
 from agents.queryexec.config import Config
 from agents.queryexec.generate_sql import generate_sql
 from agents.queryexec.authorize_sql import authorize_sql_hybrid
@@ -144,12 +142,6 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
                 span.end()
             except Exception as err:
                 logger.warning("Failed to end child span %s: %s", name, err)
-
-# Initialize Bedrock model (used by authorize_sql for LLM validation)
-# Note: SQL generation now uses Agent instance (true "Agent as Tool" pattern)
-sql_generation_model = BedrockModel(
-    model_id=Config.BEDROCK_MODEL_ID
-)
 
 # Initialize Lambda client for query execution
 # QueryExec now uses Lambda instead of direct Redshift connection

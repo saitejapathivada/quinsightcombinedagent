@@ -700,12 +700,11 @@ def _build_user_message(
     execution_context: Dict[str, Any]
 ) -> str:
     """
-    Build user message with all data for Llama to validate.
+    Build user message with all data for validation.
     
-    This separates instructions (system prompt) from data (user message)
-    which is the recommended pattern for LLM validation. The system prompt
-    contains validation rules, while this message contains the specific query
-    and context to validate.
+    This function builds the data portion of the validation message.
+    The validation system prompt and fewshots are included separately
+    when building the complete validation message.
     
     Args:
         sql_query: Generated SQL to validate
@@ -714,7 +713,7 @@ def _build_user_message(
         execution_context: Execution constraints
     
     Returns:
-        Formatted user message with all validation data
+        Formatted user message with validation data
     """
     # Extract contexts
     allowed_tables = metadata_context.get("allowed_tables", [])
@@ -773,14 +772,123 @@ Respond with JSON only - no explanations, no markdown, just the JSON object."""
     return user_message
 
 
-def _get_strands_model():
-    """Get Strands model instance from query_executor module."""
-    try:
-        from agents.queryexec.query_executor import sql_generation_model
-        return sql_generation_model
-    except ImportError:
-        logger.warning("Could not import model from query_executor")
-        return None
+def _extract_text_from_blocks(content_list) -> str:
+    """Helper to extract text from content blocks (list of dicts or objects)."""
+    content = ""
+    for block in content_list:
+        if isinstance(block, dict):
+            content += block.get("text", "")
+        elif hasattr(block, "text"):
+            content += block.text
+    return content
+
+
+def _extract_agent_response_text(response: Any) -> str:
+    """
+    Extract text content from Agent response (reused from generate_sql.py pattern).
+    
+    Handles various response formats from Strands Agent, following the same
+    pattern as SQL generation for consistency.
+    
+    Args:
+        response: Response from Strands Agent (can be AgentResult, str, dict, object, etc.)
+    
+    Returns:
+        Extracted text content as string with markdown code blocks removed
+    """
+    content = None
+    
+    if isinstance(response, str):
+        content = response
+    elif isinstance(response, dict):
+        if "content" in response:
+            content_list = response["content"]
+            content = _extract_text_from_blocks(content_list) if isinstance(content_list, list) else content_list
+        elif "text" in response:
+            content = response["text"]
+        elif "message" in response:
+            message = response["message"]
+            if isinstance(message, dict):
+                if "content" in message:
+                    content = _extract_text_from_blocks(message["content"])
+                elif "text" in message:
+                    content = message["text"]
+            elif hasattr(message, "content"):
+                content = _extract_text_from_blocks(message.content)
+            elif hasattr(message, "text"):
+                content = message.text
+    elif hasattr(response, "content"):
+        content_list = response.content
+        content = _extract_text_from_blocks(content_list) if isinstance(content_list, list) else str(content_list)
+    elif hasattr(response, "text"):
+        content = response.text
+    elif hasattr(response, "message"):
+        message = response.message
+        if isinstance(message, str):
+            content = message
+        elif isinstance(message, dict) and "content" in message:
+            content = _extract_text_from_blocks(message["content"])
+        elif hasattr(message, "content"):
+            content = _extract_text_from_blocks(message.content)
+    
+    # Fallback: convert to string
+    if not content:
+        content = str(response)
+    
+    # Clean up the text
+    if isinstance(content, str):
+        content = content.strip()
+        # Remove markdown code blocks if present
+        content = re.sub(r'```json\s*', '', content)
+        content = re.sub(r'```\s*$', '', content)
+        content = content.strip()
+    
+    return content if isinstance(content, str) else str(content).strip()
+
+
+def _build_validation_message(
+    sql_query: str,
+    user_question: str,
+    metadata_context: Dict[str, Any],
+    execution_context: Dict[str, Any],
+    validation_system: str,
+    validation_fewshots: str = ""
+) -> str:
+    """
+    Build complete validation message for QueryExec Agent.
+    
+    Since the Agent's system prompt is for SQL generation, we include
+    validation instructions (system prompt + fewshots) in the user message
+    along with the SQL query and context to validate.
+    
+    Args:
+        sql_query: Generated SQL to validate
+        user_question: Original user question
+        metadata_context: Metadata with allowed tables/columns
+        execution_context: Execution constraints
+        validation_system: Validation system prompt (from validation_system.md)
+        validation_fewshots: Validation fewshot examples (from validation_fewshots.md)
+    
+    Returns:
+        Complete validation message with instructions and data
+    """
+    # Build the data portion
+    user_message = _build_user_message(
+        sql_query=sql_query,
+        user_question=user_question,
+        metadata_context=metadata_context,
+        execution_context=execution_context
+    )
+    
+    # Combine validation system prompt + fewshots + user message
+    validation_message = validation_system
+    
+    if validation_fewshots:
+        validation_message += "\n\n=== EXAMPLES FOR REFERENCE ===\n\n" + validation_fewshots
+    
+    validation_message += "\n\n---\n\n" + user_message
+    
+    return validation_message
 
 
 async def validate_sql_with_llm(
@@ -791,9 +899,9 @@ async def validate_sql_with_llm(
     prompts: Optional[Dict[str, str]] = None
 ) -> Dict[str, Any]:
     """
-    Validate SQL query using Llama 4 Scout for semantic validation.
+    Validate SQL query using QueryExec Agent for semantic validation.
     
-    This provides intelligent semantic validation using Llama 4 Scout that understands:
+    This provides intelligent semantic validation using the QueryExec Agent that understands:
     - CTE vs table disambiguation (Python regex can't distinguish CTE names from actual tables)
     - Alias vs column disambiguation (Python regex can't distinguish aliases from base columns)
     - Intent matching: Does SQL answer the user's question correctly?
@@ -823,13 +931,20 @@ async def validate_sql_with_llm(
     execution_context = execution_context or {}
     
     try:
-        # Get system prompt (instructions only, no data)
+        # Get validation prompts
         if prompts and "validation_system" in prompts:
-            system_prompt = prompts["validation_system"]
+            validation_system = prompts["validation_system"]
+            validation_fewshots = prompts.get("validation_fewshots", "")
         else:
-            # Fallback system prompt (simplified, optimized for Llama 4 Scout)
-            logger.warning("No validation_system prompt provided, using fallback")
-            system_prompt = """You validate SQL queries for semantic correctness. Python already handled security checks and table/column list validation.
+            # Fallback: try to load from tool module
+            logger.warning("No validation prompts provided, attempting to load from tool module")
+            try:
+                from agents.queryexec.tool import _load_validation_prompts
+                validation_system, validation_fewshots = _load_validation_prompts()
+            except Exception as e:
+                logger.error(f"Failed to load validation prompts: {e}")
+                # Fallback system prompt (simplified)
+                validation_system = """You validate SQL queries for semantic correctness. Python already handled security checks and table/column list validation.
 
 CRITICAL: Output ONLY valid JSON. No explanations, no markdown, just JSON.
 
@@ -845,24 +960,18 @@ Your job:
 4. Verify SQL implements required grounding components (if specified)
 
 Return ONLY the JSON object, nothing else."""
+                validation_fewshots = ""
         
-        # Build user message with all the data
-        user_message = _build_user_message(
-            sql_query=sql_query,
-            user_question=user_question,
-            metadata_context=metadata_context,
-            execution_context=execution_context
-        )
-        
-        # Get model
-        model = _get_strands_model()
-        if not model:
-            logger.error("LLM model not available for validation")
+        # Get QueryExec Agent (same one used for SQL generation)
+        from agents.queryexec.generate_sql import _get_queryexec_agent
+        agent = _get_queryexec_agent()
+        if not agent:
+            logger.error("QueryExec Agent not available for validation")
             return {
                 "authorized": False,
                 "authorization_message": "LLM validation unavailable, query blocked for safety",
                 "validation_result": {
-                    "security_check": {"passed": False, "issues": ["LLM unavailable"]},
+                    "security_check": {"passed": False, "issues": ["Agent unavailable"]},
                     "semantic_check": {"passed": False, "issues": ["Could not perform semantic check"]},
                     "logical_check": {"passed": False, "issues": ["Could not perform logical check"]}
                 },
@@ -870,41 +979,30 @@ Return ONLY the JSON object, nothing else."""
                 "llm_used": False
             }
         
-        logger.info("Invoking Llama 4 Scout for SQL semantic validation...")
-        logger.debug(f"System prompt length: {len(system_prompt)} chars")
-        logger.debug(f"User message length: {len(user_message)} chars")
-        
-        # Prepare messages
-        messages = [
-            {
-                "role": "user",
-                "content": [{"text": user_message}]
-            }
-        ]
-        
-        # Use converse API with Llama-optimized inference parameters
-        response = model.converse(
-            messages=messages,
-            system=[{"text": system_prompt}],
-            inferenceConfig={
-                "maxTokens": 500,  # Reduced from 1000 - Llama can be concise
-                "temperature": 0,  # Deterministic output
-                "stopSequences": ["\n\n", "```"]  # Stop at common non-JSON patterns to prevent extra text
-            }
+        # Build complete validation message (includes validation prompts + data)
+        validation_message = _build_validation_message(
+            sql_query=sql_query,
+            user_question=user_question,
+            metadata_context=metadata_context,
+            execution_context=execution_context,
+            validation_system=validation_system,
+            validation_fewshots=validation_fewshots
         )
         
-        # Extract text from converse response
-        response_text = ""
-        if 'output' in response and 'message' in response['output']:
-            for content in response['output']['message']['content']:
-                if 'text' in content:
-                    response_text += content['text']
+        logger.info("Invoking QueryExec Agent for SQL semantic validation...")
+        logger.debug(f"Validation message length: {len(validation_message)} chars")
         
-        logger.debug(f"Llama response length: {len(response_text)} chars")
-        logger.debug(f"Llama response preview (first 500 chars): {response_text[:500]}")
+        # Call Agent (Agent handles LLM interaction internally)
+        response = agent(validation_message)
+        
+        # Extract response text from Agent
+        response_text = _extract_agent_response_text(response)
+        
+        logger.debug(f"Agent response length: {len(response_text)} chars")
+        logger.debug(f"Agent response preview (first 500 chars): {response_text[:500]}")
         
         if not response_text:
-            logger.error("Llama returned empty validation response")
+            logger.error("Agent returned empty validation response")
             return {
                 "authorized": False,
                 "authorization_message": "LLM returned empty response. Query blocked for safety.",
@@ -923,7 +1021,7 @@ Return ONLY the JSON object, nothing else."""
             
             # Ensure result is a dict
             if not isinstance(validation_result, dict):
-                logger.error(f"Llama returned non-dict type: {type(validation_result)}")
+                logger.error(f"Agent returned non-dict type: {type(validation_result)}")
                 raise ValueError(f"Response is not a JSON object: {type(validation_result)}")
             
             # Ensure required fields exist
@@ -943,7 +1041,7 @@ Return ONLY the JSON object, nothing else."""
             
             # Add metadata
             validation_result["llm_used"] = True
-            validation_result["llm_validation_method"] = "llama4-scout-17b"
+            validation_result["llm_validation_method"] = "queryexec-agent"
             
             logger.info(f"LLM validation result: authorized={validation_result['authorized']}")
             
