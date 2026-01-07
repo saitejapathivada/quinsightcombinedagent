@@ -827,8 +827,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                         })
                     claude_span.update(
                         output=response_text,
-                        metadata=span_metadata
-                    )
+                    metadata=span_metadata
+                )
         
         # Step 5: metadata_parse_response - parse grounding payload
         with _child_span(obs, "metadata_parse_response", span_type="event") as parse_span:

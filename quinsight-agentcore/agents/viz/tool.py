@@ -1060,7 +1060,7 @@ def visualization_agent_tool(
                             claude_span.update(
                                 output=text_content,
                                 metadata=span_metadata
-                            )
+                        )
                         
                 except Exception as invoke_error:
                     logger.error(f"Error invoking Claude: {str(invoke_error)}", exc_info=True)

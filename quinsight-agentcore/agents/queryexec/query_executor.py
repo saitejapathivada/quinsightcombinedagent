@@ -330,7 +330,7 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                     sql_gen_span.update(
                         output={"sql_query": sql_query},
                         metadata=span_metadata
-                    )
+                )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
         user_question = payload.get("user_question", "")

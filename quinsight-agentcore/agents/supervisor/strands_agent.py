@@ -223,11 +223,12 @@ try:
 except Exception:
     _ROLE_MAPPINGS = {}
 
-def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]]:
+def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, str, List[str]]:
     """
     AgentCore inbound authorizer already validated the token.
-    Decode claims (without signature verification) to extract (user_id, groups).
-    user_id = oid (required, no fallback).
+    Decode claims (without signature verification) to extract (oid, email, groups).
+    - oid: Used for header validation (frontend sends this in Custom-Userid header)
+    - email: Used for internal user tracking (Langfuse, logging, etc.)
     """
     if not _JWT_AVAILABLE:
         raise RuntimeError("PyJWT not available in runtime container")
@@ -248,11 +249,19 @@ def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, List[str]
         },
     )
 
-    user_id = decoded.get("oid")
-    if not user_id:
+    # Extract oid for header validation (frontend sends this in Custom-Userid header)
+    oid = decoded.get("oid")
+    if not oid:
         raise ValueError("Token missing oid claim")
+    
+    # Extract email for internal user tracking (Langfuse, logging, etc.)
+    # Fallback to unique_name or email if upn not available
+    email = decoded.get("upn") or decoded.get("unique_name") or decoded.get("email")
+    if not email:
+        raise ValueError("Token missing email claim (upn, unique_name, or email)")
+    
     groups = decoded.get("groups", []) or []
-    return str(user_id), [str(g) for g in groups if g]
+    return str(oid), str(email), [str(g) for g in groups if g]
 
 
 def _validate_role_access(user_groups: List[str], requested_role: Optional[str]) -> tuple[bool, str]:
@@ -1300,8 +1309,9 @@ async def handler(payload: Dict[str, Any], context):
 
         # ============================================================
         # AuthN/AuthZ (JWT validation + RBAC)
-        # - Source of truth: JWT (oid only) and groups
-        # - Frontend custom headers are REQUIRED and must match JWT
+        # - Source of truth: JWT (oid for validation, email for tracking) and groups
+        # - Frontend sends oid in Custom-Userid header (validated against JWT oid)
+        # - Internally use email (upn) for user tracking (Langfuse, logging, etc.)
         # ============================================================
         auth_header = (
             headers.get("Authorization")
@@ -1309,7 +1319,7 @@ async def handler(payload: Dict[str, Any], context):
             or ""
         )
         try:
-            token_user_id, token_groups = _validate_jwt_and_extract_identity(auth_header)
+            token_oid, token_email, token_groups = _validate_jwt_and_extract_identity(auth_header)
         except Exception as auth_err:
             logger.error("JWT validation failed: %s", str(auth_err), exc_info=True)
             yield {
@@ -1333,7 +1343,8 @@ async def handler(payload: Dict[str, Any], context):
             }
             return
 
-        if str(custom_userid) != token_user_id:
+        # Validate header against oid (security check - frontend sends oid in header)
+        if str(custom_userid) != token_oid:
             yield {
                 "type": "final_response",
                 "query": None,
@@ -1358,7 +1369,8 @@ async def handler(payload: Dict[str, Any], context):
         active_role = str(custom_role)
 
         # Source of truth from JWT
-        user_id = token_user_id
+        # Use email for internal user tracking (Langfuse, logging, etc.) - frontend still sends oid for validation
+        user_id = token_email
         user_groups = token_groups
 
         has_access, reason = _validate_role_access(user_groups, active_role)
@@ -1502,7 +1514,7 @@ async def handler(payload: Dict[str, Any], context):
                             else:
                                 faq_result = fetch_faq_data(
                                     question_id=question_id,
-                                    user_id=user_id,
+                                    user_id=token_oid,
                                     business_unit=active_role
                                 )
                         else:

@@ -23,7 +23,7 @@ The QueryExec Agent operates in a multi-phase workflow:
 
 GROUNDING PAYLOAD NORMALIZATION:
 --------------------------------
-The agent accepts grounding payloads from the Metadata Agent (Harsha's format) and
+The agent accepts grounding payloads from the Metadata Agent and
 normalizes them to QueryExec internal format:
 - Tables: List of table names
 - Columns: List of column names with table prefixes
@@ -497,9 +497,9 @@ def _create_queryexec_agent() -> Agent:
 
 def _convert_metadata_agent_grounding(metadata_grounding: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Convert Harsha's metadata agent grounding payload format to QueryExec expected format.
+    Convert metadata agent grounding payload format to QueryExec expected format.
     
-    Harsha's format:
+    Correct format:
     {
         "tables": ["table1", "table2"],
         "columns": ["col1", "col2"],
@@ -534,7 +534,7 @@ def _convert_metadata_agent_grounding(metadata_grounding: Dict[str, Any]) -> Dic
     }
     
     Args:
-        metadata_grounding: Grounding payload from Harsha's metadata agent
+        metadata_grounding: Grounding payload from metadata agent
         
     Returns:
         Converted grounding payload in QueryExec expected format
@@ -623,13 +623,13 @@ def _normalize_grounding_payload(
     Normalize grounding payload to metadata_context and execution_context format.
     
     This function handles multiple grounding payload formats:
-    1. Harsha's metadata agent format: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
+    1. Metadata agent format: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
     2. Standard grounding format: {allowed_tables, semantic_context, constraints}
     3. Legacy format: direct metadata_context/execution_context
     
     Args:
         grounding: Optional grounding payload from metadata agent. Can be:
-            - Harsha's format: {tables, columns, joins, filters, ...}
+            - Metadata agent format: {tables, columns, joins, filters, ...}
             - Standard format: {allowed_tables, semantic_context, constraints}
         metadata_context: Optional legacy metadata context (for backward compatibility)
         execution_context: Optional legacy execution context (for backward compatibility)
@@ -639,10 +639,10 @@ def _normalize_grounding_payload(
     """
     # If grounding payload is provided, normalize it
     if grounding:
-        # Check if it's Harsha's metadata agent format (has "tables" key)
+        # Check if it's metadata agent format (has "tables" key)
         if "tables" in grounding and "columns" in grounding:
-            # Convert Harsha's format to standard format
-            logger.info("Detected Harsha's metadata agent grounding format, converting...")
+            # Convert format to standard format
+            logger.info("Detected metadata agent grounding format, converting...")
             converted_grounding = _convert_metadata_agent_grounding(grounding)
             grounding = converted_grounding
         
