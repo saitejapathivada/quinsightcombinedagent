@@ -1514,7 +1514,7 @@ async def handler(payload: Dict[str, Any], context):
                             else:
                                 faq_result = fetch_faq_data(
                                     question_id=question_id,
-                                    user_id=user_id,
+                                    user_id=token_oid,
                                     business_unit=active_role
                                 )
                         else:
