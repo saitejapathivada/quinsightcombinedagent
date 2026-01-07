@@ -317,19 +317,19 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                 except Exception as update_err:
                     logger.warning(f"Failed to update Langfuse generation with usage/cost: {update_err}")
                     # Fallback to original update without usage/cost
-                span_metadata = {"duration_seconds": sql_gen_time}
-                if agent_metrics:
-                    span_metadata.update({
-                        "strands_total_duration": agent_metrics.get('total_duration', 0),
-                        "strands_cycle_count": agent_metrics.get('cycle_count', 0),
-                        "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
-                        "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
-                        "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
-                        "strands_latency_ms": agent_metrics.get('latency_ms', 0)
-                    })
-                sql_gen_span.update(
+                    span_metadata = {"duration_seconds": sql_gen_time}
+                    if agent_metrics:
+                        span_metadata.update({
+                            "strands_total_duration": agent_metrics.get('total_duration', 0),
+                            "strands_cycle_count": agent_metrics.get('cycle_count', 0),
+                            "strands_tokens_total": agent_metrics.get('tokens', {}).get('total', 0),
+                            "strands_tokens_input": agent_metrics.get('tokens', {}).get('input', 0),
+                            "strands_tokens_output": agent_metrics.get('tokens', {}).get('output', 0),
+                            "strands_latency_ms": agent_metrics.get('latency_ms', 0)
+                        })
+                    sql_gen_span.update(
                         output={"sql_query": sql_query},
-                    metadata=span_metadata
+                        metadata=span_metadata
                 )
         
         # Step 2: Authorize SQL (LLM semantic validation with Python safety checks)
