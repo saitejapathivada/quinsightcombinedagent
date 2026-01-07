@@ -5,30 +5,20 @@ This module validates generated SQL queries using a hybrid approach: Python dete
 validation first (fast), followed by LLM semantic validation (comprehensive) only when needed.
 
 Architecture Flow:
-    1. QueryExec Agent generates SQL from grounding payload
-    2. Python performs fast safety checks (SELECT-only, dangerous keywords) - < 1ms
-    3. Python performs table/column validation (extracts and validates against allowed lists) - < 1ms
-    4. LLM performs semantic validation (only if Python checks pass):
-       - CTE vs table disambiguation (Python regex can't distinguish)
-       - Alias vs column disambiguation (Python regex can't distinguish)
-       - Query intent validation (matches user question)
-       - Business logic validation (correct calculations, formulas match requirements)
-    5. Query executes if authorized
+    1. Metadata Agent validates and provides grounding payload (tables/columns already validated)
+    2. QueryExec Agent generates SQL from validated grounding payload
+    3. Python performs basic safety checks (SELECT-only, dangerous keywords) - < 1ms
+    4. Query executes on Redshift (relies on Redshift permissions and error handling)
 
 Validation Strategy:
-    Python (Fast, Deterministic - handles clear validation cases):
+    Simplified approach - basic Python safety checks only:
     - SELECT-only enforcement (including WITH...SELECT for CTEs)
     - Dangerous keyword blocking (DROP, DELETE, UPDATE, INSERT, etc.)
-    - Table extraction and validation (regex-based, excludes CTEs)
-    - Column extraction and validation from SELECT/WHERE/HAVING only (regex-based, excludes aliases)
-    - ORDER BY and GROUP BY validation deferred to LLM (often contain aliases/expressions)
     
-    LLM (Semantic Understanding - handles complex cases Python can't reliably parse):
-    - CTE disambiguation (distinguishes CTE names from actual database tables)
-    - Alias disambiguation (distinguishes column aliases from base columns)
-    - ORDER BY and GROUP BY validation (handles aliases, expressions, complex references)
-    - Intent matching (SQL correctly answers user question)
-    - Grounding compliance (filters, aggregations, formulas match requirements)
+    We rely on:
+    - Metadata agent's grounding payload validation (tables/columns validated upstream)
+    - QueryExec agent's SQL generation (based on validated grounding payload)
+    - Redshift's native permissions and error handling (downstream safety)
 
 Authorization Rules:
     1. Only SELECT queries allowed (no DML/DDL operations)
@@ -38,12 +28,8 @@ Authorization Rules:
     5. Business logic must be correct (formulas, aggregations match requirements)
 
 Key Functions:
-    - authorize_sql(): Performs basic Python safety checks
-    - _extract_tables_from_sql(): Extracts table names from SQL (excludes CTEs)
-    - _extract_columns_from_sql(): Extracts column references from SQL (excludes aliases)
-    - _validate_tables_columns(): Validates extracted tables/columns against allowed lists
-    - validate_sql_with_llm(): LLM-based semantic validation using Llama 4 Scout
-    - authorize_sql_hybrid(): Main entry point combining Python checks + LLM semantic validation
+    - authorize_sql(): Performs basic Python safety checks (SELECT-only, dangerous keywords)
+    - authorize_sql_hybrid(): Main entry point - performs basic Python safety checks only
 
 Author: PTG Team
 Last Updated: 2025-12-04
@@ -93,21 +79,15 @@ class SQLAuthorizer:
         """
         Perform basic safety validation on SQL query.
         
-        This method performs only essential security checks as a fast first line of defense:
+        This method performs essential security checks:
         
         1. SELECT-only enforcement: Only SELECT queries (including CTEs) are allowed
         2. Dangerous keyword blocking: No DML/DDL operations
         
-        Architecture Flow:
-        - This method provides fast safety checks (less than 1ms)
-        - Python table/column validation follows (handles most cases)
-        - LLM validation only called if Python checks pass (handles semantic edge cases)
-        - Python checks fail fast on obvious security violations
-        
-        Validation Hierarchy:
-        - Security checks: Python (this method) - fast fail on dangerous operations
-        - Table/column validation: Python regex extraction and validation - handles 80% of cases
-        - Semantic validation: LLM (only if Python passes) - CTE/alias disambiguation, intent matching
+        This is the only validation step - we rely on:
+        - Metadata agent's grounding payload validation (tables/columns already validated)
+        - QueryExec agent's SQL generation (based on validated grounding payload)
+        - Redshift's native permissions and error handling
         
         Args:
             sql_query: Generated SQL query to validate
@@ -151,8 +131,7 @@ class SQLAuthorizer:
                 }
         
         # All basic safety checks passed
-        # Next: Python table/column validation, then LLM semantic validation (if needed)
-        logger.info("Basic SQL safety checks passed - proceeding to table/column validation")
+        logger.info("Basic SQL safety checks passed")
         
         return {
             "authorized": True,
@@ -1089,15 +1068,14 @@ def authorize_sql(sql_query: str, metadata_context: Dict[str, Any]) -> Dict[str,
     """
     Perform basic Python safety validation on SQL query.
     
-    This function provides fast security checks (first stage of validation):
-    - SELECT-only enforcement (including WITH...SELECT)
-    - Dangerous keyword blocking (DROP, DELETE, UPDATE, etc.)
+    This function provides essential security checks:
+    - SELECT-only enforcement (including WITH...SELECT for CTEs)
+    - Dangerous keyword blocking (DROP, DELETE, UPDATE, INSERT, etc.)
     
-    Architecture:
-    - Called first in the authorization flow (Stage 1)
-    - Fails fast on obvious security violations (< 1ms)
-    - If this passes, table/column validation follows (Stage 2)
-    - LLM semantic validation only called if both Python stages pass (Stage 3)
+    This is the only validation step - we rely on:
+    - Metadata agent's grounding payload validation (tables/columns already validated)
+    - QueryExec agent's SQL generation (based on validated grounding payload)
+    - Redshift's native permissions and error handling
     
     Args:
         sql_query: Generated SQL query to validate
@@ -1128,57 +1106,49 @@ async def authorize_sql_hybrid(
     prompts: Optional[Dict[str, str]] = None
 ) -> Dict[str, Any]:
     """
-    Hybrid SQL authorization: Python checks first (fast fail), then LLM semantic validation (edge cases).
+    Simplified SQL authorization: Basic Python safety checks only.
     
-    Three-stage validation approach:
-    1. Python safety checks (fast, deterministic, < 1ms): SELECT-only, dangerous keywords
-    2. Python table/column validation (fast, deterministic, < 1ms): Extract and validate tables/columns
-    3. LLM semantic validation (comprehensive, 1-2s, only if Python passes): CTE disambiguation, alias handling, intent matching
+    Performs only essential security checks:
+    - SELECT-only enforcement (including WITH...SELECT for CTEs)
+    - Dangerous keyword blocking (DROP, DELETE, UPDATE, INSERT, etc.)
     
-    Uses Llama 4 Scout for semantic validation including:
-    - CTE vs table disambiguation (Python regex can't distinguish)
-    - Alias vs column disambiguation (Python regex can't distinguish)
-    - Intent matching (does SQL answer the question?)
-    - Business logic validation (formulas, aggregations match requirements)
+    Note: Table/column validation and LLM semantic validation are removed.
+    We rely on:
+    - Metadata agent's grounding payload validation (tables/columns already validated)
+    - QueryExec agent's SQL generation (based on validated grounding payload)
+    - Redshift's native permissions and error handling
+    
+    This simplified approach:
+    - Catches obvious security violations (non-SELECT queries, dangerous keywords)
+    - Fast and reliable (< 1ms)
+    - Avoids false positives from complex SQL parsing
+    - Relies on upstream validation (metadata agent) and downstream safety (Redshift)
     
     Args:
         sql_query: Generated SQL query to validate
-        user_question: Original user question for intent matching
-        metadata_context: Metadata with allowed tables/columns
-        execution_context: Optional execution constraints
-        prompts: Optional validation prompts (loaded in tool.py)
+        user_question: Original user question (unused, kept for backward compatibility)
+        metadata_context: Metadata context (unused, kept for backward compatibility)
+        execution_context: Optional execution constraints (unused, kept for backward compatibility)
+        prompts: Optional validation prompts (unused, kept for backward compatibility)
     
     Returns:
-        Authorization result:
-            - authorized: bool
-            - authorization_message: str
-            - validation_result: detailed breakdown from LLM (if LLM was called)
-            - confidence_score: float (if LLM was called)
-            - llm_used: bool
+        Authorization result dict:
+            - authorized: bool - whether basic safety checks passed
+            - authorization_message: str - authorization message
+            - validation_result: dict with safety_check details
+            - confidence_score: float (always 1.0 for basic checks)
+            - llm_used: bool (always False)
     """
-    execution_context = execution_context or {}
-    
-    # Check if SQL validation is enabled (feature flag)
-    try:
-        from shared.model_config import get_sql_validation_enabled
-        sql_validation_enabled = get_sql_validation_enabled()
-    except Exception as e:
-        logger.warning(f"Failed to get SQL validation feature flag: {e}, defaulting to enabled")
-        sql_validation_enabled = True
-    
-    logger.info("[VALIDATION] Starting hybrid SQL validation (Python checks + LLM semantic validation)")
-    logger.info(f"[VALIDATION] SQL validation enabled: {sql_validation_enabled}")
+    logger.info("[VALIDATION] Starting SQL validation (Python safety checks only)")
     logger.info(f"[VALIDATION] SQL query length: {len(sql_query)} chars")
-    logger.info(f"[VALIDATION] User question: {user_question[:100]}..." if len(user_question) > 100 else f"[VALIDATION] User question: {user_question}")
     
-    # Step 1: Python safety check (fast fail on obvious security violations)
-    logger.info("[VALIDATION] Step 1: Performing Python safety checks")
+    # Perform Python safety check (SELECT-only, dangerous keywords)
+    logger.info("[VALIDATION] Performing Python safety checks")
     python_check = authorize_sql(sql_query, metadata_context)
+    
     if not python_check["authorized"]:
         logger.warning(f"[VALIDATION] Python safety check FAILED: {python_check['message']}")
         logger.warning(f"[VALIDATION] Violations: {python_check.get('violations', [])}")
-        logger.info("[VALIDATION] Validation terminated at Python safety check (fast fail)")
-        # Convert to expected format for consistency
         return {
             "authorized": False,
             "authorization_message": python_check.get("message", "Python safety check failed"),
@@ -1191,74 +1161,16 @@ async def authorize_sql_hybrid(
         }
     
     logger.info("[VALIDATION] Python safety check PASSED")
+    logger.info("[VALIDATION] Query authorized - basic security checks passed")
     
-    # Step 2: Python table/column validation (fast fail on unauthorized resources)
-    logger.info("[VALIDATION] Step 2: Performing Python table/column validation")
-    table_col_check = _validate_tables_columns(sql_query, metadata_context)
-    if not table_col_check["authorized"]:
-        logger.warning(f"[VALIDATION] Python table/column validation FAILED: {table_col_check['message']}")
-        logger.warning(f"[VALIDATION] Violations: {table_col_check.get('violations', [])}")
-        logger.info("[VALIDATION] Validation terminated at Python table/column check (fast fail)")
-        # Convert to expected format for consistency
-        return {
-            "authorized": False,
-            "authorization_message": table_col_check.get("message", "Python table/column validation failed"),
-            "validation_result": {
-                "security_check": {"passed": True},
-                "table_column_check": {"passed": False, "issues": table_col_check.get("violations", [])},
-                "python_validation": {"passed": False, "stage": "table_column_check"}
-            },
-            "confidence_score": 0.0,
-            "llm_used": False
-        }
-    
-    logger.info("[VALIDATION] Python table/column validation PASSED")
-    
-    # Step 3: LLM semantic validation (only if Python checks pass and validation is enabled)
-    if not sql_validation_enabled:
-        logger.info("[VALIDATION] Step 3: LLM semantic validation SKIPPED (feature flag disabled)")
-        logger.info("[VALIDATION] SQL validation is disabled - authorizing based on Python checks only")
-        # Return authorized result based on Python checks only
-        return {
-            "authorized": True,
-            "authorization_message": "Query authorized (SQL validation disabled - Python checks passed)",
-            "validation_result": {
-                "security_check": {"passed": True},
-                "table_column_check": {"passed": True},
-                "python_validation": {"passed": True, "safety_check": True, "table_column_check": True},
-                "llm_validation": {"skipped": True, "reason": "feature_flag_disabled"}
-            },
-            "confidence_score": 0.8,  # Lower confidence since LLM validation was skipped
-            "llm_used": False
-        }
-    
-    # This handles CTE disambiguation, alias handling, intent matching, business logic
-    logger.info("[VALIDATION] Step 3: Performing LLM semantic validation (QueryExec Agent)")
-    logger.info("[VALIDATION] Python checks passed - proceeding to LLM validation")
-    llm_result = await validate_sql_with_llm(
-        sql_query=sql_query,
-        user_question=user_question,
-        metadata_context=metadata_context,
-        execution_context=execution_context,
-        prompts=prompts
-    )
-    
-    authorized = llm_result.get('authorized', False)
-    logger.info(f"[VALIDATION] LLM validation complete: authorized={authorized}")
-    if authorized:
-        logger.info(f"[VALIDATION] Authorization message: {llm_result.get('authorization_message', 'N/A')[:200]}")
-    else:
-        logger.warning(f"[VALIDATION] Authorization message: {llm_result.get('authorization_message', 'N/A')[:200]}")
-    
-    # Add Python validation metadata to LLM result
-    if "validation_result" not in llm_result:
-        llm_result["validation_result"] = {}
-    llm_result["validation_result"]["python_validation"] = {
-        "passed": True,
-        "safety_check": True,
-        "table_column_check": True
+    # Return authorized result
+    return {
+        "authorized": True,
+        "authorization_message": "Query authorized - basic security checks passed",
+        "validation_result": {
+            "security_check": {"passed": True},
+            "python_validation": {"passed": True, "safety_check": True}
+        },
+        "confidence_score": 1.0,
+        "llm_used": False
     }
-    
-    logger.info(f"[VALIDATION] Final validation result: authorized={authorized}, llm_used={llm_result.get('llm_used', False)}")
-    
-    return llm_result

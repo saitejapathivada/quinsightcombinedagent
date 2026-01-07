@@ -211,7 +211,7 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
     
     Orchestrates the complete query execution pipeline:
     1. Generates SQL from natural language using QueryExec Agent instance
-    2. Validates SQL using hybrid authorization (Python + LLM)
+    2. Validates SQL using basic Python safety checks (SELECT-only, dangerous keywords)
     3. Executes authorized queries on Redshift and formats results
     
     Args:
@@ -350,7 +350,7 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                 )
             
             auth_start = time.time()
-            logger.info("[PERF] Step 2: Authorizing SQL (Python safety + LLM semantic)")
+            logger.info("[PERF] Step 2: Authorizing SQL (Python safety checks)")
             metadata_ctx = payload.get("metadata_context", {})
             execution_ctx = payload.get("execution_context", {})
             

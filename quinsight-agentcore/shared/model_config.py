@@ -55,7 +55,7 @@ BEDROCK_COST = {
 
 FEATURES = {
     "viz_heuristics": False,  # Enable/disable heuristics layer in visualization agent
-    "sql_validation": True,   # Enable/disable SQL validation (LLM semantic validation)
+    "sql_validation": False,   # Enable/disable SQL validation (LLM semantic validation)
 }
 
 # =============================================================================
