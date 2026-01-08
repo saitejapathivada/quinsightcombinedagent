@@ -38,14 +38,6 @@ except ImportError:
 if 'MaxTokensReachedException' not in globals():
     MaxTokensReachedException = None
 
-# Configure boto3 default session to use correct region for Bedrock
-# This ensures Strands Agent's BedrockModel uses the correct region
-# Get region from environment variables (set by CDK stack)
-bedrock_region = os.getenv('BEDROCK_REGION', os.getenv('AWS_REGION', os.getenv('AWS_DEFAULT_REGION', 'us-west-2')))
-if bedrock_region:
-    # Set default region for boto3 session (used by Strands Agent's BedrockModel)
-    boto3.setup_default_session(region_name=bedrock_region)
-
 try:
     from agents.viz.heuristics import analyze_data
 except ImportError:
@@ -64,15 +56,6 @@ try:
 except ImportError:
     logger.warning("Failed to import Langfuse, tracing will be disabled")
     langfuse_client = None
-
-# Configure boto3 default session to use correct region for Bedrock
-# This ensures Strands Agent's BedrockModel uses the correct region
-# Get region from environment variables (set by CDK stack)
-bedrock_region = os.getenv('BEDROCK_REGION', os.getenv('AWS_REGION', os.getenv('AWS_DEFAULT_REGION', 'us-west-2')))
-if bedrock_region:
-    # Set default region for boto3 session (used by Strands Agent's BedrockModel)
-    boto3.setup_default_session(region_name=bedrock_region)
-    logger.info(f"Configured boto3 default session with region: {bedrock_region}")
 
 @contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
