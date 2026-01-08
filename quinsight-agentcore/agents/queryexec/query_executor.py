@@ -450,7 +450,7 @@ async def process_query(payload: Dict[str, Any], parent_span: Any = None) -> Dic
                                         input={"sql_query": sql_query, "max_rows": execution_ctx.get("max_rows", 5000), "attempt": attempt_num}) as redshift_span:
                             try:
                                 max_rows = execution_ctx.get("max_rows", 5000)
-                                exec_start = time.time()
+                                exec_start = time.time()  # Initialize before operations that might raise
                                 logger.info("[PERF] Step 3: Execute SQL (authorized=%s, attempt %d/%d)", authorized, attempt_num, max_sql_attempts)
                                 logger.info("[PERF] Invoking QueryExec Lambda - max_rows=%d", max_rows)
                                 
