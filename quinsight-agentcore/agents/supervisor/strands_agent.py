@@ -359,6 +359,23 @@ def _invoke_lambda_with_retry(function_arn: str, payload: Dict[str, Any], circui
                 InvocationType='RequestResponse',
                 Payload=json.dumps(payload)
             )
+            
+            # Check status code INSIDE retry loop - this will trigger retries for non-200 status codes
+            status_code = response['StatusCode']
+            if status_code != 200:
+                # For non-200 status, try to read payload for error message
+                # Note: We read the payload here to get error message, which means caller won't be able to read it
+                # But since we're raising an exception (which triggers retry), caller won't get here anyway
+                try:
+                    error_payload_str = response['Payload'].read().decode('utf-8')
+                    error_payload = json.loads(error_payload_str)
+                    error_msg = error_payload.get('errorMessage', f'Lambda invocation failed with status {status_code}')
+                except Exception as parse_error:
+                    # If we can't parse the error payload, use generic message
+                    error_msg = f'Lambda invocation failed with status {status_code}'
+                raise RuntimeError(error_msg)
+            
+            # For 200 status, return response as-is so caller can parse it
             return response
         
         return _invoke()
