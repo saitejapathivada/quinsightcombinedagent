@@ -35,14 +35,16 @@ import {
   deleteSavedQuery,
   executeFaqById,
   generateSessionId,
+  getRecentQueries,
+  saveRecentQueryToBackend,
   type QueryResponse,
   type SessionMetrics,
   type PipelineProgressEvent,
   type PipelineProgressCallback,
   type SavedQuery,
+  type RecentQuery,
 } from "./services/api";
 import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
-import { saveRecentQuery, getRecentQueries, clearRecentQueries, type RecentQuery } from "./utils/recentQueries";
 import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
 import { 
   extractMetricsFromAgentMetrics, 
@@ -243,7 +245,6 @@ export default function App() {
             setShowRoleSelection(false);
             // Clear session storage items if user is not authenticated
             sessionStorage.removeItem('quinsight-session-id');
-            clearRecentQueries();
             clearSessionMetrics();
           }
         }
@@ -256,10 +257,6 @@ export default function App() {
     };
 
     initializeAuth();
-    
-    // Load recent queries from sessionStorage on mount
-    const stored = getRecentQueries();
-    setRecentQueries(stored);
   }, []);
 
   // Handle login - redirects to Azure AD
@@ -319,8 +316,7 @@ export default function App() {
       sessionStorage.removeItem('quinsight-session-id');
       setSessionId(null);
       
-      // Clear recent queries
-      clearRecentQueries();
+      // Clear recent queries state (backend will handle persistence)
       setRecentQueries([]);
       
       // Clear session metrics
@@ -342,8 +338,7 @@ export default function App() {
       sessionStorage.removeItem('quinsight-session-id');
       setSessionId(null);
       
-      // Clear recent queries
-      clearRecentQueries();
+      // Clear recent queries state (backend will handle persistence)
       setRecentQueries([]);
       
       // Clear session metrics
@@ -359,7 +354,7 @@ export default function App() {
   // Query result data from API
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   
-  // Recent queries state (stored in sessionStorage, not from backend)
+  // Recent queries state (fetched from backend via useAppData hook)
   const [recentQueries, setRecentQueries] = useState<RecentQuery[]>([]);
   
   // Local accumulated session metrics (from agent_metrics_combined in query responses)
@@ -373,6 +368,7 @@ export default function App() {
   const {
     faqQueries,
     savedQueries: appDataSavedQueries,
+    recentQueries: appDataRecentQueries,
     infrastructureSpend,
     systemMetrics,
     isLoading: _isAppDataLoading, // Available for future use (e.g., loading indicators)
@@ -382,6 +378,11 @@ export default function App() {
     isCheckingAuth,
     activeRole: selectedRole?.name, // Pass the role name (e.g., "Personal Loans", "Credit")
   });
+  
+  // Sync recent queries from hook when they update
+  useEffect(() => {
+    setRecentQueries(appDataRecentQueries);
+  }, [appDataRecentQueries]);
   
   // Save metrics to sessionStorage whenever they change
   useEffect(() => {
@@ -1101,10 +1102,20 @@ export default function App() {
           }));
         }
         
-        // Save to recent queries after successful completion
-        saveRecentQuery(queryText, response, sessionLogs, steps);
-        // Refresh recent queries state
-        setRecentQueries(getRecentQueries());
+        // Save to recent queries after successful completion (only for regular queries, not FAQ)
+        try {
+          // Save to backend first (awaited to ensure completion)
+          await saveRecentQueryToBackend(queryText);
+          // Refresh recent queries from backend after successful save
+          const updatedRecentQueries = await getRecentQueries();
+          setRecentQueries(updatedRecentQueries);
+        } catch (error) {
+          // Non-critical: both functions handle errors internally, but catch here as defensive programming
+          console.error('Error in recent queries save/refresh flow:', error);
+          // Still try to refresh the list in case it was saved despite the error
+          const updatedRecentQueries = await getRecentQueries();
+          setRecentQueries(updatedRecentQueries);
+        }
         
         // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
@@ -1276,10 +1287,8 @@ export default function App() {
           }));
         }
         
-        // Save to recent queries after successful completion
-        saveRecentQuery(questionText, response, sessionLogs, steps);
-        // Refresh recent queries state
-        setRecentQueries(getRecentQueries());
+        // FAQ queries are NOT saved to recent queries (backend handles this)
+        // No need to call saveRecentQuery here
         
         // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
@@ -1297,22 +1306,10 @@ export default function App() {
   };
 
   const handleRecentQueryClick = async (recentQuery: RecentQuery) => {
-    // Mark that we're viewing a recent query (not executing new one)
-    setIsViewingRecentQuery(true);
-    
-    // Set app state directly to results (no pipeline animation needed)
-    setAppState('results');
-    setIsAnimating(false);
-    setCurrentQuery(recentQuery.questionText);
-    setQuery('');
-    setApiError(null);
-    
-    // Restore query result immediately (don't restore logs or steps - we hide those panels)
-    setQueryResult(recentQuery.queryResult);
-    setSessionLogs([]); // Clear logs - don't show AI Assistant Session
-    resetSteps(); // Reset steps - don't show pipeline
-    
-    setSessionKey(prev => prev + 1);
+    // Recent queries from backend only have question_text, not full results
+    // So we need to execute the query again to get the results
+    setIsViewingRecentQuery(false); // We're executing it, so show pipeline
+    await executeQuery(recentQuery.question_text);
   };
 
   const handleFaqConversationComplete = async (questionId: string, questionText: string) => {

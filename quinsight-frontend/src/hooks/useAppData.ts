@@ -9,10 +9,12 @@ import {
   getInfrastructureSpend,
   getSystemMetrics,
   getSavedQueries,
+  getRecentQueries,
   type FaqQuestion,
   type InfrastructureSpend,
   type SystemMetrics,
   type SavedQuery,
+  type RecentQuery,
 } from '../services/api';
 
 interface UseAppDataProps {
@@ -24,6 +26,7 @@ interface UseAppDataProps {
 interface UseAppDataReturn {
   faqQueries: FaqQuestion[];
   savedQueries: SavedQuery[];
+  recentQueries: RecentQuery[];
   infrastructureSpend: InfrastructureSpend | null;
   systemMetrics: SystemMetrics | null;
   isLoading: boolean;
@@ -41,6 +44,7 @@ export function useAppData({
 }: UseAppDataProps): UseAppDataReturn {
   const [faqQueries, setFaqQueries] = useState<FaqQuestion[]>([]);
   const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
+  const [recentQueries, setRecentQueries] = useState<RecentQuery[]>([]);
   const [infrastructureSpend, setInfrastructureSpend] = useState<InfrastructureSpend | null>(null);
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -114,6 +118,12 @@ export function useAppData({
           setSavedQueries(saved);
         }
 
+        // Fetch recent queries from backend
+        const recent = await getRecentQueries();
+        if (recent.length > 0) {
+          setRecentQueries(recent);
+        }
+
         console.log('Initial application data fetched successfully');
       } catch (error) {
         console.error('Error fetching initial data:', error);
@@ -130,6 +140,7 @@ export function useAppData({
   return {
     faqQueries,
     savedQueries,
+    recentQueries,
     infrastructureSpend,
     systemMetrics,
     isLoading,
