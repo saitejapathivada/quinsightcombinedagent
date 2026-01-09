@@ -1,14 +1,14 @@
 """
 Lambda function that:
 1. Validates user's role access based on Azure AD groups
-2. Manages recent queries for the user (session-scoped)
-3. Returns formatted list of recent queries for the current session
-4. Automatically scopes queries to session_id (deleted on logout)
+2. Manages recent queries for the user (persistent across sessions)
+3. Returns formatted list of recent queries filtered by business unit
+4. Automatically maintains limit of 25 queries per user/business unit
 
 Expected events (API Gateway proxy style):
-- GET /recent-queries?activeRole=Credit&sessionId=<session-id>
-- POST /recent-queries?activeRole=Credit&sessionId=<session-id>
-- DELETE /recent-queries/session?activeRole=Credit&sessionId=<session-id> (logout cleanup)
+- GET /recent-queries?activeRole=Credit
+- POST /recent-queries?activeRole=Credit
+- POST /recent-queries/{question_id}/execute?activeRole=Credit
 
 Note: JWT token validation is handled by API Gateway authorizer BEFORE
 this Lambda is invoked. If this Lambda runs, the token is already validated.
@@ -36,7 +36,7 @@ logger.setLevel(logging.INFO)
 # Environment variables
 RECENT_QUERIES_TABLE_NAME = os.getenv("RECENT_QUERIES_TABLE_NAME")
 ROLE_MAPPINGS_JSON = os.getenv("ROLE_MAPPINGS_JSON", "{}")
-MAX_RECENT_QUERIES = int(os.getenv("MAX_RECENT_QUERIES", "100"))
+MAX_RECENT_QUERIES = int(os.getenv("MAX_RECENT_QUERIES", "25"))
 
 if not RECENT_QUERIES_TABLE_NAME:
     logger.error("RECENT_QUERIES_TABLE_NAME environment variable is not set")
@@ -58,7 +58,7 @@ except (json.JSONDecodeError, TypeError) as e:
 
 def lambda_handler(event, context):
     """
-    Lambda handler to manage recent queries for a user (session-scoped).
+    Lambda handler to manage recent queries for a user (persistent across sessions).
     
     Validates that the user has access to the requested role based on their
     Azure AD groups from the authorizer context.
@@ -97,17 +97,9 @@ def lambda_handler(event, context):
         query_params = event.get("queryStringParameters") or {}
         body = json.loads(event.get("body", "{}")) if event.get("body") else {}
         
-        # Extract activeRole and sessionId from query parameters or body
+        # Extract activeRole (no sessionId required)
         active_role = query_params.get("activeRole") or body.get("activeRole")
         business_unit = active_role  # Map activeRole parameter to business_unit field
-        session_id = query_params.get("sessionId") or body.get("sessionId")
-        
-        # Validate sessionId is provided
-        if not session_id:
-            return _response(400, {
-                "error": "Bad Request",
-                "message": "sessionId parameter is required"
-            })
         
         # Log access attempt for audit
         _log_access_attempt(
@@ -116,7 +108,6 @@ def lambda_handler(event, context):
             user_email=user_email,
             user_groups=user_groups,
             requested_role=active_role,
-            session_id=session_id,
             timestamp=datetime.utcnow().isoformat()
         )
         
@@ -156,28 +147,10 @@ def lambda_handler(event, context):
         # User is authorized - perform operation
         duration_ms = (time.time() - start_time) * 1000
         
-        # Check if this is a logout/cleanup request
-        if http_method == "DELETE" and "/session" in path:
-            # Delete all recent queries for this session and business unit (logout cleanup)
-            deleted_count = _delete_session_queries(user_id, session_id, business_unit)
-            _log_access_result(
-                request_id=request_id,
-                user_id=user_id,
-                requested_role=active_role,
-                authorized=True,
-                reason="User has valid group membership",
-                duration_ms=duration_ms,
-                queries_returned=deleted_count
-            )
-            return _response(200, {
-                "message": "Session queries deleted successfully",
-                "activeRole": active_role,
-                "deleted_count": deleted_count
-            })
-            
-        elif http_method == "GET":
-            # Get recent queries for user's current session filtered by business unit
-            recent_queries = _get_recent_queries(user_id, session_id, business_unit)
+        # Handle different HTTP methods
+        if http_method == "GET":
+            # Get recent queries for user filtered by business unit (across all sessions)
+            recent_queries = _get_recent_queries(user_id, business_unit)
             _log_access_result(
                 request_id=request_id,
                 user_id=user_id,
@@ -190,13 +163,60 @@ def lambda_handler(event, context):
             return _response(200, {
                 "queries": recent_queries,
                 "activeRole": active_role,
-                "sessionId": session_id,
                 "count": len(recent_queries)
             })
             
+        elif http_method == "POST" and "/execute" in path:
+            # Execute a recent query by question_id
+            # Path format: /recent-queries/{question_id}/execute
+            path_parts = path.split("/")
+            question_id = None
+            
+            if len(path_parts) >= 3 and path_parts[-1] == "execute":
+                question_id = path_parts[-2]
+            else:
+                question_id = body.get("question_id")
+            
+            if not question_id:
+                return _response(400, {
+                    "error": "Bad Request",
+                    "message": "question_id is required"
+                })
+            
+            # Validate that question_id has "recent_" prefix
+            if not question_id.startswith("recent_"):
+                return _response(400, {
+                    "error": "Bad Request",
+                    "message": f"Invalid question_id format: {question_id}. Must start with 'recent_'"
+                })
+            
+            # Fetch the query
+            query_item = _get_recent_query_by_id(user_id, question_id, business_unit)
+            if not query_item:
+                return _response(404, {
+                    "error": "Not Found",
+                    "message": f"Recent query with id {question_id} not found"
+                })
+            
+            _log_access_result(
+                request_id=request_id,
+                user_id=user_id,
+                requested_role=active_role,
+                authorized=True,
+                reason="User has valid group membership",
+                duration_ms=duration_ms
+            )
+            
+            # Return the question_text - frontend will route to Supervisor Agent
+            return _response(200, {
+                "question_id": question_id,
+                "question_text": query_item["question_text"],
+                "business_unit": business_unit
+            })
+            
         elif http_method == "POST":
-            # Add to recent queries for current session and business unit
-            question_id = _add_recent_query(user_id, session_id, body, business_unit)
+            # Add to recent queries (persists across sessions)
+            question_id = _add_recent_query(user_id, body, business_unit)
             _log_access_result(
                 request_id=request_id,
                 user_id=user_id,
@@ -208,8 +228,7 @@ def lambda_handler(event, context):
             return _response(200, {
                 "id": question_id,
                 "message": "Query added to recent",
-                "activeRole": active_role,
-                "sessionId": session_id
+                "activeRole": active_role
             })
             
         else:
@@ -294,45 +313,54 @@ def _validate_role_access(user_groups: List[str], requested_role: str) -> tuple[
         return False, f"Error validating access: {str(e)}"
 
 
-def _get_recent_queries(user_id: str, session_id: str, business_unit: str) -> List[Dict[str, str]]:
+def _get_recent_queries(user_id: str, business_unit: str) -> List[Dict[str, str]]:
     """
-    Get recent queries for a user's current session filtered by business unit.
+    Get recent queries for a user filtered by business unit (across all sessions).
     
     Only returns queries that were executed with the specified business_unit.
+    Results are sorted by created_at descending (most recent first).
     
     Args:
         user_id: User ID
-        session_id: Session ID to filter by
         business_unit: Business unit to filter by
         
     Returns:
-        List of recent queries for the session and business unit
+        List of recent queries for the user and business unit, sorted by created_at descending
     """
     try:
-        # Query with both user_id, session_id, and business_unit filters
+        # Query by user_id (partition key), filter by business_unit
         response = _recent_queries_table.query(
             KeyConditionExpression="user_id = :uid",
-            FilterExpression="session_id = :sid AND business_unit = :bu",
+            FilterExpression="business_unit = :bu",
             ExpressionAttributeValues={
                 ":uid": user_id,
-                ":sid": session_id,
                 ":bu": business_unit
-            },
-            ScanIndexForward=False,  # Most recent first (highest timestamp first)
-            Limit=MAX_RECENT_QUERIES
+            }
+            # Note: Sorting done in application code by created_at
         )
         
+        items = response.get("Items", [])
+        
+        # Sort by created_at descending (most recent first) in application code
+        items.sort(
+            key=lambda x: x.get("created_at", ""), 
+            reverse=True  # Most recent first
+        )
+        
+        # Limit to MAX_RECENT_QUERIES
+        items = items[:MAX_RECENT_QUERIES]
+        
         queries = []
-        for item in response.get("Items", []):
+        for item in items:
             queries.append({
-                "id": item.get("question_id"),
+                "id": item.get("question_id"),  # Includes "recent_" prefix
                 "question_text": item.get("question_text"),
-                "executed_at": item.get("executed_at"),
-                "timestamp": item.get("timestamp")
+                "created_at": item.get("created_at"),
+                "business_unit": item.get("business_unit")
             })
         
-        logger.info("Retrieved %d recent queries for user %s, session %s, business_unit %s", 
-                   len(queries), user_id, session_id, business_unit)
+        logger.info("Retrieved %d recent queries for user %s, business_unit %s", 
+                   len(queries), user_id, business_unit)
         return queries
         
     except ClientError as exc:
@@ -340,140 +368,150 @@ def _get_recent_queries(user_id: str, session_id: str, business_unit: str) -> Li
         raise
 
 
-def _add_recent_query(user_id: str, session_id: str, body: Dict, business_unit: str) -> str:
+def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
     """
-    Add a query to recent queries for the current session and business unit.
+    Add a query to recent queries (persists across sessions).
+    Automatically deletes the oldest query when limit (25) is exceeded.
     
     Args:
         user_id: User ID
-        session_id: Session ID
-        body: Request body containing question_text and optional sql_query
+        body: Request body containing question_text
         business_unit: Business unit for the query
         
     Returns:
-        question_id of the added query
+        question_id of the added query (with "recent_" prefix)
     """
     question_text = body.get("question_text")
     if not question_text:
         raise ValueError("question_text is required")
     
-    # Use current timestamp as sort key for efficient time-based queries
-    timestamp = int(datetime.now(timezone.utc).timestamp())
-    question_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
+    # Create question_id with "recent_" prefix (same pattern as saved queries use "saved_")
+    question_id = f"recent_{uuid.uuid4()}"
+    created_at = datetime.now(timezone.utc).isoformat()
     
     item = {
         "user_id": user_id,
-        "timestamp": timestamp,
-        "question_id": question_id,
-        "session_id": session_id,  # Store session_id for filtering
+        "question_id": question_id,  # Sort key - stored with "recent_" prefix
         "question_text": question_text,
-        "executed_at": now,
-        "business_unit": business_unit  # Store business_unit as top-level field
+        "business_unit": business_unit,
+        "created_at": created_at  # ISO format string for sorting and display
     }
     
-    # Optionally store SQL
-    if "sql_query" in body:
-        item["sql_query"] = body["sql_query"]
-    
+    # Add the new query
     _recent_queries_table.put_item(Item=item)
     
-    # Clean up old recent queries for this session and business unit (keep only last N)
-    _cleanup_old_recent_queries(user_id, session_id, business_unit)
+    # Clean up old recent queries if we now have more than 25
+    _cleanup_old_recent_queries(user_id, business_unit)
     
-    logger.info("Added recent query for user %s, session %s, business_unit %s: question_id=%s", 
-               user_id, session_id, business_unit, question_id)
+    logger.info("Added recent query for user %s, business_unit %s: question_id=%s (limit: %d)", 
+               user_id, business_unit, question_id, MAX_RECENT_QUERIES)
     return question_id
 
 
-def _cleanup_old_recent_queries(user_id: str, session_id: str, business_unit: str):
+def _cleanup_old_recent_queries(user_id: str, business_unit: str):
     """
-    Remove old recent queries beyond the limit for the current session and business unit.
+    Remove old recent queries beyond the limit (25) for the user and business unit.
+    When the 26th query is added, the oldest query is automatically deleted.
     
     Args:
         user_id: User ID
-        session_id: Session ID to clean up for
         business_unit: Business unit to clean up for
     """
     try:
+        # Query all items for this user and business unit
         response = _recent_queries_table.query(
             KeyConditionExpression="user_id = :uid",
-            FilterExpression="session_id = :sid AND business_unit = :bu",
+            FilterExpression="business_unit = :bu",
             ExpressionAttributeValues={
                 ":uid": user_id,
-                ":sid": session_id,
-                ":bu": business_unit
-            },
-            ScanIndexForward=False,  # Most recent first
-        )
-        
-        items = response.get("Items", [])
-        if len(items) > MAX_RECENT_QUERIES:
-            # Delete items beyond the limit (oldest ones)
-            with _recent_queries_table.batch_writer() as batch:
-                for item in items[MAX_RECENT_QUERIES:]:
-                    batch.delete_item(
-                        Key={
-                            "user_id": item["user_id"],
-                            "timestamp": item["timestamp"]
-                        }
-                    )
-            logger.info(
-                "Cleaned up %d old recent queries for user %s, session %s, business_unit %s",
-                len(items) - MAX_RECENT_QUERIES, user_id, session_id, business_unit
-            )
-    except ClientError as e:
-        logger.warning("Error cleaning up old recent queries: %s", str(e))
-
-
-def _delete_session_queries(user_id: str, session_id: str, business_unit: str) -> int:
-    """
-    Delete all recent queries for a user's session and business unit (called on logout).
-    
-    Args:
-        user_id: User ID
-        session_id: Session ID to delete queries for
-        business_unit: Business unit to delete queries for
-        
-    Returns:
-        Number of queries deleted
-    """
-    try:
-        # Query all queries for this session and business unit
-        response = _recent_queries_table.query(
-            KeyConditionExpression="user_id = :uid",
-            FilterExpression="session_id = :sid AND business_unit = :bu",
-            ExpressionAttributeValues={
-                ":uid": user_id,
-                ":sid": session_id,
                 ":bu": business_unit
             }
         )
         
         items = response.get("Items", [])
-        deleted_count = len(items)
         
-        # Delete all items for this session and business unit using batch writer
-        if items:
+        # If we have more than 25 items, delete the oldest ones
+        if len(items) > MAX_RECENT_QUERIES:
+            # Sort by created_at ascending (oldest first)
+            items_sorted = sorted(
+                items,
+                key=lambda x: x.get("created_at", ""),
+                reverse=False  # Oldest first
+            )
+            
+            # Delete items beyond the limit (oldest ones)
+            items_to_delete = items_sorted[MAX_RECENT_QUERIES:]
+            deleted_count = len(items_to_delete)
+            
             with _recent_queries_table.batch_writer() as batch:
-                for item in items:
+                for item in items_to_delete:
                     batch.delete_item(
                         Key={
                             "user_id": item["user_id"],
-                            "timestamp": item["timestamp"]
+                            "question_id": item["question_id"]  # Using question_id as sort key
                         }
                     )
             
             logger.info(
-                "Deleted %d recent queries for user %s, session %s, business_unit %s (logout cleanup)",
-                deleted_count, user_id, session_id, business_unit
+                "Cleaned up %d old recent queries for user %s, business_unit %s (limit: %d)",
+                deleted_count, user_id, business_unit, MAX_RECENT_QUERIES
             )
-        
-        return deleted_count
-        
     except ClientError as e:
-        logger.error("Error deleting session queries: %s", str(e), exc_info=True)
-        return 0
+        logger.warning("Error cleaning up old recent queries: %s", str(e))
+
+
+def _get_recent_query_by_id(user_id: str, question_id: str, business_unit: str) -> Optional[Dict[str, str]]:
+    """
+    Get a specific recent query by question_id.
+    
+    Uses GetItem for direct access since question_id is now the sort key.
+    
+    Args:
+        user_id: User ID
+        question_id: Question ID to retrieve (should include "recent_" prefix)
+        business_unit: Business unit for validation
+        
+    Returns:
+        Query item or None if not found or doesn't belong to user/business_unit
+    """
+    try:
+        # Validate that question_id has "recent_" prefix
+        if not question_id.startswith("recent_"):
+            logger.warning("Invalid question_id format: %s (expected 'recent_*')", question_id)
+            return None
+        
+        # Use GetItem for direct access (question_id is sort key)
+        response = _recent_queries_table.get_item(
+            Key={
+                "user_id": user_id,
+                "question_id": question_id
+            }
+        )
+        
+        if "Item" not in response:
+            logger.info("Recent query not found: user_id=%s, question_id=%s", user_id, question_id)
+            return None
+        
+        item = response["Item"]
+        
+        # Validate business_unit matches
+        if item.get("business_unit") != business_unit:
+            logger.warning(
+                "Business unit mismatch: requested=%s, found=%s for question_id=%s",
+                business_unit, item.get("business_unit"), question_id
+            )
+            return None
+        
+        return {
+            "id": item.get("question_id"),  # Return with "recent_" prefix
+            "question_text": item.get("question_text"),
+            "created_at": item.get("created_at"),
+            "business_unit": item.get("business_unit")
+        }
+        
+    except ClientError as exc:
+        logger.error("DynamoDB query failed: %s", str(exc), exc_info=True)
+        raise
 
 
 def _log_access_attempt(
@@ -482,7 +520,6 @@ def _log_access_attempt(
     user_email: str,
     user_groups: List[str],
     requested_role: Optional[str],
-    session_id: str,
     timestamp: str
 ):
     """Log access attempt for audit trail."""
@@ -493,7 +530,6 @@ def _log_access_attempt(
         "user_email": user_email,
         "user_groups": user_groups,
         "requested_role": requested_role,
-        "session_id": session_id,
         "timestamp": timestamp
     })
 
@@ -529,7 +565,7 @@ def _response(status: int, body: Dict) -> Dict:
             "Content-Type": "application/json",
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Api-Key",
-            "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
+            "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
             "Access-Control-Max-Age": "86400"
         },
         "body": json.dumps(body),

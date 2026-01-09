@@ -382,13 +382,12 @@ def handler(event, context):
                 type=dynamodb.AttributeType.STRING
             ),
             sort_key=dynamodb.Attribute(
-                name="timestamp",
-                type=dynamodb.AttributeType.NUMBER
+                name="question_id",
+                type=dynamodb.AttributeType.STRING
             ),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             removal_policy=RemovalPolicy.DESTROY,
             point_in_time_recovery=True,
-            time_to_live_attribute="ttl",
         )
 
         # ========================================

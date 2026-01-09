@@ -311,7 +311,7 @@ class QuinstreetAPIStackV2(Stack):
             environment={
                 "RECENT_QUERIES_TABLE_NAME": recent_queries_table.table_name,
                 "ROLE_MAPPINGS_JSON": role_mappings_json,
-                "MAX_RECENT_QUERIES": "100",
+                "MAX_RECENT_QUERIES": "25",
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
         )
@@ -346,9 +346,9 @@ class QuinstreetAPIStackV2(Stack):
         recent_queries_resource.add_method("GET", recent_queries_integration, **method_options)
         recent_queries_resource.add_method("POST", recent_queries_integration, **method_options)
 
-        # Recent Queries Session Resource (for logout cleanup)
-        recent_queries_session_resource = recent_queries_resource.add_resource("session")
-        recent_queries_session_resource.add_method("DELETE", recent_queries_integration, **method_options)
+        # Recent Query Execute Resource
+        recent_query_execute_resource = recent_queries_resource.add_resource("{question_id}").add_resource("execute")
+        recent_query_execute_resource.add_method("POST", recent_queries_integration, **method_options)
 
         # ========================================
         # Infrastructure Spend Lambda (V2)
