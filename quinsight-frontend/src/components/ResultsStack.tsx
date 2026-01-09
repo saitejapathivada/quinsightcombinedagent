@@ -63,6 +63,8 @@ interface ResultsStackProps {
           xAxisLabel?: string;
           yAxisLabel?: string;
           stackId?: string; // For stacked bar charts
+          nameKey?: string; // For pie/donut charts - key for segment names
+          valueKey?: string; // For pie/donut charts - key for segment values
           // Legacy format (for backward compatibility)
           labels?: string[];
           datasets?: Array<{
@@ -516,6 +518,192 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                 </TableBody>
               </Table>
             </div>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle pie_chart with data array
+      if (chartType === 'pie_chart' && chartData.data && chartData.data.length > 0) {
+        const pieData = chartData.data;
+        const nameKey = (chartData as any).nameKey || 'name';
+        const valueKey = (chartData as any).valueKey || 'value';
+        const colors = config.colors || DONUT_GRADIENTS;
+        
+        // Filter out entries with zero or null values
+        const filteredData = pieData.filter((item: any) => item[valueKey] != null && item[valueKey] !== 0);
+        
+        if (filteredData.length === 0) {
+          return <div className="text-slate-400 text-center py-8">No data available for pie chart</div>;
+        }
+        
+        // Prepare data with colors
+        const pieDataWithColors = filteredData.map((item: any, index: number) => ({
+          name: item[nameKey] || 'Unknown',
+          value: item[valueKey] || 0,
+          fill: Array.isArray(colors) && typeof colors[index % colors.length] === 'string' && colors[index % colors.length].startsWith('#')
+            ? colors[index % colors.length]
+            : DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]
+        }));
+        
+        const CustomTooltip = ({ active, payload }: any) => {
+          if (active && payload && payload.length) {
+            const data = payload[0].payload;
+            const total = pieDataWithColors.reduce((sum: number, item: any) => sum + item.value, 0);
+            const percentage = ((data.value / total) * 100).toFixed(1);
+            return (
+              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
+                <p className="text-slate-200 font-medium">{data.name}</p>
+                <p className="text-cyan-400">Value: {formatNumber(data.value)}</p>
+                <p className="text-slate-300 text-xs">Percentage: {percentage}%</p>
+              </div>
+            );
+          }
+          return null;
+        };
+        
+        const CustomLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, name }: any) => {
+          if (percent < 0.05) return null; // Hide labels for very small segments
+          
+          const RADIAN = Math.PI / 180;
+          const radius = innerRadius + (outerRadius - innerRadius) * 1.2;
+          const x = cx + radius * Math.cos(-midAngle * RADIAN);
+          const y = cy + radius * Math.sin(-midAngle * RADIAN);
+          
+          return (
+            <text 
+              x={x} 
+              y={y} 
+              fill="#E2E8F0" 
+              textAnchor={x > cx ? 'start' : 'end'} 
+              dominantBaseline="central"
+              fontSize={11}
+              className="font-medium"
+            >
+              {name.length > 20 ? name.substring(0, 17) + '...' : name}
+            </text>
+          );
+        };
+        
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Pie Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                {CHART_GRADIENT_DEFINITIONS}
+                <Pie
+                  data={pieDataWithColors}
+                  cx="50%"
+                  cy="50%"
+                  labelLine={false}
+                  label={CustomLabel}
+                  outerRadius={120}
+                  innerRadius={0} // Full pie (not donut)
+                  fill="#8884d8"
+                  dataKey={valueKey}
+                  stroke="none"
+                >
+                  {pieDataWithColors.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={entry.fill} />
+                  ))}
+                </Pie>
+                <Tooltip content={<CustomTooltip />} />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+      
+      // v2 format: Handle donut_chart with data array (similar to pie but with innerRadius)
+      if (chartType === 'donut_chart' && chartData.data && chartData.data.length > 0) {
+        const donutData = chartData.data;
+        const nameKey = (chartData as any).nameKey || 'name';
+        const valueKey = (chartData as any).valueKey || 'value';
+        const colors = config.colors || DONUT_GRADIENTS;
+        
+        // Filter out entries with zero or null values
+        const filteredData = donutData.filter((item: any) => item[valueKey] != null && item[valueKey] !== 0);
+        
+        if (filteredData.length === 0) {
+          return <div className="text-slate-400 text-center py-8">No data available for donut chart</div>;
+        }
+        
+        // Prepare data with colors
+        const donutDataWithColors = filteredData.map((item: any, index: number) => ({
+          name: item[nameKey] || 'Unknown',
+          value: item[valueKey] || 0,
+          fill: Array.isArray(colors) && typeof colors[index % colors.length] === 'string' && colors[index % colors.length].startsWith('#')
+            ? colors[index % colors.length]
+            : DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]
+        }));
+        
+        const CustomTooltip = ({ active, payload }: any) => {
+          if (active && payload && payload.length) {
+            const data = payload[0].payload;
+            const total = donutDataWithColors.reduce((sum: number, item: any) => sum + item.value, 0);
+            const percentage = ((data.value / total) * 100).toFixed(1);
+            return (
+              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
+                <p className="text-slate-200 font-medium">{data.name}</p>
+                <p className="text-cyan-400">Value: {formatNumber(data.value)}</p>
+                <p className="text-slate-300 text-xs">Percentage: {percentage}%</p>
+              </div>
+            );
+          }
+          return null;
+        };
+        
+        const CustomLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, name }: any) => {
+          if (percent < 0.05) return null; // Hide labels for very small segments
+          
+          const RADIAN = Math.PI / 180;
+          const radius = innerRadius + (outerRadius - innerRadius) * 1.2;
+          const x = cx + radius * Math.cos(-midAngle * RADIAN);
+          const y = cy + radius * Math.sin(-midAngle * RADIAN);
+          
+          return (
+            <text 
+              x={x} 
+              y={y} 
+              fill="#E2E8F0" 
+              textAnchor={x > cx ? 'start' : 'end'} 
+              dominantBaseline="central"
+              fontSize={11}
+              className="font-medium"
+            >
+              {name.length > 20 ? name.substring(0, 17) + '...' : name}
+            </text>
+          );
+        };
+        
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Donut Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                {CHART_GRADIENT_DEFINITIONS}
+                <Pie
+                  data={donutDataWithColors}
+                  cx="50%"
+                  cy="50%"
+                  labelLine={false}
+                  label={CustomLabel}
+                  outerRadius={120}
+                  innerRadius={40} // Donut with hole
+                  fill="#8884d8"
+                  dataKey={valueKey}
+                  stroke="none"
+                >
+                  {donutDataWithColors.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={entry.fill} />
+                  ))}
+                </Pie>
+                <Tooltip content={<CustomTooltip />} />
+              </PieChart>
+            </ResponsiveContainer>
           </div>
         );
       }
