@@ -216,20 +216,53 @@ def lambda_handler(event, context):
             
         elif http_method == "POST":
             # Add to recent queries (persists across sessions)
-            question_id = _add_recent_query(user_id, body, business_unit)
-            _log_access_result(
-                request_id=request_id,
-                user_id=user_id,
-                requested_role=active_role,
-                authorized=True,
-                reason="User has valid group membership",
-                duration_ms=duration_ms
-            )
-            return _response(200, {
-                "id": question_id,
-                "message": "Query added to recent",
-                "activeRole": active_role
-            })
+            # Only natural language queries are saved (FAQ and saved queries are filtered out)
+            try:
+                question_id = _add_recent_query(user_id, body, business_unit)
+                _log_access_result(
+                    request_id=request_id,
+                    user_id=user_id,
+                    requested_role=active_role,
+                    authorized=True,
+                    reason="User has valid group membership",
+                    duration_ms=duration_ms
+                )
+                return _response(200, {
+                    "id": question_id,
+                    "message": "Query added to recent",
+                    "activeRole": active_role
+                })
+            except ValueError as ve:
+                # Handle validation errors (missing question_text or FAQ/saved query rejection)
+                error_message = str(ve)
+                if "FAQ queries" in error_message or "Saved queries" in error_message:
+                    # FAQ or saved query - return 400 with informative message
+                    _log_access_result(
+                        request_id=request_id,
+                        user_id=user_id,
+                        requested_role=active_role,
+                        authorized=True,
+                        reason="Query filtered out (FAQ/saved query)",
+                        duration_ms=duration_ms
+                    )
+                    return _response(400, {
+                        "error": "Bad Request",
+                        "message": error_message
+                    })
+                else:
+                    # Other validation errors (e.g., missing question_text)
+                    _log_access_result(
+                        request_id=request_id,
+                        user_id=user_id,
+                        requested_role=active_role,
+                        authorized=False,
+                        reason=error_message,
+                        duration_ms=duration_ms
+                    )
+                    return _response(400, {
+                        "error": "Bad Request",
+                        "message": error_message
+                    })
             
         else:
             return _response(405, {
@@ -372,20 +405,35 @@ def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
     """
     Add a query to recent queries (persists across sessions).
     Automatically deletes the oldest query when limit (25) is exceeded.
+    Only saves natural language queries (non-FAQ, non-saved queries).
     
     Args:
         user_id: User ID
-        body: Request body containing question_text
+        body: Request body containing question_text and optional question_id
         business_unit: Business unit for the query
         
     Returns:
         question_id of the added query (with "recent_" prefix)
+        
+    Raises:
+        ValueError: If question_text is missing or if query is an FAQ/saved query
     """
     question_text = body.get("question_text")
     if not question_text:
         raise ValueError("question_text is required")
     
-    # Create question_id with "recent_" prefix (same pattern as saved queries use "saved_")
+    # Filter out FAQ queries and saved queries
+    # Only save natural language queries (non-FAQ, non-saved)
+    question_id = body.get("question_id")
+    if question_id:
+        if question_id.startswith("faq_"):
+            logger.info("Skipping FAQ query from recent queries - question_id=%s", question_id)
+            raise ValueError("FAQ queries are not saved to recent queries")
+        elif question_id.startswith("saved_"):
+            logger.info("Skipping saved query from recent queries - question_id=%s", question_id)
+            raise ValueError("Saved queries are not saved to recent queries")
+    
+    # Create question_id with "recent_" prefix (only for natural language queries)
     question_id = f"recent_{uuid.uuid4()}"
     created_at = datetime.now(timezone.utc).isoformat()
     
