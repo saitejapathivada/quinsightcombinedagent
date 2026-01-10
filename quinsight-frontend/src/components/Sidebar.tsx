@@ -1,7 +1,6 @@
 import { Clock, BookOpen, Save, MoreVertical, Trash2 } from "lucide-react";
 import { SystemHealthDashboard } from "./SystemHealthDashboard";
-import { SystemMetrics, FaqQuestion, SavedQuery } from "../services/api";
-import { RecentQuery } from "../utils/recentQueries";
+import { SystemMetrics, FaqQuestion, SavedQuery, RecentQuery } from "../services/api";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -132,7 +131,7 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
                   onClick={() => onRecentQueryClick?.(query)}
                 className="w-full text-left text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md px-2 py-1.5 transition-colors"
               >
-                {query.questionText}
+                {query.question_text}
               </button>
               ))
             ) : (

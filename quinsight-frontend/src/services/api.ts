@@ -1149,6 +1149,26 @@ export interface SavedQuery {
   created_at?: string; // ISO 8601 date string (e.g., "2025-12-25T00:48:54.080848+00:00")
 }
 
+// Type for recent query (backend format)
+export interface RecentQuery {
+  id: string; // Format: "recent_8bed03a0-f8c6-4927-8685-023829cb074c"
+  question_text: string;
+  created_at?: string; // ISO 8601 date string (e.g., "2026-01-09T22:27:19.672143+00:00")
+  business_unit?: string; // e.g., "Credit", "Personal Loans"
+}
+
+export interface RecentQueriesResponse {
+  queries: RecentQuery[];
+  activeRole: string;
+  count: number;
+}
+
+export interface SaveRecentQueryResponse {
+  id: string;
+  message: string;
+  activeRole: string;
+}
+
 /**
  * Delete a saved query
  * DELETE /saved-queries/{id}?activeRole={role}
@@ -1283,6 +1303,124 @@ export async function getSavedQueries(): Promise<SavedQuery[]> {
     console.error('Error getting saved queries:', error);
     // Return empty array on error to allow app to continue
     return [];
+  }
+}
+
+/**
+ * Get recent queries from backend
+ * GET /recent-queries?activeRole={role}
+ */
+export async function getRecentQueries(): Promise<RecentQuery[]> {
+  try {
+    const headers = await getAuthHeaders();
+    
+    // Get active role name for query parameter
+    const { getSelectedRole } = await import('./auth');
+    const selectedRole = getSelectedRole();
+    const roleName = selectedRole?.name || '';
+    
+    if (!roleName) {
+      // Return empty array if no role selected
+      return [];
+    }
+    
+    // URL encode the role name for query parameter
+    const encodedRole = encodeURIComponent(roleName);
+    
+    const url = `${API_BASE_URL}/recent-queries?activeRole=${encodedRole}`;
+    console.log('Fetching recent queries:', { url, roleName, encodedRole });
+    
+    const response = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => 'Unable to read error response');
+      console.error('Error fetching recent queries:', {
+        status: response.status,
+        statusText: response.statusText,
+        url,
+        errorBody: errorText,
+      });
+      // Return empty array on error to allow app to continue
+      return [];
+    }
+
+    const data: RecentQueriesResponse = await response.json();
+    console.log('Recent queries received:', data);
+    
+    const queries = data.queries || [];
+    
+    // Sort by created_at (newest first) - queries without created_at go to the end
+    return queries.sort((a, b) => {
+      if (!a.created_at && !b.created_at) return 0;
+      if (!a.created_at) return 1; // a goes to end
+      if (!b.created_at) return -1; // b goes to end
+      // Both have created_at, sort descending (newest first)
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+  } catch (error) {
+    console.error('Error fetching recent queries:', error);
+    // Return empty array on error to allow app to continue
+    return [];
+  }
+}
+
+/**
+ * Save a recent query to backend
+ * POST /recent-queries?activeRole={role}
+ * Only saves non-FAQ queries (skip FAQ and saved queries)
+ */
+export async function saveRecentQueryToBackend(questionText: string): Promise<SaveRecentQueryResponse | null> {
+  try {
+    const headers = await getAuthHeaders();
+    
+    // Get active role name for query parameter
+    const { getSelectedRole } = await import('./auth');
+    const selectedRole = getSelectedRole();
+    const roleName = selectedRole?.name || '';
+    
+    if (!roleName) {
+      console.warn('Cannot save recent query: active role is required');
+      return null;
+    }
+    
+    // URL encode the role name for query parameter
+    const encodedRole = encodeURIComponent(roleName);
+    
+    const url = `${API_BASE_URL}/recent-queries?activeRole=${encodedRole}`;
+    console.log('Saving recent query:', { url, roleName, questionText });
+    
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        question_text: questionText
+      }),
+      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => 'Unable to read error response');
+      console.error('Error saving recent query:', {
+        status: response.status,
+        statusText: response.statusText,
+        url,
+        errorBody: errorText,
+      });
+      // Don't throw - this is non-critical, just log the error
+      return null;
+    }
+
+    const data: SaveRecentQueryResponse = await response.json();
+    console.log('Recent query saved:', data);
+    return data;
+  } catch (error) {
+    console.error('Error saving recent query to backend:', error);
+    // Don't throw - this is non-critical, just log the error
+    return null;
   }
 }
 
