@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 // UI components for future use (status badges, cards for insights, etc.)
 // @ts-expect-error - These components are kept for future UI enhancements
 import { Card } from "./ui/card";
@@ -20,6 +20,7 @@ import { AlertCircle, CheckCircle, Target, Users, Calendar, Clock, Calculator, M
 import { formatCurrency, formatNumber, formatPercentage, isCurrencyField, formatAxisValue, createCurrencyAxisFormatter, createNumberAxisFormatter, exportToExcel, exportChartToPDF, exportToPDF, generateShareableLink, copyToClipboard, generateReportSummary, shareViaEmail, shareViaTeams, shareViaSlack } from "./utils/formatters";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { getColorForDataKey } from "../config/chartColors";
+import { createFeedback, updateFeedback, deleteFeedback, getActiveRoleName } from "../services/feedback";
 
 interface ResultsStackProps {
   isVisible: boolean;
@@ -277,6 +278,14 @@ export { ResultsStack };
 export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }: ResultsStackProps) {
   const [activeTab, setActiveTab] = useState("data");
   const [sentiment, setSentiment] = useState<SentimentType>(null);
+  const [feedbackId, setFeedbackId] = useState<string | null>(null);
+  const [isFeedbackLoading, setIsFeedbackLoading] = useState(false);
+  
+  // Reset feedback state when query changes (new question is asked)
+  useEffect(() => {
+    setSentiment(null);
+    setFeedbackId(null);
+  }, [query]);
   
   if (!isVisible || !query) {
     return null;
@@ -464,6 +473,137 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       }
       return null;
     });
+  };
+
+  // Feedback handlers
+  const handleLikeClick = async () => {
+    if (isFeedbackLoading) return;
+    
+    try {
+      setIsFeedbackLoading(true);
+      
+      if (sentiment === 'positive' && feedbackId) {
+        // Already liked - delete feedback
+        const activeRole = await getActiveRoleName();
+        if (!activeRole) {
+          console.error('No active role found for feedback');
+          return;
+        }
+        
+        await deleteFeedback(feedbackId, activeRole);
+        setSentiment(null);
+        setFeedbackId(null);
+      } else if (sentiment === 'negative' && feedbackId) {
+        // Currently disliked - update to like
+        const activeRole = await getActiveRoleName();
+        if (!activeRole) {
+          console.error('No active role found for feedback');
+          return;
+        }
+        
+        const response = await updateFeedback(feedbackId, {
+          feedback: 'like',
+          activeRole,
+        });
+        
+        setSentiment('positive');
+        setFeedbackId(response.feedback_id || feedbackId);
+      } else {
+        // No feedback yet - create new like
+        const activeRole = await getActiveRoleName();
+        if (!activeRole) {
+          console.error('No active role found for feedback');
+          return;
+        }
+        
+        const insights = apiData.visualization?.insights?.key_findings?.join(' ') || 
+                        apiData.visualization?.insights?.recommendations?.map((r: any) => r.text).join(' ') || 
+                        undefined;
+        
+        const response = await createFeedback({
+          feedback: 'like',
+          question: query,
+          query: sqlQuery,
+          data: apiData.tableData || [],
+          activeRole,
+          visualization: apiData.visualization?.visualization || undefined,
+          insights,
+        });
+        
+        setSentiment('positive');
+        setFeedbackId(response.feedback_id || null);
+      }
+    } catch (error) {
+      console.error('Error handling like feedback:', error);
+      // Don't show errors to user as per requirements
+    } finally {
+      setIsFeedbackLoading(false);
+    }
+  };
+
+  const handleDislikeClick = async () => {
+    if (isFeedbackLoading) return;
+    
+    try {
+      setIsFeedbackLoading(true);
+      
+      if (sentiment === 'negative' && feedbackId) {
+        // Already disliked - delete feedback
+        const activeRole = await getActiveRoleName();
+        if (!activeRole) {
+          console.error('No active role found for feedback');
+          return;
+        }
+        
+        await deleteFeedback(feedbackId, activeRole);
+        setSentiment(null);
+        setFeedbackId(null);
+      } else if (sentiment === 'positive' && feedbackId) {
+        // Currently liked - update to dislike
+        const activeRole = await getActiveRoleName();
+        if (!activeRole) {
+          console.error('No active role found for feedback');
+          return;
+        }
+        
+        const response = await updateFeedback(feedbackId, {
+          feedback: 'dislike',
+          activeRole,
+        });
+        
+        setSentiment('negative');
+        setFeedbackId(response.feedback_id || feedbackId);
+      } else {
+        // No feedback yet - create new dislike
+        const activeRole = await getActiveRoleName();
+        if (!activeRole) {
+          console.error('No active role found for feedback');
+          return;
+        }
+        
+        const insights = apiData.visualization?.insights?.key_findings?.join(' ') || 
+                        apiData.visualization?.insights?.recommendations?.map((r: any) => r.text).join(' ') || 
+                        undefined;
+        
+        const response = await createFeedback({
+          feedback: 'dislike',
+          question: query,
+          query: sqlQuery,
+          data: apiData.tableData || [],
+          activeRole,
+          visualization: apiData.visualization?.visualization || undefined,
+          insights,
+        });
+        
+        setSentiment('negative');
+        setFeedbackId(response.feedback_id || null);
+      }
+    } catch (error) {
+      console.error('Error handling dislike feedback:', error);
+      // Don't show errors to user as per requirements
+    } finally {
+      setIsFeedbackLoading(false);
+    }
   };
 
   // Generate dynamic chart based on data type and content
@@ -1820,7 +1960,8 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               <Button
                 variant={sentiment === 'positive' ? 'default' : 'ghost'}
                 size="sm"
-                onClick={() => setSentiment(sentiment === 'positive' ? null : 'positive')}
+                onClick={handleLikeClick}
+                disabled={isFeedbackLoading}
                 className="text-slate-400 hover:text-green-400"
               >
                 <ThumbsUp className="w-4 h-4" />
@@ -1828,7 +1969,8 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               <Button
                 variant={sentiment === 'negative' ? 'default' : 'ghost'}
                 size="sm"
-                onClick={() => setSentiment(sentiment === 'negative' ? null : 'negative')}
+                onClick={handleDislikeClick}
+                disabled={isFeedbackLoading}
                 className="text-slate-400 hover:text-red-400"
               >
                 <ThumbsDown className="w-4 h-4" />
