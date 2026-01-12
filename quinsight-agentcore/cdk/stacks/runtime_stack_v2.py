@@ -391,6 +391,26 @@ def handler(event, context):
         )
 
         # ========================================
+        # DynamoDB Table for Feedback (V2)
+        # ========================================
+        self.feedback_table = dynamodb.Table(
+            self,
+            "FeedbackTable",
+            table_name="quinstreet_feedback_V2",
+            partition_key=dynamodb.Attribute(
+                name="user_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="feedback_id",
+                type=dynamodb.AttributeType.STRING
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+            point_in_time_recovery=True,
+        )
+
+        # ========================================
         # VPC Configuration for Redshift Access
         # ========================================
         vpc_id = vpc_config.get("vpc_id")
@@ -1022,6 +1042,14 @@ def handler(event, context):
             value=self.recent_queries_table.table_name,
             description="DynamoDB table for recent queries (V2)",
             export_name="RecentQueriesTableNameV2",
+        )
+
+        CfnOutput(
+            self,
+            "FeedbackTableName",
+            value=self.feedback_table.table_name,
+            description="DynamoDB table for feedback (V2)",
+            export_name="FeedbackTableNameV2",
         )
 
         # NOTE:

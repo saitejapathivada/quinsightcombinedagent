@@ -36,6 +36,7 @@ class QuinstreetAPIStackV2(Stack):
         faq_table_name: str,
         saved_queries_table_name: str,
         recent_queries_table_name: str,
+        feedback_table_name: str,
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -69,6 +70,12 @@ class QuinstreetAPIStackV2(Stack):
             self,
             "ImportedRecentQueriesTable",
             table_name=recent_queries_table_name
+        )
+
+        feedback_table = dynamodb.Table.from_table_name(
+            self,
+            "ImportedFeedbackTable",
+            table_name=feedback_table_name
         )
 
         # ========================================
@@ -349,6 +356,47 @@ class QuinstreetAPIStackV2(Stack):
         # Recent Query Execute Resource
         recent_query_execute_resource = recent_queries_resource.add_resource("{question_id}").add_resource("execute")
         recent_query_execute_resource.add_method("POST", recent_queries_integration, **method_options)
+
+        # ========================================
+        # Feedback Lambda (V2)
+        # ========================================
+        feedback_lambda = lambda_.Function(
+            self,
+            "FeedbackLambda",
+            function_name="quinstreet-feedback-v2",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            code=lambda_.Code.from_asset(
+                str(Path(__file__).parent.parent.parent / "lambda"),
+                exclude=["*.pyc", "__pycache__", "*.md"]
+            ),
+            handler="feedback_handler.lambda_handler",
+            timeout=Duration.seconds(30),
+            memory_size=2048,
+            environment={
+                "FEEDBACK_TABLE_NAME": feedback_table.table_name,
+                "ROLE_MAPPINGS_JSON": role_mappings_json,
+            },
+            log_retention=logs.RetentionDays.ONE_WEEK,
+        )
+
+        feedback_table.grant_read_write_data(feedback_lambda)
+
+        # ========================================
+        # Feedback API Routes
+        # ========================================
+        feedback_resource = api.root.add_resource("feedback")
+        feedback_integration = apigw.LambdaIntegration(
+            feedback_lambda,
+            proxy=True,
+        )
+
+        feedback_resource.add_method("POST", feedback_integration, **method_options)
+
+        # Feedback by ID Resource
+        feedback_item_resource = feedback_resource.add_resource("{feedback_id}")
+        feedback_item_resource.add_method("PUT", feedback_integration, **method_options)
+        feedback_item_resource.add_method("DELETE", feedback_integration, **method_options)
 
         # ========================================
         # Infrastructure Spend Lambda (V2)
