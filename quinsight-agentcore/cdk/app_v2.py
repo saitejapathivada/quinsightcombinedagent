@@ -21,6 +21,7 @@ import aws_cdk as cdk
 from stacks.infra_stack_v2 import AgentCoreInfraStackV2
 from stacks.runtime_stack_v2 import AgentCoreRuntimeStackV2
 from stacks.api_stack_v2 import QuinstreetAPIStackV2
+from stacks.vpc_endpoints_stack_v2 import VpcEndpointsStackV2
 
 # Environment
 # Get account ID from AWS credentials
@@ -29,6 +30,19 @@ account_id = subprocess.check_output(['aws', 'sts', 'get-caller-identity', '--qu
 env = cdk.Environment(account=account_id, region='us-west-2')
 
 app = cdk.App()
+
+# Stack 0: VPC Endpoints V2 (AWS PrivateLink interface endpoints for AgentCore)
+# NOTE: In shared VPCs, consumer accounts cannot create VPC endpoints without proper permissions.
+# If this is a shared VPC, the VPC owner must create the endpoints, or skip this stack.
+# Uncomment the following lines if you have permissions to create VPC endpoints:
+#
+# vpc_endpoints_stack_v2 = VpcEndpointsStackV2(
+#     app,
+#     "QuinstreetAgentCoreVPCEndpointsV2",
+#     env=env,
+#     description="VPC Endpoints for AgentCore Runtime V2 - AWS PrivateLink Interface Endpoints"
+# )
+vpc_endpoints_stack_v2 = None  # Disabled for shared VPC - endpoints must be created by VPC owner
 
 # Stack 1: Infrastructure V2 (CodeBuild pipeline for Docker image)
 infra_stack_v2 = AgentCoreInfraStackV2(
@@ -39,6 +53,7 @@ infra_stack_v2 = AgentCoreInfraStackV2(
 )
 
 # Stack 2: Runtime V2 (Supervisor Agent + FAQ Lambda + DynamoDB)
+# Depends on both VPC endpoints and Infrastructure stacks
 runtime_stack_v2 = AgentCoreRuntimeStackV2(
     app,
     "QuinstreetAgentCoreRuntimeV2",
@@ -47,7 +62,9 @@ runtime_stack_v2 = AgentCoreRuntimeStackV2(
     description="Quinstreet Supervisor - Runtime Stack V2 (AgentCore, Lambda, DynamoDB) - Model Optimization Testing"
 )
 
-# Add dependency
+# Add dependencies
+if vpc_endpoints_stack_v2:
+    runtime_stack_v2.add_dependency(vpc_endpoints_stack_v2)  # VPC endpoints must exist first
 runtime_stack_v2.add_dependency(infra_stack_v2)
 
 # Stack 3: API Gateway V2 for standalone REST APIs

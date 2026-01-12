@@ -411,7 +411,7 @@ def handler(event, context):
         )
 
         # ========================================
-        # VPC Configuration for Redshift Access
+        # VPC Configuration for Redshift Access and AgentCore Runtime
         # ========================================
         vpc_id = vpc_config.get("vpc_id")
         subnet_ids = vpc_config.get("subnet_ids", [])
@@ -419,6 +419,8 @@ def handler(event, context):
         vpc = None
         subnets = []
         lambda_security_group = None
+        agentcore_security_group = None
+        vpc_endpoint_sg = None
         
         if vpc_id and subnet_ids:
             vpc = ec2.Vpc.from_lookup(
@@ -447,6 +449,50 @@ def handler(event, context):
                 description="Security Group ID for FAQ Lambda V2",
                 export_name="FAQLambdaSecurityGroupIdV2",
             )
+            
+            # ========================================
+            # Security Group for AgentCore Runtime (V2)
+            # ========================================
+            agentcore_security_group = ec2.SecurityGroup(
+                self,
+                "AgentCoreSecurityGroup",
+                vpc=vpc,
+                description="Security group for Bedrock AgentCore Runtime V2",
+                allow_all_outbound=True,  # Allow outbound to VPC endpoints
+            )
+            
+            # No inbound rules needed - AgentCore is invoked via HTTPS endpoint
+            # The runtime makes outbound calls to AWS services via VPC endpoints
+            
+            CfnOutput(
+                self,
+                "AgentCoreSecurityGroupId",
+                value=agentcore_security_group.security_group_id,
+                description="Security Group ID for AgentCore Runtime V2",
+                export_name="AgentCoreSecurityGroupIdV2",
+            )
+            
+            # ========================================
+            # VPC Endpoint Security Group Configuration (Optional)
+            # ========================================
+            # NOTE: In shared VPCs, consumer accounts cannot create VPC endpoints.
+            # The VPC owner must create the endpoints, or they may already exist.
+            # 
+            # If VPC endpoints exist (created by VPC owner), the security groups
+            # on those endpoints should allow traffic from the AgentCore security group.
+            # 
+            # AgentCore Runtime will work in VPC mode with:
+            # 1. Existing VPC endpoints (if created by VPC owner)
+            # 2. Internet access via NAT Gateway (if VPC has internet connectivity)
+            # 
+            # The AgentCore security group allows all outbound traffic, so it can
+            # communicate with AWS services via VPC endpoints or internet.
+            #
+            # To configure VPC endpoint security groups manually:
+            # 1. Find the VPC endpoints in AWS Console (VPC → Endpoints)
+            # 2. Edit their security groups to allow inbound HTTPS (443) from
+            #    the AgentCore security group (exported as AgentCoreSecurityGroupIdV2)
+            pass  # Security group configuration handled by VPC owner or existing endpoints
 
         # ========================================
         # FAQ Lambda Function (V2)
@@ -862,6 +908,25 @@ def handler(event, context):
         
         image_tag = source_hash
         
+        # Build network configuration based on VPC availability
+        # Per AWS Bedrock AgentCore Developer Guide (pages 1056-1081):
+        # networkModeConfig property contains subnets and securityGroups (not subnet_ids/security_group_ids)
+        if vpc_id and subnet_ids and agentcore_security_group:
+            # Configure for VPC mode with networkModeConfig
+            # Structure matches AWS CLI/SDK examples from official documentation
+            network_config = bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
+                network_mode='VPC',
+                network_mode_config={
+                    "subnets": [subnet.subnet_id for subnet in subnets],
+                    "securityGroups": [agentcore_security_group.security_group_id],
+                }
+            )
+        else:
+            # Fallback to PUBLIC mode if VPC not configured
+            network_config = bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
+                network_mode='PUBLIC'
+            )
+        
         runtime_props = {
             "agent_runtime_name": "quinstreet_supervisor_v2",  # Unique name for V2
             "role_arn": agentcore_role.role_arn,
@@ -870,9 +935,7 @@ def handler(event, context):
                     container_uri=f"{ecr_repository.repository_uri}:{image_tag}"
                 )
             ),
-            "network_configuration": bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
-                network_mode='PUBLIC'
-            ),
+            "network_configuration": network_config,
             "protocol_configuration": 'HTTP',
             # Configure header forwarding to handler (now available in CDK 2.232.2+)
             # Standard headers (X-Amzn-Bedrock-AgentCore-Runtime-Session-Id, X-Amzn-Trace-Id) are
