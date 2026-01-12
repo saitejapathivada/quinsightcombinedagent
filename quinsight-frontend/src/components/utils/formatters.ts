@@ -5,19 +5,21 @@ export const formatCurrency = (value: number): string => {
   if (Math.abs(value) >= 10000) {
     // Format as K for values >= 10,000
     const kValue = value / 1000;
-    const roundedKValue = Math.round(kValue * 10) / 10; // Round to 1 decimal place
+    const roundedKValue = Math.round(kValue * 100) / 100; // Round to 2 decimal places
     
     // Format the K value with commas if it's >= 1,000
     let formattedKValue: string;
     if (Math.abs(roundedKValue) >= 1000) {
       // Add commas to the K value itself
       const kInteger = Math.floor(Math.abs(roundedKValue));
-      const kDecimal = roundedKValue % 1;
       formattedKValue = kInteger.toLocaleString();
       
-      // Add decimal if present
-      if (kDecimal !== 0) {
-        formattedKValue += (kDecimal * 10).toString().replace('0', '');
+      // Add decimal if present (extract 2 decimal digits properly)
+      const decimalPart = Math.round((roundedKValue % 1) * 100);
+      if (decimalPart !== 0) {
+        formattedKValue += '.' + decimalPart.toString().padStart(2, '0');
+      } else {
+        formattedKValue += '.00';
       }
       
       // Add sign if negative
@@ -25,36 +27,38 @@ export const formatCurrency = (value: number): string => {
         formattedKValue = '-' + formattedKValue;
       }
     } else {
-      // For K values < 1,000, use regular formatting
-      formattedKValue = (roundedKValue % 1 === 0 ? roundedKValue.toString() : roundedKValue.toFixed(1));
+      // For K values < 1,000, use regular formatting with 2 decimals
+      formattedKValue = roundedKValue.toFixed(2);
     }
     
     return `$${formattedKValue}K`;
   } else if (Math.abs(value) >= 1000) {
     // Add comma separators for values >= 1,000 but < 10,000
-    return `$${value.toLocaleString()}`;
+    return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   } else {
-    // Show values < 1,000 without commas
-    return `$${value}`;
+    // Show values < 1,000 with 2 decimals
+    return `$${value.toFixed(2)}`;
   }
 };
 
 export const formatNumber = (value: number): string => {
   if (Math.abs(value) >= 10000) {
     const kValue = value / 1000;
-    const roundedKValue = Math.round(kValue * 10) / 10; // Round to 1 decimal place
+    const roundedKValue = Math.round(kValue * 100) / 100; // Round to 2 decimal places
     
     // Format the K value with commas if it's >= 1,000
     let formattedKValue: string;
     if (Math.abs(roundedKValue) >= 1000) {
       // Add commas to the K value itself
       const kInteger = Math.floor(Math.abs(roundedKValue));
-      const kDecimal = roundedKValue % 1;
       formattedKValue = kInteger.toLocaleString();
       
-      // Add decimal if present
-      if (kDecimal !== 0) {
-        formattedKValue += (kDecimal * 10).toString().replace('0', '');
+      // Add decimal if present (extract 2 decimal digits properly)
+      const decimalPart = Math.round((roundedKValue % 1) * 100);
+      if (decimalPart !== 0) {
+        formattedKValue += '.' + decimalPart.toString().padStart(2, '0');
+      } else {
+        formattedKValue += '.00';
       }
       
       // Add sign if negative
@@ -62,17 +66,17 @@ export const formatNumber = (value: number): string => {
         formattedKValue = '-' + formattedKValue;
       }
     } else {
-      // For K values < 1,000, use regular formatting
-      formattedKValue = (roundedKValue % 1 === 0 ? roundedKValue.toString() : roundedKValue.toFixed(1));
+      // For K values < 1,000, use regular formatting with 2 decimals
+      formattedKValue = roundedKValue.toFixed(2);
     }
     
     return `${formattedKValue}K`;
   } else if (Math.abs(value) >= 1000) {
     // Add comma separators for values >= 1,000 but < 10,000
-    return value.toLocaleString();
+    return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   } else {
-    // Show values < 1,000 without commas
-    return value.toString();
+    // Show values < 1,000 with 2 decimals
+    return value.toFixed(2);
   }
 };
 
