@@ -372,7 +372,7 @@ class QuinstreetAPIStackV2(Stack):
             ),
             handler="feedback_handler.lambda_handler",
             timeout=Duration.seconds(30),
-            memory_size=256,
+            memory_size=2048,
             environment={
                 "FEEDBACK_TABLE_NAME": feedback_table.table_name,
                 "ROLE_MAPPINGS_JSON": role_mappings_json,
