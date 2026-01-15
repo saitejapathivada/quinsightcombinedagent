@@ -2459,26 +2459,20 @@ async def handler(payload: Dict[str, Any], context):
                                 _update_trace_output(obs, result, request_id)
                                 yield result
 
-                # Note: All result paths now yield immediately after building result
-                # This final section should only be reached if no result was yielded yet
-                # (which shouldn't happen in normal flow, but kept as safety net)
-                if 'result' in locals() and result:
-                    total_duration = time.time() - request_start
-                    # Calculate component times for logging
-                    viz_time = viz_duration if 'viz_duration' in locals() else 0
-                    logger.info(
-                        "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, "
-                        "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs",
-                        request_id, total_duration, metadata_duration,
-                        query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
-                    )
-
-                    # Ensure result has type field if not already present
-                    if "type" not in result:
-                        result["type"] = "final_response"
-                    # Update trace output with actual result
+                except Exception as nonfaq_error:
+                    # Catch any unexpected errors in the Non-FAQ path
+                    logger.error(
+                        f"Unexpected error in Non-FAQ path: id={request_id}, error={str(nonfaq_error)}", exc_info=True)
+                    yield _emit_pipeline_progress("supervisor", "error", error=f"Unexpected error: {str(nonfaq_error)}")
+                    result = {
+                        "type": "final_response",
+                        "query": None,
+                        "data": [],
+                        "error": f"Unexpected error in Non-FAQ path: {str(nonfaq_error)}"
+                    }
                     _update_trace_output(obs, result, request_id)
                     yield result
+
         # Note: Guardrails validation failure is already handled above with streaming events
         # This else block should not be reached if validation is done correctly above
         else:
