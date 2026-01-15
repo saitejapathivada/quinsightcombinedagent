@@ -12,11 +12,11 @@ import os
 # =============================================================================
 
 MODELS = {
-    "supervisor": "us.meta.llama4-scout-17b-instruct-v1:0",
-    "sql_generation": "us.meta.llama4-scout-17b-instruct-v1:0",
-    "sql_authorization": "us.meta.llama4-scout-17b-instruct-v1:0",
-    "metadata": "us.meta.llama4-scout-17b-instruct-v1:0",
-    "visualization": "us.meta.llama4-scout-17b-instruct-v1:0",
+    "supervisor": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+    "sql_generation": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+    "sql_authorization": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+    "metadata": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+    "visualization": "anthropic.claude-3-5-sonnet-20240620-v1:0",
 }
 
 # Alternative models (for easy switching)
@@ -55,12 +55,14 @@ BEDROCK_COST = {
 
 FEATURES = {
     "viz_heuristics": False,  # Enable/disable heuristics layer in visualization agent
-    "sql_validation": False,   # Enable/disable SQL validation (LLM semantic validation)
+    # Enable/disable SQL validation (LLM semantic validation)
+    "sql_validation": False,
 }
 
 # =============================================================================
 # Helper Functions (don't need to edit below)
 # =============================================================================
+
 
 def get_model(agent_name):
     """Get model ID for an agent with environment variable override."""
@@ -68,13 +70,13 @@ def get_model(agent_name):
     env_var = f"{agent_name.upper()}_MODEL_ID"
     if os.getenv(env_var):
         return os.getenv(env_var)
-    
+
     # Check legacy env vars for backward compatibility
     if agent_name == "visualization" and os.getenv("CLAUDE_MODEL_ID"):
         return os.getenv("CLAUDE_MODEL_ID")
     if agent_name != "visualization" and os.getenv("BEDROCK_MODEL_ID"):
         return os.getenv("BEDROCK_MODEL_ID")
-    
+
     # Return from config
     return MODELS[agent_name]
 
@@ -143,14 +145,14 @@ def get_sql_validation_enabled():
 def get_bedrock_cost_per_token(model_id):
     """
     Get cost per token for a Bedrock model.
-    
+
     Args:
         model_id: Bedrock model ID (e.g., "us.meta.llama4-scout-17b-instruct-v1:0")
-    
+
     Returns:
         Dictionary with "input" and "output" cost per token (as float)
         Returns default costs if model not found in config
-    
+
     Example:
         cost = get_bedrock_cost_per_token("us.meta.llama4-scout-17b-instruct-v1:0")
         # Returns: {"input": 0.00000015, "output": 0.00000015}
@@ -158,7 +160,7 @@ def get_bedrock_cost_per_token(model_id):
     """
     # Get cost per 1M tokens from config
     cost_per_1m = BEDROCK_COST.get(model_id)
-    
+
     # Default fallback (same as llama4-scout if model not found)
     if not cost_per_1m:
         default_model = "us.meta.llama4-scout-17b-instruct-v1:0"
@@ -166,7 +168,7 @@ def get_bedrock_cost_per_token(model_id):
             "input": 0.15,
             "output": 0.15
         })
-    
+
     # Convert from per-1M-token to per-token
     return {
         "input": cost_per_1m["input"] / 1_000_000,   # Convert to per-token
