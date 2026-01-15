@@ -65,7 +65,7 @@ class AgentCoreRuntimeStack(Stack):
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
-        
+
         # ========================================
         # Load Configuration from env/{environment}.json
         # ========================================
@@ -73,33 +73,39 @@ class AgentCoreRuntimeStack(Stack):
         environment = self.node.try_get_context("env") or "dev"
         # Get prompt version from CDK context or default to 'v4'
         prompt_version = self.node.try_get_context("prompt_version") or "v4"
-        config_path = Path(__file__).parent.parent.parent / "env" / f"{environment}.json"
-        
+        config_path = Path(__file__).parent.parent.parent / \
+            "env" / f"{environment}.json"
+
         if not config_path.exists():
             # Fallback to dev.json if environment-specific config doesn't exist
-            print(f"Warning: Config file {config_path} not found, falling back to dev.json")
-            config_path = Path(__file__).parent.parent.parent / "env" / "dev.json"
-        
+            print(
+                f"Warning: Config file {config_path} not found, falling back to dev.json")
+            config_path = Path(
+                __file__).parent.parent.parent / "env" / "dev.json"
+
         with open(config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
-        
+
         redshift_config = config.get("redshift", {})
         vpc_config = config.get("vpc", {})
         azure_ad_config = config.get("azure_ad", {})
         langfuse_config = config.get("langfuse", {})
-        
+
         # Azure AD configuration for JWT authentication
         # OAuth is enabled when "enabled": true in env/dev.json (currently enabled)
         azure_ad_enabled = azure_ad_config.get("enabled", False)
         azure_tenant_id = azure_ad_config.get("tenant_id", "")
         azure_client_id = azure_ad_config.get("client_id", "")
-        
+
         # Langfuse observability configuration
         # Read from env/dev.json or fall back to environment variables
-        langfuse_public_key = langfuse_config.get("public_key", os.environ.get("LANGFUSE_PUBLIC_KEY", ""))
-        langfuse_secret_key = langfuse_config.get("secret_key", os.environ.get("LANGFUSE_SECRET_KEY", ""))
-        langfuse_base_url = langfuse_config.get("base_url", os.environ.get("LANGFUSE_BASE_URL", "https://cloud.langfuse.com"))
-        
+        langfuse_public_key = langfuse_config.get(
+            "public_key", os.environ.get("LANGFUSE_PUBLIC_KEY", ""))
+        langfuse_secret_key = langfuse_config.get(
+            "secret_key", os.environ.get("LANGFUSE_SECRET_KEY", ""))
+        langfuse_base_url = langfuse_config.get("base_url", os.environ.get(
+            "LANGFUSE_BASE_URL", "https://cloud.langfuse.com"))
+
         # Build Azure AD discovery URL if enabled
         azure_discovery_url = None
         azure_api_audience = None
@@ -108,29 +114,32 @@ class AgentCoreRuntimeStack(Stack):
             # Access tokens have issuer: https://sts.windows.net/{tenant-id}/ (v1.0 format)
             azure_discovery_url = f"https://login.microsoftonline.com/{azure_tenant_id}/.well-known/openid-configuration"
             azure_api_audience = f"api://{azure_client_id}"
-        
+
         # Decode password if it's Base64 encoded
         redshift_password = redshift_config.get("password", "")
         if redshift_config.get("password_encoded", False):
             try:
-                redshift_password = base64.b64decode(redshift_password).decode('utf-8')
+                redshift_password = base64.b64decode(
+                    redshift_password).decode('utf-8')
             except Exception as e:
-                raise ValueError(f"Failed to decode Base64 encoded password: {str(e)}")
-        
+                raise ValueError(
+                    f"Failed to decode Base64 encoded password: {str(e)}")
+
         # ========================================
         # Agent Source Code Asset & Build Trigger
         # ========================================
-        
+
         # Import source bucket from Infra stack
         source_bucket_name = Fn.import_value("SupervisorAgentSourceBucket")
         source_bucket = s3.Bucket.from_bucket_name(
             self, "SourceBucket", source_bucket_name
         )
-        
+
         # Deploy agent code to source bucket
         # CDK will automatically upload to S3 when code changes
-        agent_source_path = str(Path(__file__).parent.parent.parent)  # quinsight-agentcore/
-        
+        # quinsight-agentcore/
+        agent_source_path = str(Path(__file__).parent.parent.parent)
+
         agent_deployment = s3deploy.BucketDeployment(
             self,
             "DeployAgentSource",
@@ -164,18 +173,18 @@ class AgentCoreRuntimeStack(Stack):
                         "*.egg-info",
                         "*.egg-info/**",
                         "**/*.egg-info/**",
-                        
+
                         # Exclude test files
                         "test_*.py",
                         "**/test_*.py",
-                        
+
                         # Exclude large cache files
                         "**/.cache/**",
                         ".cache/**",
-                        
+
                         # Everything else is included:
                         # - agents/** (all agents)
-                        # - prompts/** (all prompts)  
+                        # - prompts/** (all prompts)
                         # - lambda/** (Lambda code)
                         # - requirements.txt
                         # - scripts/**
@@ -187,10 +196,10 @@ class AgentCoreRuntimeStack(Stack):
             prune=False,  # Keep previous versions
             memory_limit=512,  # Increase memory to handle larger uploads
         )
-        
+
         # Compute a hash from the source directory mtime to detect changes
         import hashlib
-        
+
         def compute_source_hash(directory: str) -> str:
             """Compute hash of directory based on file modification times"""
             hash_md5 = hashlib.md5()
@@ -207,12 +216,12 @@ class AgentCoreRuntimeStack(Stack):
                         except:
                             pass
             return hash_md5.hexdigest()[:16]
-        
+
         source_hash = compute_source_hash(agent_source_path)
-        
+
         # Import CodeBuild project name from Infra stack
         codebuild_project_name = Fn.import_value("SupervisorAgentBuildProject")
-        
+
         # Custom Resource Provider for CodeBuild trigger with waiter
         # This Lambda function will trigger the build AND wait for completion
         trigger_build_lambda = lambda_.Function(
@@ -300,7 +309,7 @@ def handler(event, context):
             timeout=Duration.minutes(15),  # Maximum Lambda timeout
             memory_size=256,
         )
-        
+
         # Grant permissions to trigger and monitor CodeBuild
         trigger_build_lambda.add_to_role_policy(
             iam.PolicyStatement(
@@ -310,7 +319,7 @@ def handler(event, context):
                 ],
             )
         )
-        
+
         # Custom Resource to invoke the Lambda
         trigger_build = CustomResource(
             self,
@@ -322,7 +331,7 @@ def handler(event, context):
                 "SourceHash": source_hash,  # Changes trigger rebuild
             },
         )
-        
+
         # Add explicit dependency on asset deployment
         trigger_build.node.add_dependency(agent_deployment)
 
@@ -363,11 +372,11 @@ def handler(event, context):
         # ========================================
         vpc_id = vpc_config.get("vpc_id")
         subnet_ids = vpc_config.get("subnet_ids", [])
-        
+
         vpc = None
         subnets = []
         lambda_security_group = None
-        
+
         if vpc_id and subnet_ids:
             # Look up existing VPC (requires account/region to be set)
             # This will work during deployment but may fail during synth in some cases
@@ -376,13 +385,13 @@ def handler(event, context):
                 "RedshiftVPC",
                 vpc_id=vpc_id,
             )
-            
+
             # Import subnets by ID
             subnets = [
                 ec2.Subnet.from_subnet_id(self, f"Subnet{i}", subnet_id)
                 for i, subnet_id in enumerate(subnet_ids)
             ]
-            
+
             # Create security group for Lambda to access Redshift
             lambda_security_group = ec2.SecurityGroup(
                 self,
@@ -391,7 +400,7 @@ def handler(event, context):
                 description="Security group for FAQ Lambda to access Redshift",
                 allow_all_outbound=True,  # Allow outbound connections to Redshift
             )
-            
+
             # Output security group ID for manual configuration of Redshift security group
             CfnOutput(
                 self,
@@ -410,7 +419,7 @@ def handler(event, context):
         project_root = Path(__file__).parent.parent.parent
         lambda_dir = project_root / "lambda"
         shared_dir = project_root / "shared"
-        
+
         # Extract cluster identifier from hostname if not explicitly provided
         # Redshift hostname formats:
         # - Provisioned: <cluster-identifier>.<account-number>.<region>.redshift.amazonaws.com
@@ -435,7 +444,7 @@ def handler(event, context):
                     redshift_cluster_id = parts[0]
                 # If extraction still fails, redshift_cluster_id remains empty
                 # Runtime code will automatically fall back to redshift_connector
-        
+
         # Create Lambda bundle locally (no Docker required)
         # NOTE: All paths are relative using Path(__file__).parent, making this portable
         # across different machines and environments. The bundle directory is created
@@ -445,14 +454,17 @@ def handler(event, context):
         bundle_dir.mkdir(parents=True, exist_ok=True)
         (bundle_dir / "lambda").mkdir(exist_ok=True)
         (bundle_dir / "shared").mkdir(exist_ok=True)
-        
+
         # Copy files (using relative paths from project_root)
-        shutil.copy2(lambda_dir / "faq_redshift_handler.py", bundle_dir / "lambda" / "faq_redshift_handler.py")
+        shutil.copy2(lambda_dir / "faq_redshift_handler.py",
+                     bundle_dir / "lambda" / "faq_redshift_handler.py")
         if (shared_dir / "__init__.py").exists():
-            shutil.copy2(shared_dir / "__init__.py", bundle_dir / "shared" / "__init__.py")
-        shutil.copy2(shared_dir / "redshift.py", bundle_dir / "shared" / "redshift.py")
+            shutil.copy2(shared_dir / "__init__.py",
+                         bundle_dir / "shared" / "__init__.py")
+        shutil.copy2(shared_dir / "redshift.py",
+                     bundle_dir / "shared" / "redshift.py")
         (bundle_dir / "lambda" / "__init__.py").touch()
-        
+
         faq_lambda = lambda_.Function(
             self,
             "FAQLambda",
@@ -471,15 +483,18 @@ def handler(event, context):
                 "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
                 "REDSHIFT_DATABASE": redshift_config.get("database", ""),
                 "REDSHIFT_CLUSTER_ID": redshift_cluster_id,  # For Redshift Data API
-                "USE_REDSHIFT_DATA_API": "true",  # Enable Data API by default (faster)
+                # Enable Data API by default (faster)
+                "USE_REDSHIFT_DATA_API": "true",
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
             vpc=vpc if vpc_id else None,
-            vpc_subnets=ec2.SubnetSelection(subnets=subnets) if subnets else None,
-            security_groups=[lambda_security_group] if lambda_security_group else None,
+            vpc_subnets=ec2.SubnetSelection(
+                subnets=subnets) if subnets else None,
+            security_groups=[
+                lambda_security_group] if lambda_security_group else None,
             allow_public_subnet=False,  # Ensure Lambda is in private subnets
         )
-        
+
         # ========================================
         # Lambda Layer for redshift-connector
         # ========================================
@@ -488,23 +503,25 @@ def handler(event, context):
         # redshift-connector is mostly pure Python. If there are architecture-specific
         # issues, they will surface at Lambda runtime, not deployment time.
         import subprocess
-        layer_bundle_dir = Path(__file__).parent / "cdk.out" / "redshift-layer-bundle"
+        layer_bundle_dir = Path(__file__).parent / \
+            "cdk.out" / "redshift-layer-bundle"
         layer_bundle_dir.mkdir(parents=True, exist_ok=True)
         python_dir = layer_bundle_dir / "python"
         python_dir.mkdir(exist_ok=True)
-        
+
         # Install redshift-connector locally (no Docker required)
         # NOTE: This installs for the current Python/architecture, but redshift-connector
         # is mostly pure Python and should work on ARM64 Lambda runtime.
         try:
             # Install with all dependencies (removed --no-deps flag)
             result = subprocess.run(
-                ["pip", "install", "redshift-connector>=2.0.0", "-t", str(python_dir)],
+                ["pip", "install", "redshift-connector>=2.0.0",
+                    "-t", str(python_dir)],
                 check=True,
                 capture_output=True,
                 text=True
             )
-            
+
             # Clean up __pycache__ and .pyc files
             for root, dirs, files in os.walk(python_dir):
                 if "__pycache__" in dirs:
@@ -513,10 +530,12 @@ def handler(event, context):
                     if file.endswith(".pyc"):
                         os.remove(os.path.join(root, file))
         except subprocess.CalledProcessError as e:
-            raise RuntimeError(f"Failed to install redshift-connector: {e.stderr}")
+            raise RuntimeError(
+                f"Failed to install redshift-connector: {e.stderr}")
         except FileNotFoundError:
-            raise RuntimeError("pip not found. Please ensure Python and pip are installed.")
-        
+            raise RuntimeError(
+                "pip not found. Please ensure Python and pip are installed.")
+
         redshift_layer = lambda_.LayerVersion(
             self,
             "RedshiftConnectorLayer",
@@ -526,10 +545,10 @@ def handler(event, context):
             compatible_architectures=[lambda_.Architecture.ARM_64],
             code=lambda_.Code.from_asset(str(layer_bundle_dir)),
         )
-        
+
         # Add the layer to the FAQ Lambda
         faq_lambda.add_layers(redshift_layer)
-        
+
         # Output layer ARN
         CfnOutput(
             self,
@@ -541,7 +560,7 @@ def handler(event, context):
 
         # Grant permissions to FAQ Lambda
         self.faq_table.grant_read_data(faq_lambda)
-        
+
         # Grant Redshift Data API permissions to FAQ Lambda execution role
         # This allows the Lambda to use Redshift Data API (faster, no VPC overhead)
         faq_lambda.add_to_role_policy(
@@ -555,10 +574,11 @@ def handler(event, context):
                     "redshift-data:GetStatementResult",
                     "redshift-data:CancelStatement",
                 ],
-                resources=["*"],  # Data API doesn't support resource-level permissions
+                # Data API doesn't support resource-level permissions
+                resources=["*"],
             )
         )
-        
+
         # Grant permission to get cluster credentials for Data API
         # Required when using database user/password authentication with Data API
         faq_lambda.add_to_role_policy(
@@ -585,18 +605,22 @@ def handler(event, context):
         # NOTE: All paths are relative using Path(__file__).parent, making this portable
         # across different machines and environments. The bundle directory is created
         # relative to the CDK stack file location.
-        query_exec_bundle_dir = Path(__file__).parent / "cdk.out" / "queryexec-lambda-bundle"
+        query_exec_bundle_dir = Path(
+            __file__).parent / "cdk.out" / "queryexec-lambda-bundle"
         query_exec_bundle_dir.mkdir(parents=True, exist_ok=True)
         (query_exec_bundle_dir / "lambda").mkdir(exist_ok=True)
         (query_exec_bundle_dir / "shared").mkdir(exist_ok=True)
-        
+
         # Copy files (using relative paths from project_root)
-        shutil.copy2(lambda_dir / "query_exec_redshift_handler.py", query_exec_bundle_dir / "lambda" / "query_exec_redshift_handler.py")
+        shutil.copy2(lambda_dir / "query_exec_redshift_handler.py",
+                     query_exec_bundle_dir / "lambda" / "query_exec_redshift_handler.py")
         if (shared_dir / "__init__.py").exists():
-            shutil.copy2(shared_dir / "__init__.py", query_exec_bundle_dir / "shared" / "__init__.py")
-        shutil.copy2(shared_dir / "redshift.py", query_exec_bundle_dir / "shared" / "redshift.py")
+            shutil.copy2(shared_dir / "__init__.py",
+                         query_exec_bundle_dir / "shared" / "__init__.py")
+        shutil.copy2(shared_dir / "redshift.py",
+                     query_exec_bundle_dir / "shared" / "redshift.py")
         (query_exec_bundle_dir / "lambda" / "__init__.py").touch()
-        
+
         query_exec_lambda = lambda_.Function(
             self,
             "QueryExecLambda",
@@ -605,7 +629,8 @@ def handler(event, context):
             architecture=lambda_.Architecture.ARM_64,
             code=lambda_.Code.from_asset(str(query_exec_bundle_dir)),
             handler="lambda.query_exec_redshift_handler.lambda_handler",
-            timeout=Duration.seconds(300),  # 5 minutes for long-running queries
+            # 5 minutes for long-running queries
+            timeout=Duration.seconds(300),
             memory_size=512,
             environment={
                 "REDSHIFT_HOST": redshift_config.get("host", ""),
@@ -614,18 +639,21 @@ def handler(event, context):
                 "REDSHIFT_PASSWORD": redshift_password,  # Decoded password
                 "REDSHIFT_DATABASE": redshift_config.get("database", ""),
                 "REDSHIFT_CLUSTER_ID": redshift_cluster_id,  # For Redshift Data API
-                "USE_REDSHIFT_DATA_API": "true",  # Enable Data API by default (faster)
+                # Enable Data API by default (faster)
+                "USE_REDSHIFT_DATA_API": "true",
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
             vpc=vpc if vpc_id else None,
-            vpc_subnets=ec2.SubnetSelection(subnets=subnets) if subnets else None,
-            security_groups=[lambda_security_group] if lambda_security_group else None,
+            vpc_subnets=ec2.SubnetSelection(
+                subnets=subnets) if subnets else None,
+            security_groups=[
+                lambda_security_group] if lambda_security_group else None,
             allow_public_subnet=False,  # Ensure Lambda is in private subnets
         )
-        
+
         # Add the redshift-connector layer to QueryExec Lambda (for fallback)
         query_exec_lambda.add_layers(redshift_layer)
-        
+
         # Grant Redshift Data API permissions to Lambda execution role
         # This allows the Lambda to use Redshift Data API (faster, no VPC overhead)
         query_exec_lambda.add_to_role_policy(
@@ -639,10 +667,11 @@ def handler(event, context):
                     "redshift-data:GetStatementResult",
                     "redshift-data:CancelStatement",
                 ],
-                resources=["*"],  # Data API doesn't support resource-level permissions
+                # Data API doesn't support resource-level permissions
+                resources=["*"],
             )
         )
-        
+
         # Grant permission to get cluster credentials for Data API
         # Required when using database user/password authentication with Data API
         query_exec_lambda.add_to_role_policy(
@@ -662,7 +691,7 @@ def handler(event, context):
         # ========================================
         # Bedrock AgentCore Runtime for Supervisor
         # ========================================
-        
+
         # IAM role for AgentCore Runtime
         agentcore_role = iam.Role(
             self,
@@ -675,35 +704,6 @@ def handler(event, context):
         )
 
         # Grant permissions for AgentCore
-        # Build resources list with foundation-model ARNs and inference-profile ARNs
-        model_resources = (
-            get_model_arns(self.region)
-            if MODELS_IMPORTED
-            else [
-                # Fallback: Hardcoded model ARNs if shared config not available
-                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
-                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
-                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
-                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0",
-                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2407-v1:0",
-                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2402-v1:0",
-                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mixtral-8x7b-instruct-v0:1",
-                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-7b-instruct-v0:2",
-                f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-70b-instruct-v1:0",
-                f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-8b-instruct-v1:0",
-            ]
-        )
-        
-        # Add inference profile ARNs for Claude Sonnet 4 (global cross-region inference)
-        # Both global format and account-specific format for compatibility
-        inference_profile_arns = [
-            f"arn:aws:bedrock:{self.region}::inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
-            f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
-        ]
-        
-        # Combine foundation-model and inference-profile ARNs
-        all_resources = list(model_resources) + inference_profile_arns
-        
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 sid="InvokeBedrockModels",
@@ -714,10 +714,27 @@ def handler(event, context):
                     "bedrock:ConverseStream",
                     "bedrock:Converse",
                 ],
-                resources=all_resources,
+                # Model ARNs loaded from config file (shared/model_config.json)
+                resources=(
+                    get_model_arns(self.region)
+                    if MODELS_IMPORTED
+                    else [
+                        # Fallback: Hardcoded model ARNs if shared config not available
+                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2407-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2402-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mixtral-8x7b-instruct-v0:1",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-7b-instruct-v0:2",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-70b-instruct-v1:0",
+                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-8b-instruct-v1:0",
+                    ]
+                ),
             )
         )
-        
+
         # Grant AWS Marketplace permissions for model access (required for some models)
         # Condition ensures permissions are only used when called via Bedrock
         agentcore_role.add_to_policy(
@@ -758,18 +775,20 @@ def handler(event, context):
                     "logs:DescribeLogStreams",
                     "logs:CreateLogGroup",
                 ],
-                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*"],
+                resources=[
+                    f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*"],
             )
         )
-        
+
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
                 actions=["logs:DescribeLogGroups"],
-                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:*"],
+                resources=[
+                    f"arn:aws:logs:{self.region}:{self.account}:log-group:*"],
             )
         )
-        
+
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
@@ -777,10 +796,11 @@ def handler(event, context):
                     "logs:CreateLogStream",
                     "logs:PutLogEvents",
                 ],
-                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"],
+                resources=[
+                    f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"],
             )
         )
-        
+
         # Grant X-Ray permissions for tracing
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
@@ -796,14 +816,14 @@ def handler(event, context):
         # ========================================
         # Create Bedrock AgentCore Runtime
         # ========================================
-        
+
         # Create AgentCore Runtime using CDK construct
         # Note: agent_runtime_name must match pattern: [a-zA-Z][a-zA-Z0-9_]{0,47} (no hyphens!)
         # IMPORTANT: Use source_hash as Docker image tag to trigger version creation
         # Runtime Versions are automatically created when the container URI changes
         # Using :latest doesn't trigger version creation, so we use the source hash tag
         image_tag = source_hash  # Use hash as tag to force version creation
-        
+
         # Build runtime properties dict, conditionally adding Azure AD authorizer
         runtime_props = {
             "agent_runtime_name": "quinstreet_supervisor",
@@ -819,7 +839,7 @@ def handler(event, context):
             ),
             "protocol_configuration": 'HTTP',
         }
-        
+
         # Add Azure AD JWT authorizer configuration if enabled
         if azure_ad_enabled and azure_discovery_url and azure_client_id:
             # Use CustomJWTAuthorizerConfigurationProperty for type safety
@@ -831,7 +851,7 @@ def handler(event, context):
                     allowed_audience=[azure_client_id, azure_api_audience]
                 )
             )
-        
+
         # Add environment variables
         runtime_props["environment_variables"] = (
             {
@@ -847,7 +867,8 @@ def handler(event, context):
                 "LANGFUSE_SECRET_KEY": langfuse_secret_key,
                 "LANGFUSE_BASE_URL": langfuse_base_url,
                 "DISABLE_STRANDS_OTEL": "true",  # Prevent duplicate traces
-                "DISABLE_ADOT_OBSERVABILITY": "true",  # Disable AWS ADOT to use only Langfuse OTEL
+                # Disable AWS ADOT to use only Langfuse OTEL
+                "DISABLE_ADOT_OBSERVABILITY": "true",
             } | (
                 # Load model IDs from config file
                 {
@@ -865,23 +886,24 @@ def handler(event, context):
                 }
             )
         )
-        
+
         runtime_props["description"] = "Supervisor Agent Runtime for Quinstreet data analytics"
-        
+
         supervisor_runtime = bedrockagentcore.CfnRuntime(
             self,
             "SupervisorAgentRuntime",
             **runtime_props
         )
-        
+
         # Add dependency on ECR repository (image must exist)
         supervisor_runtime.node.add_dependency(ecr_repository)
         supervisor_runtime.node.add_dependency(agentcore_role)
-        supervisor_runtime.node.add_dependency(trigger_build)  # Wait for Docker image build
-        
+        supervisor_runtime.node.add_dependency(
+            trigger_build)  # Wait for Docker image build
+
         # Note: Using DEFAULT qualifier - no separate endpoint needed
         # DEFAULT qualifier automatically uses the latest active version
-        
+
         # ========================================
         # Outputs
         # ========================================
@@ -952,7 +974,7 @@ def handler(event, context):
         # Construct HTTPS endpoint URL using DEFAULT qualifier (automatically uses latest version)
         # Format: https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{runtime-arn}/invocations?qualifier=DEFAULT
         https_endpoint_url = f"https://bedrock-agentcore.{self.region}.amazonaws.com/runtimes/{supervisor_runtime.attr_agent_runtime_arn}/invocations?qualifier=DEFAULT"
-        
+
         CfnOutput(
             self,
             "SupervisorEndpoint",
@@ -960,4 +982,3 @@ def handler(event, context):
             description="Direct HTTPS endpoint for Supervisor Agent using DEFAULT qualifier (POST requests here)",
             export_name="SupervisorAgentEndpoint",
         )
-

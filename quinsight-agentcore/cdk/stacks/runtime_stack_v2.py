@@ -52,10 +52,12 @@ try:
         get_model_arns
     )
     MODELS_IMPORTED = True
-    print(f"[OK] Successfully imported model config from {project_root}/shared/model_config.py")
+    print(
+        f"[OK] Successfully imported model config from {project_root}/shared/model_config.py")
 except ImportError as e:
     MODELS_IMPORTED = False
-    print(f"[WARN] Warning: Could not import model config from {project_root}/shared/model_config.py: {e}")
+    print(
+        f"[WARN] Warning: Could not import model config from {project_root}/shared/model_config.py: {e}")
     print("   Using fallback configuration")
 
 
@@ -70,7 +72,7 @@ class AgentCoreRuntimeStackV2(Stack):
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
-        
+
         # ========================================
         # Load Configuration from env/{environment}.json
         # ========================================
@@ -78,62 +80,72 @@ class AgentCoreRuntimeStackV2(Stack):
         environment = self.node.try_get_context("env") or "dev"
         # Get prompt version from CDK context or default to 'v4' for V2 stack
         prompt_version = self.node.try_get_context("prompt_version") or "v4"
-        config_path = Path(__file__).parent.parent.parent / "env" / f"{environment}.json"
-        
+        config_path = Path(__file__).parent.parent.parent / \
+            "env" / f"{environment}.json"
+
         if not config_path.exists():
             # Fallback to dev.json if environment-specific config doesn't exist
-            print(f"Warning: Config file {config_path} not found, falling back to dev.json")
-            config_path = Path(__file__).parent.parent.parent / "env" / "dev.json"
-        
+            print(
+                f"Warning: Config file {config_path} not found, falling back to dev.json")
+            config_path = Path(
+                __file__).parent.parent.parent / "env" / "dev.json"
+
         with open(config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
-        
+
         redshift_config = config.get("redshift", {})
         vpc_config = config.get("vpc", {})
         azure_ad_config = config.get("azure_ad", {})
         role_mappings_config = config.get("role_mappings", {}) or {}
         langfuse_config = config.get("langfuse", {})
-        models_config = config.get("models", {})  # Model IDs from config file (for priority combinations)
-        
+        # Model IDs from config file (for priority combinations)
+        models_config = config.get("models", {})
+
         # Azure AD configuration for JWT authentication
         azure_ad_enabled = azure_ad_config.get("enabled", False)
         azure_tenant_id = azure_ad_config.get("tenant_id", "")
         azure_client_id = azure_ad_config.get("client_id", "")
-        
+
         # Langfuse observability configuration
         # Read from env/dev.json or fall back to environment variables
-        langfuse_public_key = langfuse_config.get("public_key", os.environ.get("LANGFUSE_PUBLIC_KEY", ""))
-        langfuse_secret_key = langfuse_config.get("secret_key", os.environ.get("LANGFUSE_SECRET_KEY", ""))
-        langfuse_base_url = langfuse_config.get("base_url", os.environ.get("LANGFUSE_BASE_URL", "https://cloud.langfuse.com"))
-        
+        langfuse_public_key = langfuse_config.get(
+            "public_key", os.environ.get("LANGFUSE_PUBLIC_KEY", ""))
+        langfuse_secret_key = langfuse_config.get(
+            "secret_key", os.environ.get("LANGFUSE_SECRET_KEY", ""))
+        langfuse_base_url = langfuse_config.get("base_url", os.environ.get(
+            "LANGFUSE_BASE_URL", "https://cloud.langfuse.com"))
+
         # Build Azure AD discovery URL if enabled
         azure_discovery_url = None
         azure_api_audience = None
         if azure_ad_enabled and azure_tenant_id and azure_client_id:
             azure_discovery_url = f"https://login.microsoftonline.com/{azure_tenant_id}/.well-known/openid-configuration"
             azure_api_audience = f"api://{azure_client_id}"
-        
+
         # Decode password if it's Base64 encoded
         redshift_password = redshift_config.get("password", "")
         if redshift_config.get("password_encoded", False):
             try:
-                redshift_password = base64.b64decode(redshift_password).decode('utf-8')
+                redshift_password = base64.b64decode(
+                    redshift_password).decode('utf-8')
             except Exception as e:
-                raise ValueError(f"Failed to decode Base64 encoded password: {str(e)}")
-        
+                raise ValueError(
+                    f"Failed to decode Base64 encoded password: {str(e)}")
+
         # ========================================
         # Agent Source Code Asset & Build Trigger
         # ========================================
-        
+
         # Import source bucket from Infra stack V2
         source_bucket_name = Fn.import_value("SupervisorAgentSourceBucketV2")
         source_bucket = s3.Bucket.from_bucket_name(
             self, "SourceBucket", source_bucket_name
         )
-        
+
         # Deploy agent code to source bucket
-        agent_source_path = str(Path(__file__).parent.parent.parent)  # quinsight-agentcore/
-        
+        # quinsight-agentcore/
+        agent_source_path = str(Path(__file__).parent.parent.parent)
+
         agent_deployment = s3deploy.BucketDeployment(
             self,
             "DeployAgentSource",
@@ -178,11 +190,11 @@ class AgentCoreRuntimeStackV2(Stack):
             prune=False,
             memory_limit=512,
         )
-        
+
         # Compute a hash from the source directory content to detect changes
         # Uses file content (not mtime) for reliable change detection
         import hashlib
-        
+
         def compute_source_hash(directory: str) -> str:
             """Compute hash of directory based on file content for reliable change detection."""
             hash_md5 = hashlib.md5()
@@ -207,12 +219,13 @@ class AgentCoreRuntimeStackV2(Stack):
                             # Skip files that can't be read (permissions, etc.)
                             pass
             return hash_md5.hexdigest()[:16]
-        
+
         source_hash = compute_source_hash(agent_source_path)
-        
+
         # Import CodeBuild project name from Infra stack V2
-        codebuild_project_name = Fn.import_value("SupervisorAgentBuildProjectV2")
-        
+        codebuild_project_name = Fn.import_value(
+            "SupervisorAgentBuildProjectV2")
+
         # Custom Resource Provider for CodeBuild trigger with waiter
         trigger_build_lambda = lambda_.Function(
             self,
@@ -293,7 +306,7 @@ def handler(event, context):
             timeout=Duration.minutes(15),
             memory_size=256,
         )
-        
+
         # Grant permissions to trigger and monitor CodeBuild
         trigger_build_lambda.add_to_role_policy(
             iam.PolicyStatement(
@@ -303,7 +316,7 @@ def handler(event, context):
                 ],
             )
         )
-        
+
         # Custom Resource to invoke the Lambda
         trigger_build = CustomResource(
             self,
@@ -315,7 +328,7 @@ def handler(event, context):
                 "SourceHash": source_hash,
             },
         )
-        
+
         trigger_build.node.add_dependency(agent_deployment)
 
         # ========================================
@@ -415,25 +428,25 @@ def handler(event, context):
         # ========================================
         vpc_id = vpc_config.get("vpc_id")
         subnet_ids = vpc_config.get("subnet_ids", [])
-        
+
         vpc = None
         subnets = []
         lambda_security_group = None
         agentcore_security_group = None
         vpc_endpoint_sg = None
-        
+
         if vpc_id and subnet_ids:
             vpc = ec2.Vpc.from_lookup(
                 self,
                 "RedshiftVPC",
                 vpc_id=vpc_id,
             )
-            
+
             subnets = [
                 ec2.Subnet.from_subnet_id(self, f"Subnet{i}", subnet_id)
                 for i, subnet_id in enumerate(subnet_ids)
             ]
-            
+
             lambda_security_group = ec2.SecurityGroup(
                 self,
                 "FAQLambdaSecurityGroup",
@@ -441,7 +454,7 @@ def handler(event, context):
                 description="Security group for FAQ Lambda to access Redshift (V2)",
                 allow_all_outbound=True,
             )
-            
+
             CfnOutput(
                 self,
                 "LambdaSecurityGroupId",
@@ -449,7 +462,7 @@ def handler(event, context):
                 description="Security Group ID for FAQ Lambda V2",
                 export_name="FAQLambdaSecurityGroupIdV2",
             )
-            
+
             # ========================================
             # Security Group for AgentCore Runtime (V2)
             # ========================================
@@ -460,10 +473,10 @@ def handler(event, context):
                 description="Security group for Bedrock AgentCore Runtime V2",
                 allow_all_outbound=True,  # Allow outbound to VPC endpoints
             )
-            
+
             # No inbound rules needed - AgentCore is invoked via HTTPS endpoint
             # The runtime makes outbound calls to AWS services via VPC endpoints
-            
+
             CfnOutput(
                 self,
                 "AgentCoreSecurityGroupId",
@@ -471,20 +484,20 @@ def handler(event, context):
                 description="Security Group ID for AgentCore Runtime V2",
                 export_name="AgentCoreSecurityGroupIdV2",
             )
-            
+
             # ========================================
             # VPC Endpoint Security Group Configuration (Optional)
             # ========================================
             # NOTE: In shared VPCs, consumer accounts cannot create VPC endpoints.
             # The VPC owner must create the endpoints, or they may already exist.
-            # 
+            #
             # If VPC endpoints exist (created by VPC owner), the security groups
             # on those endpoints should allow traffic from the AgentCore security group.
-            # 
+            #
             # AgentCore Runtime will work in VPC mode with:
             # 1. Existing VPC endpoints (if created by VPC owner)
             # 2. Internet access via NAT Gateway (if VPC has internet connectivity)
-            # 
+            #
             # The AgentCore security group allows all outbound traffic, so it can
             # communicate with AWS services via VPC endpoints or internet.
             #
@@ -500,7 +513,7 @@ def handler(event, context):
         project_root = Path(__file__).parent.parent.parent
         lambda_dir = project_root / "lambda"
         shared_dir = project_root / "shared"
-        
+
         # Extract cluster identifier from hostname
         redshift_cluster_id = redshift_config.get("cluster_id", "")
         if not redshift_cluster_id and redshift_config.get("host", ""):
@@ -515,20 +528,23 @@ def handler(event, context):
                 parts = host_without_port.split('.')
                 if len(parts) > 0:
                     redshift_cluster_id = parts[0]
-        
+
         # Create Lambda bundle locally (V2 bundle directory)
         import shutil
         bundle_dir = Path(__file__).parent / "cdk.out" / "faq-lambda-bundle-v2"
         bundle_dir.mkdir(parents=True, exist_ok=True)
         (bundle_dir / "lambda").mkdir(exist_ok=True)
         (bundle_dir / "shared").mkdir(exist_ok=True)
-        
-        shutil.copy2(lambda_dir / "faq_redshift_handler.py", bundle_dir / "lambda" / "faq_redshift_handler.py")
+
+        shutil.copy2(lambda_dir / "faq_redshift_handler.py",
+                     bundle_dir / "lambda" / "faq_redshift_handler.py")
         if (shared_dir / "__init__.py").exists():
-            shutil.copy2(shared_dir / "__init__.py", bundle_dir / "shared" / "__init__.py")
-        shutil.copy2(shared_dir / "redshift.py", bundle_dir / "shared" / "redshift.py")
+            shutil.copy2(shared_dir / "__init__.py",
+                         bundle_dir / "shared" / "__init__.py")
+        shutil.copy2(shared_dir / "redshift.py",
+                     bundle_dir / "shared" / "redshift.py")
         (bundle_dir / "lambda" / "__init__.py").touch()
-        
+
         faq_lambda = lambda_.Function(
             self,
             "FAQLambda",
@@ -552,28 +568,32 @@ def handler(event, context):
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
             vpc=vpc if vpc_id else None,
-            vpc_subnets=ec2.SubnetSelection(subnets=subnets) if subnets else None,
-            security_groups=[lambda_security_group] if lambda_security_group else None,
+            vpc_subnets=ec2.SubnetSelection(
+                subnets=subnets) if subnets else None,
+            security_groups=[
+                lambda_security_group] if lambda_security_group else None,
             allow_public_subnet=False,
         )
-        
+
         # ========================================
         # Lambda Layer for redshift-connector (V2)
         # ========================================
         import subprocess
-        layer_bundle_dir = Path(__file__).parent / "cdk.out" / "redshift-layer-bundle-v2"
+        layer_bundle_dir = Path(__file__).parent / \
+            "cdk.out" / "redshift-layer-bundle-v2"
         layer_bundle_dir.mkdir(parents=True, exist_ok=True)
         python_dir = layer_bundle_dir / "python"
         python_dir.mkdir(exist_ok=True)
-        
+
         try:
             result = subprocess.run(
-                ["pip", "install", "redshift-connector>=2.0.0", "-t", str(python_dir)],
+                ["pip", "install", "redshift-connector>=2.0.0",
+                    "-t", str(python_dir)],
                 check=True,
                 capture_output=True,
                 text=True
             )
-            
+
             for root, dirs, files in os.walk(python_dir):
                 if "__pycache__" in dirs:
                     shutil.rmtree(os.path.join(root, "__pycache__"))
@@ -581,10 +601,12 @@ def handler(event, context):
                     if file.endswith(".pyc"):
                         os.remove(os.path.join(root, file))
         except subprocess.CalledProcessError as e:
-            raise RuntimeError(f"Failed to install redshift-connector: {e.stderr}")
+            raise RuntimeError(
+                f"Failed to install redshift-connector: {e.stderr}")
         except FileNotFoundError:
-            raise RuntimeError("pip not found. Please ensure Python and pip are installed.")
-        
+            raise RuntimeError(
+                "pip not found. Please ensure Python and pip are installed.")
+
         redshift_layer = lambda_.LayerVersion(
             self,
             "RedshiftConnectorLayer",
@@ -594,9 +616,9 @@ def handler(event, context):
             compatible_architectures=[lambda_.Architecture.ARM_64],
             code=lambda_.Code.from_asset(str(layer_bundle_dir)),
         )
-        
+
         faq_lambda.add_layers(redshift_layer)
-        
+
         CfnOutput(
             self,
             "RedshiftLayerArn",
@@ -607,7 +629,7 @@ def handler(event, context):
 
         self.faq_table.grant_read_data(faq_lambda)
         self.saved_queries_table.grant_read_data(faq_lambda)
-        
+
         faq_lambda.add_to_role_policy(
             iam.PolicyStatement(
                 sid="RedshiftDataAPIPermissions",
@@ -622,7 +644,7 @@ def handler(event, context):
                 resources=["*"],
             )
         )
-        
+
         faq_lambda.add_to_role_policy(
             iam.PolicyStatement(
                 sid="RedshiftGetClusterCredentials",
@@ -640,17 +662,21 @@ def handler(event, context):
         # ========================================
         # Query Execution Lambda Function (V2)
         # ========================================
-        query_exec_bundle_dir = Path(__file__).parent / "cdk.out" / "queryexec-lambda-bundle-v2"
+        query_exec_bundle_dir = Path(
+            __file__).parent / "cdk.out" / "queryexec-lambda-bundle-v2"
         query_exec_bundle_dir.mkdir(parents=True, exist_ok=True)
         (query_exec_bundle_dir / "lambda").mkdir(exist_ok=True)
         (query_exec_bundle_dir / "shared").mkdir(exist_ok=True)
-        
-        shutil.copy2(lambda_dir / "query_exec_redshift_handler.py", query_exec_bundle_dir / "lambda" / "query_exec_redshift_handler.py")
+
+        shutil.copy2(lambda_dir / "query_exec_redshift_handler.py",
+                     query_exec_bundle_dir / "lambda" / "query_exec_redshift_handler.py")
         if (shared_dir / "__init__.py").exists():
-            shutil.copy2(shared_dir / "__init__.py", query_exec_bundle_dir / "shared" / "__init__.py")
-        shutil.copy2(shared_dir / "redshift.py", query_exec_bundle_dir / "shared" / "redshift.py")
+            shutil.copy2(shared_dir / "__init__.py",
+                         query_exec_bundle_dir / "shared" / "__init__.py")
+        shutil.copy2(shared_dir / "redshift.py",
+                     query_exec_bundle_dir / "shared" / "redshift.py")
         (query_exec_bundle_dir / "lambda" / "__init__.py").touch()
-        
+
         query_exec_lambda = lambda_.Function(
             self,
             "QueryExecLambda",
@@ -672,13 +698,15 @@ def handler(event, context):
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
             vpc=vpc if vpc_id else None,
-            vpc_subnets=ec2.SubnetSelection(subnets=subnets) if subnets else None,
-            security_groups=[lambda_security_group] if lambda_security_group else None,
+            vpc_subnets=ec2.SubnetSelection(
+                subnets=subnets) if subnets else None,
+            security_groups=[
+                lambda_security_group] if lambda_security_group else None,
             allow_public_subnet=False,
         )
-        
+
         query_exec_lambda.add_layers(redshift_layer)
-        
+
         query_exec_lambda.add_to_role_policy(
             iam.PolicyStatement(
                 sid="RedshiftDataAPIPermissions",
@@ -693,7 +721,7 @@ def handler(event, context):
                 resources=["*"],
             )
         )
-        
+
         query_exec_lambda.add_to_role_policy(
             iam.PolicyStatement(
                 sid="RedshiftGetClusterCredentials",
@@ -711,7 +739,7 @@ def handler(event, context):
         # ========================================
         # Bedrock AgentCore Runtime for Supervisor (V2)
         # ========================================
-        
+
         agentcore_role = iam.Role(
             self,
             "SupervisorAgentCoreRole",
@@ -748,11 +776,11 @@ def handler(event, context):
             "us.meta.llama4-scout-17b-instruct-v1:0",
             "us.meta.llama4-maverick-17b-instruct-v1:0",
         }
-        
+
         # Add models from config file if present
         if models_config:
             all_priority_models.update(models_config.values())
-        
+
         # Build model ARNs for IAM permissions (both foundation-model and inference-profile formats)
         # Some models like Llama and Nova are accessed via inference profiles, not just foundation models
         # Also need to handle model ID variations (e.g., us.meta.* vs meta.*, us.amazon.* vs amazon.*) and multiple regions
@@ -763,10 +791,12 @@ def handler(event, context):
         # AWS Bedrock may route to us-east-1 or us-east-2, so we need permissions for both
         regions_to_try = [
             self.region,  # Primary stack region (us-west-2)
-            "us-east-1",  # Common default region (where AWS sometimes routes requests)
-            "us-east-2",  # Another common routing region (found in error messages)
+            # Common default region (where AWS sometimes routes requests)
+            "us-east-1",
+            # Another common routing region (found in error messages)
+            "us-east-2",
         ]
-        
+
         # Models that require inference profiles (Nova and Llama models)
         inference_profile_models = {
             "us.amazon.nova-micro-v1:0", "us.amazon.nova-lite-v1:0", "us.amazon.nova-pro-v1:0",
@@ -774,7 +804,7 @@ def handler(event, context):
             "us.meta.llama4-scout-17b-instruct-v1:0", "us.meta.llama4-maverick-17b-instruct-v1:0",
             "meta.llama4-scout-17b-instruct-v1:0", "meta.llama4-maverick-17b-instruct-v1:0",
         }
-        
+
         for model_id in all_priority_models:
             # Handle model ID variations (e.g., us.meta.llama4-* vs meta.llama4-*, us.amazon.nova-* vs amazon.nova-*)
             # Only add variants for models that actually have the us.* prefix to reduce policy size
@@ -784,23 +814,27 @@ def handler(event, context):
                 model_variants.append(model_id.replace("us.meta.", "meta.", 1))
             elif model_id.startswith("us.amazon."):
                 # Also add variant without 'us.' prefix (AWS sometimes strips it)
-                model_variants.append(model_id.replace("us.amazon.", "amazon.", 1))
+                model_variants.append(
+                    model_id.replace("us.amazon.", "amazon.", 1))
             # Note: We don't add 'us.' prefix for models that don't have it, to reduce policy size
             # If a model without 'us.' prefix is used, it will work with the original model_id
-            
+
             for variant_model_id in model_variants:
                 for region in regions_to_try:
                     # Foundation model ARN format (always needed)
-                    model_arns.append(f"arn:aws:bedrock:{region}::foundation-model/{variant_model_id}")
-                    
+                    model_arns.append(
+                        f"arn:aws:bedrock:{region}::foundation-model/{variant_model_id}")
+
                     # Only add inference profile ARNs for models that actually need them (Nova, Llama)
                     if variant_model_id in inference_profile_models:
                         # Inference profile ARN format (needed for Nova and Llama models)
-                        model_arns.append(f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
+                        model_arns.append(
+                            f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
                         # Account-specific inference profile (only for primary region to save space)
                     if region == self.region:
-                        model_arns.append(f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
-        
+                        model_arns.append(
+                            f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
+
         # Also include models from model_config.py if available (for backward compatibility)
         # Only add for primary region to avoid policy size issues
         if MODELS_IMPORTED:
@@ -813,22 +847,34 @@ def handler(event, context):
                         model_id = arn.split("/")[-1]
                         # Only add inference profiles for Nova/Llama models
                         if any(nova_or_llama in model_id for nova_or_llama in ["nova", "llama4"]):
-                            model_arns.append(f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
-                            model_arns.append(f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{model_id}")
+                            model_arns.append(
+                                f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
+                            model_arns.append(
+                                f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{model_id}")
             except Exception as e:
-                print(f"Warning: Could not get model ARNs from model_config: {e}")
-        
+                print(
+                    f"Warning: Could not get model ARNs from model_config: {e}")
+
         # Remove duplicates while preserving order
         model_arns = list(dict.fromkeys(model_arns))
-        
-        # Add inference profile ARNs for Claude Sonnet 4 (global cross-region inference)
-        # Both global format and account-specific format for compatibility
-        inference_profile_arns = [
-            f"arn:aws:bedrock:{self.region}::inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
-            f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
-        ]
-        model_arns.extend(inference_profile_arns)
-        
+
+        # Add inference profile ARNs for global Claude Sonnet 4 model
+        # This model requires inference profile access (not direct foundation model access)
+        global_claude_sonnet4_model_id = "global.anthropic.claude-sonnet-4-20250514-v1:0"
+        for region in regions_to_try:
+            # Global inference profile ARN format
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::inference-profile/{global_claude_sonnet4_model_id}"
+            )
+            # Account-specific inference profile (only for primary region to save space)
+            if region == self.region:
+                model_arns.append(
+                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{global_claude_sonnet4_model_id}"
+                )
+
+        # Remove duplicates again after adding global Claude Sonnet 4 ARNs
+        model_arns = list(dict.fromkeys(model_arns))
+
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 sid="InvokeBedrockModels",
@@ -846,7 +892,7 @@ def handler(event, context):
                 ],
             )
         )
-        
+
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 sid="ViewMarketplaceSubscriptions",
@@ -876,18 +922,20 @@ def handler(event, context):
                     "logs:DescribeLogStreams",
                     "logs:CreateLogGroup",
                 ],
-                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*"],
+                resources=[
+                    f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*"],
             )
         )
-        
+
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
                 actions=["logs:DescribeLogGroups"],
-                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:*"],
+                resources=[
+                    f"arn:aws:logs:{self.region}:{self.account}:log-group:*"],
             )
         )
-        
+
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
@@ -895,10 +943,11 @@ def handler(event, context):
                     "logs:CreateLogStream",
                     "logs:PutLogEvents",
                 ],
-                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"],
+                resources=[
+                    f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*"],
             )
         )
-        
+
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
@@ -913,9 +962,9 @@ def handler(event, context):
         # ========================================
         # Create Bedrock AgentCore Runtime (V2)
         # ========================================
-        
+
         image_tag = source_hash
-        
+
         # Build network configuration based on VPC availability
         # Per AWS Bedrock AgentCore Developer Guide (pages 1056-1081):
         # networkModeConfig property contains subnets and securityGroups (not subnet_ids/security_group_ids)
@@ -934,7 +983,7 @@ def handler(event, context):
             network_config = bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
                 network_mode='PUBLIC'
             )
-        
+
         runtime_props = {
             "agent_runtime_name": "quinstreet_supervisor_v2",  # Unique name for V2
             "role_arn": agentcore_role.role_arn,
@@ -951,7 +1000,8 @@ def handler(event, context):
             # Only custom headers that match the pattern X-Amzn-Bedrock-AgentCore-Runtime-Custom-* need to be allowlisted.
             "request_header_configuration": bedrockagentcore.CfnRuntime.RequestHeaderConfigurationProperty(
                 request_header_allowlist=[
-                    "Authorization",  # JWT token (used by authorizer, also available in handler)
+                    # JWT token (used by authorizer, also available in handler)
+                    "Authorization",
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",  # Custom user ID
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id",
@@ -959,7 +1009,7 @@ def handler(event, context):
                 ]
             ),
         }
-        
+
         if azure_ad_enabled and azure_discovery_url and azure_client_id:
             runtime_props["authorizer_configuration"] = bedrockagentcore.CfnRuntime.AuthorizerConfigurationProperty(
                 custom_jwt_authorizer=bedrockagentcore.CfnRuntime.CustomJWTAuthorizerConfigurationProperty(
@@ -967,7 +1017,7 @@ def handler(event, context):
                     allowed_audience=[azure_client_id, azure_api_audience]
                 )
             )
-        
+
         # Get model IDs from config file if available, otherwise fall back to model_config.py
         # This allows using priority combinations from env/{priority}.json files
         if models_config:
@@ -977,11 +1027,12 @@ def handler(event, context):
             sql_authorization_model = models_config.get("sql_authorization")
             metadata_model = models_config.get("metadata")
             visualization_model = models_config.get("visualization")
-            
+
             # Validate all required models are present
             if not all([supervisor_model, sql_generation_model, sql_authorization_model, metadata_model, visualization_model]):
-                raise ValueError(f"Config file {config_path} missing required model IDs in 'models' section")
-            
+                raise ValueError(
+                    f"Config file {config_path} missing required model IDs in 'models' section")
+
             print(f"Using model IDs from config file {config_path}:")
             print(f"  Supervisor: {supervisor_model}")
             print(f"  SQL Generation: {sql_generation_model}")
@@ -1010,14 +1061,15 @@ def handler(event, context):
                 sql_authorization_model = "qwen.qwen3-coder-30b-a3b-v1:0"
                 metadata_model = "qwen.qwen3-32b-v1:0"
                 visualization_model = "qwen.qwen3-32b-v1:0"
-                print("[WARN] Warning: Using hardcoded default model IDs (model_config.py import failed)")
+                print(
+                    "[WARN] Warning: Using hardcoded default model IDs (model_config.py import failed)")
                 print("   These defaults match model_config.py MODELS dict:")
                 print(f"     Supervisor: {supervisor_model}")
                 print(f"     SQL Generation: {sql_generation_model}")
                 print(f"     SQL Authorization: {sql_authorization_model}")
                 print(f"     Metadata: {metadata_model}")
                 print(f"     Visualization: {visualization_model}")
-        
+
         runtime_props["environment_variables"] = {
             "FAQ_LAMBDA_ARN": faq_lambda.function_arn,
             "METADATA_INSTRUCTIONS_TABLE_NAME": self.metadata_instructions_table.table_name,
@@ -1034,7 +1086,8 @@ def handler(event, context):
             "LANGFUSE_SECRET_KEY": langfuse_secret_key,
             "LANGFUSE_BASE_URL": langfuse_base_url,
             "DISABLE_STRANDS_OTEL": "true",  # Prevent duplicate traces
-            "DISABLE_ADOT_OBSERVABILITY": "true",  # Disable AWS ADOT to use only Langfuse OTEL
+            # Disable AWS ADOT to use only Langfuse OTEL
+            "DISABLE_ADOT_OBSERVABILITY": "true",
             # Model IDs (from config file or fallback)
             "SUPERVISOR_MODEL_ID": supervisor_model,
             "SQL_GENERATION_MODEL_ID": sql_generation_model,
@@ -1051,19 +1104,20 @@ def handler(event, context):
             else "[]",
             "ROLE_MAPPINGS_JSON": json.dumps(role_mappings_config),
         }
-        
-        runtime_props["description"] = "Supervisor Agent Runtime V2 for Quinstreet data analytics (model optimization testing)"
-        
+
+        runtime_props[
+            "description"] = "Supervisor Agent Runtime V2 for Quinstreet data analytics (model optimization testing)"
+
         supervisor_runtime = bedrockagentcore.CfnRuntime(
             self,
             "SupervisorAgentRuntime",
             **runtime_props
         )
-        
+
         supervisor_runtime.node.add_dependency(ecr_repository)
         supervisor_runtime.node.add_dependency(agentcore_role)
         supervisor_runtime.node.add_dependency(trigger_build)
-        
+
         # ========================================
         # Outputs (V2 exports)
         # ========================================
@@ -1162,7 +1216,7 @@ def handler(event, context):
         )
 
         https_endpoint_url = f"https://bedrock-agentcore.{self.region}.amazonaws.com/runtimes/{supervisor_runtime.attr_agent_runtime_arn}/invocations?qualifier=DEFAULT"
-        
+
         CfnOutput(
             self,
             "SupervisorEndpoint",
