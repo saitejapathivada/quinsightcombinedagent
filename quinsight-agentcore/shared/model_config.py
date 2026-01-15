@@ -12,17 +12,17 @@ import os
 # =============================================================================
 
 MODELS = {
-    "supervisor": "anthropic.claude-3-5-sonnet-20240620-v1:0",
-    "sql_generation": "anthropic.claude-3-5-sonnet-20240620-v1:0",
-    "sql_authorization": "anthropic.claude-3-5-sonnet-20240620-v1:0",
-    "metadata": "anthropic.claude-3-5-sonnet-20240620-v1:0",
-    "visualization": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+    "supervisor": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "sql_generation": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "sql_authorization": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "metadata": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "visualization": "anthropic.claude-3-5-sonnet-20241022-v2:0",
 }
 
 # Alternative models (for easy switching)
 ALTERNATIVES = {
     "visualization": {
-        "claude": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "claude": "anthropic.claude-3-5-sonnet-20241022-v2:0",
         "mistral_fast": "mistral.mixtral-8x7b-instruct-v0:1",
         "claude_fast": "anthropic.claude-3-haiku-20240307-v1:0",
     },
