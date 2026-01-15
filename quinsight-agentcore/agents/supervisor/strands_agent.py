@@ -63,14 +63,20 @@ PERFORMANCE OPTIMIZATIONS:
 Version: 1.3.0 - Complete Non-FAQ Path Implementation
 """
 
+from observability.langfuse_config import (
+    get_langfuse_client,
+    configure_otel_for_langfuse,
+)
 import sys
 from strands import Agent, tool
 from strands.models import BedrockModel
+from strands.agent.conversation_manager import SummarizingConversationManager
 import strands.telemetry.tracer as strands_tracer
 from typing import Dict, Any, Optional, List
 from pathlib import Path
 from contextlib import contextmanager
 import json
+import re
 import boto3
 import os
 import logging
@@ -85,7 +91,8 @@ try:
 except ImportError:
     RETRY_UTILS_AVAILABLE = False
     logger = logging.getLogger(__name__)
-    logger.warning("Retry utilities not available, Lambda invocations will not have retry logic")
+    logger.warning(
+        "Retry utilities not available, Lambda invocations will not have retry logic")
 
 # Ensure project root is on PYTHONPATH (Docker/runtime safety)
 for _p in ("/app", "/app/observability"):
@@ -94,6 +101,8 @@ for _p in ("/app", "/app/observability"):
 
 # Disable Strands' internal OTEL exporter to prevent duplicate traces
 # Langfuse will be the single source of truth for observability
+
+
 class _NoOpTracer:
     """Disable Strands' internal OTEL exporter so Langfuse stays single-trace."""
 
@@ -110,7 +119,8 @@ if os.environ.get("DISABLE_STRANDS_OTEL", "true").lower() in {"1", "true", "yes"
     def _get_noop_tracer():
         return _noop_tracer
 
-    strands_tracer._tracer_instance = _noop_tracer  # type: ignore[attr-defined]
+    # type: ignore[attr-defined]
+    strands_tracer._tracer_instance = _noop_tracer
     strands_tracer.get_tracer = _get_noop_tracer  # type: ignore[assignment]
 # Configure logging FIRST, before importing any child modules
 # This ensures all loggers (including child module loggers) inherit the correct configuration
@@ -119,7 +129,8 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[logging.StreamHandler()],
-    force=True  # Force reconfiguration even if basicConfig was called before (Python 3.8+)
+    # Force reconfiguration even if basicConfig was called before (Python 3.8+)
+    force=True
 )
 
 # Ensure root logger propagates to all child loggers and has proper handler
@@ -129,16 +140,13 @@ root_logger.setLevel(logging.INFO)
 root_logger.handlers.clear()
 # Add StreamHandler for CloudWatch (stdout capture)
 stream_handler = logging.StreamHandler()
-stream_handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+stream_handler.setFormatter(logging.Formatter(
+    '%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
 root_logger.addHandler(stream_handler)
 # Ensure child loggers propagate to root (default is True, but being explicit)
 root_logger.propagate = True
 
 # Import observability helpers for Langfuse integration
-from observability.langfuse_config import (
-    get_langfuse_client,
-    configure_otel_for_langfuse,
-)
 
 # Import specialized agent tools using "Agents as Tools" pattern
 # Each agent is implemented as a callable tool function that can be invoked directly
@@ -176,10 +184,11 @@ logger = logging.getLogger(__name__)
 # This fixes the issue where child module loggers might not output to CloudWatch
 for logger_name in logging.Logger.manager.loggerDict:
     child_logger = logging.getLogger(logger_name)
-    if not child_logger.handlers:  # Only configure if no handlers (let it propagate to root)
+    # Only configure if no handlers (let it propagate to root)
+    if not child_logger.handlers:
         child_logger.setLevel(logging.INFO)
         child_logger.propagate = True
-        
+
 # Log startup for deployment verification
 logger.info("Supervisor Agent initializing")
 
@@ -191,7 +200,8 @@ langfuse_client = get_langfuse_client()
 if langfuse_client:
     logger.info("✅ Langfuse client initialized - detailed tracing enabled")
 else:
-    logger.warning("⚠️  Langfuse client not available - observability will be disabled")
+    logger.warning(
+        "⚠️  Langfuse client not available - observability will be disabled")
 
 # Initialize BedrockAgentCoreApp - required entry point for AgentCore Runtime
 # This app handles HTTP request/response conversion and async streaming support
@@ -219,9 +229,11 @@ except Exception:
 
 ROLE_MAPPINGS_JSON = os.environ.get("ROLE_MAPPINGS_JSON", "{}")
 try:
-    _ROLE_MAPPINGS: Dict[str, List[str]] = json.loads(ROLE_MAPPINGS_JSON) if ROLE_MAPPINGS_JSON else {}
+    _ROLE_MAPPINGS: Dict[str, List[str]] = json.loads(
+        ROLE_MAPPINGS_JSON) if ROLE_MAPPINGS_JSON else {}
 except Exception:
     _ROLE_MAPPINGS = {}
+
 
 def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, str, List[str]]:
     """
@@ -234,7 +246,8 @@ def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, str, List
         raise RuntimeError("PyJWT not available in runtime container")
 
     if not auth_header or not isinstance(auth_header, str) or not auth_header.lower().startswith("bearer "):
-        raise ValueError("Missing or invalid Authorization header (expected 'Bearer <token>')")
+        raise ValueError(
+            "Missing or invalid Authorization header (expected 'Bearer <token>')")
 
     token = auth_header.split(" ", 1)[1].strip()
     if not token:
@@ -253,13 +266,15 @@ def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, str, List
     oid = decoded.get("oid")
     if not oid:
         raise ValueError("Token missing oid claim")
-    
+
     # Extract email for internal user tracking (Langfuse, logging, etc.)
     # Fallback to unique_name or email if upn not available
-    email = decoded.get("upn") or decoded.get("unique_name") or decoded.get("email")
+    email = decoded.get("upn") or decoded.get(
+        "unique_name") or decoded.get("email")
     if not email:
-        raise ValueError("Token missing email claim (upn, unique_name, or email)")
-    
+        raise ValueError(
+            "Token missing email claim (upn, unique_name, or email)")
+
     groups = decoded.get("groups", []) or []
     return str(oid), str(email), [str(g) for g in groups if g]
 
@@ -279,6 +294,7 @@ def _validate_role_access(user_groups: List[str], requested_role: Optional[str])
     if not (user_group_set & allowed_group_set):
         return False, f"User groups do not match required groups for role {requested_role}"
     return True, "Authorized"
+
 
 # AWS clients initialized lazily to avoid module-level failures during import
 # Lambda client is created on first use to support both local development and Docker deployment
@@ -310,14 +326,15 @@ else:
     _queryexec_lambda_circuit_breaker = None
     _metadata_agent_circuit_breaker = None
 
+
 def get_lambda_client():
     """
     Get or create AWS Lambda client using lazy initialization pattern.
-    
+
     Lazy initialization ensures the client is only created when needed, avoiding
     module-level initialization failures in environments where AWS credentials
     may not be immediately available (e.g., during import in local development).
-    
+
     Returns:
         boto3 Lambda client instance (singleton pattern)
     """
@@ -325,7 +342,8 @@ def get_lambda_client():
     if _lambda_client is None:
         # Get region from environment variable or default to us-west-2
         # Supports both AWS_REGION and AWS_DEFAULT_REGION for compatibility
-        region = os.environ.get('AWS_REGION', os.environ.get('AWS_DEFAULT_REGION', 'us-west-2'))
+        region = os.environ.get('AWS_REGION', os.environ.get(
+            'AWS_DEFAULT_REGION', 'us-west-2'))
         _lambda_client = boto3.client('lambda', region_name=region)
     return _lambda_client
 
@@ -333,15 +351,15 @@ def get_lambda_client():
 def _invoke_lambda_with_retry(function_arn: str, payload: Dict[str, Any], circuit_breaker=None) -> Dict[str, Any]:
     """
     Invoke Lambda function with retry logic and circuit breaker protection.
-    
+
     Args:
         function_arn: ARN of the Lambda function to invoke
         payload: Payload to send to the Lambda function
         circuit_breaker: Optional circuit breaker instance for protection
-    
+
     Returns:
         Lambda response payload as dictionary
-    
+
     Raises:
         RuntimeError: If Lambda invocation fails after all retries
         CircuitBreakerError: If circuit breaker is open
@@ -361,14 +379,14 @@ def _invoke_lambda_with_retry(function_arn: str, payload: Dict[str, Any], circui
                 return circuit_breaker._call_with_circuit_breaker(_do_invoke)
             else:
                 return _do_invoke()
-        
+
         def _do_invoke():
             response = get_lambda_client().invoke(
                 FunctionName=function_arn,
                 InvocationType='RequestResponse',
                 Payload=json.dumps(payload)
             )
-            
+
             # Check status code INSIDE retry loop - this will trigger retries for non-200 status codes
             status_code = response['StatusCode']
             if status_code != 200:
@@ -376,17 +394,19 @@ def _invoke_lambda_with_retry(function_arn: str, payload: Dict[str, Any], circui
                 # Note: We read the payload here to get error message, which means caller won't be able to read it
                 # But since we're raising an exception (which triggers retry), caller won't get here anyway
                 try:
-                    error_payload_str = response['Payload'].read().decode('utf-8')
+                    error_payload_str = response['Payload'].read().decode(
+                        'utf-8')
                     error_payload = json.loads(error_payload_str)
-                    error_msg = error_payload.get('errorMessage', f'Lambda invocation failed with status {status_code}')
+                    error_msg = error_payload.get(
+                        'errorMessage', f'Lambda invocation failed with status {status_code}')
                 except Exception as parse_error:
                     # If we can't parse the error payload, use generic message
                     error_msg = f'Lambda invocation failed with status {status_code}'
                 raise RuntimeError(error_msg)
-            
+
             # For 200 status, return response as-is so caller can parse it
             return response
-        
+
         return _invoke()
     else:
         # Fallback: no retry, direct invocation
@@ -401,26 +421,26 @@ def _invoke_lambda_with_retry(function_arn: str, payload: Dict[str, Any], circui
 def _invoke_metadata_agent_with_retry(question: str, instructions_type: str, parent_span=None) -> str:
     """
     Invoke metadata agent with retry logic and circuit breaker protection.
-    
+
     Args:
         question: User's natural language question
         instructions_type: Type of instructions to load (e.g., role name)
         parent_span: Optional parent span for tracing
-    
+
     Returns:
         Grounding payload as JSON string
-    
+
     Raises:
         Exception: If metadata agent invocation fails after all retries
         CircuitBreakerError: If circuit breaker is open
     """
     if not metadata_agent_tool:
         raise RuntimeError("Metadata agent tool is not available")
-    
+
     if RETRY_UTILS_AVAILABLE and Config.ENABLE_METADATA_RETRY:
         # Use centralized retry configuration
         max_retries = Config.METADATA_MAX_RETRIES
-        
+
         @retry_with_backoff(
             max_retries=max_retries,
             initial_delay=Config.RETRY_DELAY_SECONDS,
@@ -434,7 +454,7 @@ def _invoke_metadata_agent_with_retry(question: str, instructions_type: str, par
                 return _metadata_agent_circuit_breaker._call_with_circuit_breaker(_do_invoke)
             else:
                 return _do_invoke()
-        
+
         def _do_invoke():
             logger.info("Invoking metadata agent tool")
             return metadata_agent_tool(
@@ -442,7 +462,7 @@ def _invoke_metadata_agent_with_retry(question: str, instructions_type: str, par
                 instructions_type=instructions_type,
                 parent_span=parent_span
             )
-        
+
         return _invoke()
     else:
         # Fallback: no retry, direct invocation
@@ -458,7 +478,7 @@ def _invoke_metadata_agent_with_retry(question: str, instructions_type: str, par
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
     """
     Safely create a Langfuse child span using the Langfuse SDK v3 span-based API.
-    
+
     Uses parent.start_span() for proper nesting.
     """
     if not parent_span or not hasattr(parent_span, 'start_span'):
@@ -473,20 +493,20 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
         if not isinstance(metadata, dict):
             metadata = {}
         metadata['type'] = span_type
-        
+
         # Create child span using parent.start_span() for proper nesting
         child_span = parent_span.start_span(
             name=name,
             input=input_data,
             metadata=metadata
         )
-        
+
         # Add helper attributes for further nesting
         if hasattr(parent_span, 'trace_id'):
             child_span.trace_id = parent_span.trace_id
         if hasattr(parent_span, 'langfuse_client'):
             child_span.langfuse_client = parent_span.langfuse_client
-        
+
         app.logger.info(
             "Created child span: %s parent_id=%s",
             name,
@@ -495,7 +515,8 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
         yield child_span
 
     except Exception as err:
-        app.logger.warning("Failed to create child span %s: %s", name, err, exc_info=True)
+        app.logger.warning(
+            "Failed to create child span %s: %s", name, err, exc_info=True)
         yield None
     finally:
         # End the child span
@@ -503,19 +524,20 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
             try:
                 child_span.end()
             except Exception as end_err:
-                app.logger.warning("Failed to end child span %s: %s", name, end_err, exc_info=True)
+                app.logger.warning(
+                    "Failed to end child span %s: %s", name, end_err, exc_info=True)
 
 
 def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """
     Extract agent metrics from a tool response dictionary.
-    
+
     Tools include metrics in a special _agent_metrics field in their JSON responses.
     This function extracts and returns those metrics.
-    
+
     Args:
         response_dict: Parsed JSON dictionary from a tool response
-        
+
     Returns:
         Dictionary with agent metrics if found, None otherwise
     """
@@ -525,7 +547,7 @@ def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optio
 def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     """
     Combine and accumulate metrics from all agents into a single aggregated metrics object.
-    
+
     This function takes individual agent metrics and creates a combined view with:
     - Total duration across all agents
     - Total cycles across all agents (sum of agent LLM cycles)
@@ -534,7 +556,7 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
     - Total latency across all agents
     - Bedrock cost calculation based on token usage
     - List of agent names that contributed metrics
-    
+
     Args:
         agent_metrics_collected: Dictionary mapping agent names to their metrics:
             {
@@ -542,7 +564,7 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
                 "queryexec": {"duration": 2.3, "cycles": 1, "tokens": {...}, ...},
                 "viz": {"duration": 6.6, "cycles": 1, "tokens": {...}, ...}
             }
-        
+
     Returns:
         Dictionary with combined metrics:
         {
@@ -566,7 +588,7 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
     """
     if not agent_metrics_collected:
         return {}
-    
+
     # Load cost configuration from model_config.py
     # Uses the configured model ID (all agents use the same model currently)
     try:
@@ -576,11 +598,12 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
         INPUT_TOKEN_COST = cost_config["input"]
         OUTPUT_TOKEN_COST = cost_config["output"]
     except Exception as e:
-        logger.warning(f"Failed to load cost config: {e}, using default pricing")
+        logger.warning(
+            f"Failed to load cost config: {e}, using default pricing")
         # Default fallback: $0.15 per 1M tokens = $0.00000015 per token
         INPUT_TOKEN_COST = 0.00000015
         OUTPUT_TOKEN_COST = 0.00000015
-    
+
     combined = {
         "total_duration": 0.0,
         "total_cycles": 0,  # Will accumulate agent cycles
@@ -593,49 +616,49 @@ def _combine_agent_metrics(agent_metrics_collected: Dict[str, Dict[str, Any]]) -
         "agent_count": len(agent_metrics_collected),
         "agents": list(agent_metrics_collected.keys())
     }
-    
+
     for agent_name, metrics in agent_metrics_collected.items():
         # Accumulate duration
         duration = metrics.get("duration", 0.0)
         if isinstance(duration, (int, float)):
             combined["total_duration"] += float(duration)
-        
+
         # Accumulate cycles (sum of all agent LLM cycles)
         cycles = metrics.get("cycles", 0)
         if isinstance(cycles, int):
             combined["total_cycles"] += cycles
-        
+
         # Accumulate tokens
         tokens = metrics.get("tokens", {})
         if isinstance(tokens, dict):
             combined["total_tokens"]["input"] += tokens.get("input", 0) or 0
             combined["total_tokens"]["output"] += tokens.get("output", 0) or 0
             combined["total_tokens"]["total"] += tokens.get("total", 0) or 0
-        
+
         # Accumulate latency
         latency_ms = metrics.get("latency_ms", 0.0)
         if isinstance(latency_ms, (int, float)):
             combined["total_latency_ms"] += float(latency_ms)
-    
+
     # Add total_questions (always 1 per request - each request represents one question)
     combined["total_questions"] = 1
-    
+
     # Calculate Bedrock cost based on token usage from child agents only
     # Note: Supervisor agent tokens are not included as supervisor does not invoke LLM
     # Only tokens from metadata, queryexec, and viz agents are included
     input_tokens = combined["total_tokens"]["input"]
     output_tokens = combined["total_tokens"]["output"]
-    
+
     input_cost = input_tokens * INPUT_TOKEN_COST
     output_cost = output_tokens * OUTPUT_TOKEN_COST
     total_cost = input_cost + output_cost
-    
+
     combined["cost"] = {
         "input_cost": round(input_cost, 6),
         "output_cost": round(output_cost, 6),
         "total_cost": round(total_cost, 6)
     }
-    
+
     return combined
 
 
@@ -673,25 +696,26 @@ def _record_reasoning_step(
             try:
                 thinking_span.update(output=outputs)
             except Exception as err:
-                logger.warning("Failed to update reasoning span %s: %s", name, err)
+                logger.warning(
+                    "Failed to update reasoning span %s: %s", name, err)
 
 
 def _is_general_greeting(question: str) -> bool:
     """
     Check if the question is a general greeting that should not trigger the non-FAQ path.
-    
+
     Args:
         question: The user's question text
-        
+
     Returns:
         True if the question is a general greeting, False otherwise
     """
     if not question:
         return False
-    
+
     # Normalize the question: strip whitespace and convert to lowercase
     normalized = question.strip().lower()
-    
+
     # Common greeting patterns
     greetings = [
         'hi', 'hello', 'hey', 'greetings', 'howdy',
@@ -699,7 +723,7 @@ def _is_general_greeting(question: str) -> bool:
         'good morning', 'good afternoon', 'good evening',
         'morning', 'afternoon', 'evening'
     ]
-    
+
     # Check if the normalized question matches any greeting exactly
     # or starts with a greeting followed by punctuation or whitespace
     for greeting in greetings:
@@ -710,14 +734,14 @@ def _is_general_greeting(question: str) -> bool:
             remaining = normalized[len(greeting):].strip()
             if not remaining or remaining[0] in ',.!?;:':
                 return True
-    
+
     return False
 
 
 def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]:
     """
     Creates standardized pipeline progress events for streaming responses.
-    
+
     Args:
         stage: Pipeline stage name (router, guardrails, metadata, sql, execution, results)
         status: Stage status (pending, in_progress, completed, error)
@@ -726,7 +750,7 @@ def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]
             - query: Generated SQL query (for sql stage)
             - rows: Number of rows returned (for execution stage)
             - error: Error message (for error status)
-    
+
     Returns:
         Dictionary with pipeline progress event structure
     """
@@ -735,7 +759,7 @@ def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]
         "stage": stage,
         "status": status
     }
-    
+
     # Add optional fields
     if "message" in kwargs:
         event["message"] = kwargs["message"]
@@ -745,7 +769,7 @@ def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]
         event["rows"] = kwargs["rows"]
     if "error" in kwargs:
         event["error"] = kwargs["error"]
-    
+
     return event
 
 
@@ -753,11 +777,11 @@ def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]
 def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_unit: Optional[str] = None) -> Dict[str, Any]:
     """
     Fetch FAQ data or Saved Query data from DynamoDB and execute SQL query on Redshift.
-    
+
     Routing:
     - If question_id starts with "faq_": Fetches from FAQ table
     - If question_id starts with "saved_": Fetches from Saved Queries table (requires user_id and business_unit)
-    
+
     This tool implements the FAQ and Saved Query execution flow. It invokes a dedicated Lambda
     function that handles the complete query lifecycle:
     1. For FAQ: Retrieves pre-configured SQL template from FAQ DynamoDB table
@@ -765,7 +789,7 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
        (requires user_id and business_unit for access validation)
     3. Executes SQL query on Redshift provisioned cluster via direct connection
     4. Returns query and results (visualization is handled separately by Supervisor)
-    
+
     ARCHITECTURE:
     The FAQ Lambda function is a shared service that:
     - Routes to FAQ table or Saved Queries table based on question_id format
@@ -773,15 +797,15 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
     - Connects directly to Redshift using redshift-connector library
     - Executes queries with proper error handling and result formatting
     - Returns structured response with query and data
-    
+
     The Supervisor calls this tool when question_id is provided, indicating either
     a pre-configured FAQ query or a user's saved query.
-    
+
     Args:
         question_id: The question identifier (FAQ format: "faq_001" or Saved Query: "saved_uuid")
         user_id: (Required for saved queries) User ID who owns the saved query
         business_unit: (Required for saved queries) Business unit for access validation
-        
+
     Returns:
         Dictionary containing:
         {
@@ -789,7 +813,7 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
             "results": List[Dict],      # Query results as list of dictionaries
             "question_id": str          # Original question_id for reference
         }
-        
+
         On error, returns:
         {
             "error": str                # Error message describing failure
@@ -799,26 +823,30 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
     try:
         # Determine if this is a saved query
         is_saved_query = question_id.startswith("saved_")
-        
+
         if is_saved_query:
             if not user_id or not business_unit:
-                logger.error("Saved query requires user_id and business_unit - question_id=%s", question_id)
+                logger.error(
+                    "Saved query requires user_id and business_unit - question_id=%s", question_id)
                 return {"error": "Saved query requires user_id and business_unit"}
-            logger.info(f"Tool invoked: fetch_faq_data (saved query), question_id={question_id}, user_id={user_id}, business_unit={business_unit}")
+            logger.info(
+                f"Tool invoked: fetch_faq_data (saved query), question_id={question_id}, user_id={user_id}, business_unit={business_unit}")
         else:
-            logger.info(f"Tool invoked: fetch_faq_data (FAQ), question_id={question_id}")
-        
+            logger.info(
+                f"Tool invoked: fetch_faq_data (FAQ), question_id={question_id}")
+
         # Build payload - include user_id and business_unit for saved queries
         payload = {'question_id': question_id}
         if is_saved_query:
             payload['user_id'] = user_id
             payload['business_unit'] = business_unit
-        
+
         # Invoke FAQ Lambda function synchronously with retry logic and circuit breaker
         # RequestResponse invocation type ensures we wait for the Lambda to complete
         # before proceeding. The Lambda handles DynamoDB lookup and Redshift execution.
         lambda_start = time.time()
-        logger.info("[PERF] Invoking FAQ Lambda with retry logic - question_id=%s", question_id)
+        logger.info(
+            "[PERF] Invoking FAQ Lambda with retry logic - question_id=%s", question_id)
         try:
             response = _invoke_lambda_with_retry(
                 function_arn=FAQ_LAMBDA_ARN,
@@ -834,18 +862,19 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
             }
         except Exception as e:
             lambda_duration = time.time() - lambda_start
-            logger.error("FAQ Lambda invocation failed after retries: %s", str(e), exc_info=True)
+            logger.error(
+                "FAQ Lambda invocation failed after retries: %s", str(e), exc_info=True)
             return {
                 "error": f"Failed to invoke FAQ Lambda after retries: {str(e)}"
             }
-        
+
         # Parse Lambda response payload
         # Lambda responses are returned as bytes in the Payload field
         parse_start = time.time()
         payload_str = response['Payload'].read().decode('utf-8')
         payload = json.loads(payload_str)
         parse_time = time.time() - parse_start
-        
+
         # Check Lambda invocation status code
         # StatusCode 200 indicates successful invocation (not necessarily successful query execution)
         status_code = response['StatusCode']
@@ -853,42 +882,44 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
             "[PERF] FAQ Lambda responded - question_id=%s, status=%d, lambda_time=%.3fs, parse_time=%.3fs",
             question_id, status_code, lambda_duration, parse_time
         )
-        
+
         if status_code != 200:
             # Lambda invocation failed (e.g., function not found, timeout, etc.)
             error_msg = payload.get('errorMessage', 'Unknown error')
-            logger.error(f"Lambda invocation failed: status={status_code}, error={error_msg}")
+            logger.error(
+                f"Lambda invocation failed: status={status_code}, error={error_msg}")
             return {
                 "error": f"Lambda invocation failed: {error_msg}"
             }
-        
+
         # Handle Lambda proxy response format (if Lambda is behind API Gateway)
         # Direct Lambda invocation may return payload directly or wrapped in 'body' field
         if 'body' in payload:
             # API Gateway proxy format - body contains the actual response
-            body = json.loads(payload['body']) if isinstance(payload['body'], str) else payload['body']
+            body = json.loads(payload['body']) if isinstance(
+                payload['body'], str) else payload['body']
         else:
             # Direct Lambda response format
             body = payload
-        
+
         # Check for application-level errors in Lambda response
         # Lambda may return 200 status but include error in response body
         if 'error' in body:
             logger.error(f"FAQ Lambda returned error: {body['error']}")
             return {"error": body['error']}
-        
+
         # Extract SQL query and results from Lambda response
         # FAQ Lambda returns: {"query": "...", "result": [...]}
         sql_query = body.get("query", "")
         results = body.get("result", [])
         row_count = len(results)
-        
+
         total_duration = time.time() - start_time
         logger.info(
             "[PERF] fetch_faq_data complete - question_id=%s, rows=%d, lambda_time=%.3fs, total_time=%.3fs",
             question_id, row_count, lambda_duration, total_duration
         )
-        
+
         # Return structured response for Supervisor to process
         # Supervisor will call Viz Agent with these results if visualization is needed
         return {
@@ -896,10 +927,11 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
             "results": results,
             "question_id": question_id
         }
-        
+
     except Exception as e:
         total_duration = time.time() - start_time
-        logger.error(f"Error fetching FAQ data: question_id={question_id}, error={str(e)}, duration={total_duration:.2f}s", exc_info=True)
+        logger.error(
+            f"Error fetching FAQ data: question_id={question_id}, error={str(e)}, duration={total_duration:.2f}s", exc_info=True)
         return {
             "error": f"Failed to fetch FAQ data: {str(e)}"
         }
@@ -908,14 +940,16 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
 # Load system prompt from file for Supervisor Agent
 # The system prompt defines the Supervisor's role, available tools, and routing logic
 # Path resolution supports both Docker container (/app/prompts/...) and local development
-_prompt_path = Path(__file__).parent.parent.parent / 'prompts' / 'supervisor' / 'system.md'
+_prompt_path = Path(__file__).parent.parent.parent / \
+    'prompts' / 'supervisor' / 'system.md'
 _system_prompt = ""
 if _prompt_path.exists():
     logger.info(f"Loading system prompt from: {_prompt_path}")
     with open(_prompt_path, 'r') as f:
         _system_prompt = f.read()
 else:
-    logger.warning(f"System prompt file not found at: {_prompt_path}, using default prompt")
+    logger.warning(
+        f"System prompt file not found at: {_prompt_path}, using default prompt")
     _system_prompt = """You are the Supervisor Agent for Quinstreet data analytics platform.
 
 Available Tools:
@@ -952,28 +986,30 @@ Workflow for Custom Data Questions:
 _tools = [fetch_faq_data]
 
 # Visualization Agent Tool: Registered as tool for LLM to invoke when visualization is needed
-# However, Supervisor calls it directly in handler for deterministic flow control
 if visualization_agent_tool:
     _tools.append(visualization_agent_tool)
     logger.info("Visualization agent tool added to supervisor tools")
 else:
-    logger.warning("Visualization agent tool not available - supervisor will work without visualization capability")
+    logger.warning(
+        "Visualization agent tool not available - supervisor will work without visualization capability")
 
-# Query Execution Agent Tool: Registered as tool but called directly in handler for non-FAQ path
-# This ensures deterministic routing without relying on LLM tool selection
+# Query Execution Agent Tool: Registered as tool for LLM to invoke when SQL generation/execution is needed
 if query_exec_agent_tool:
     _tools.append(query_exec_agent_tool)
     logger.info("Query execution agent tool added to supervisor tools")
 else:
-    logger.warning("Query execution agent tool not available - supervisor will work without query execution capability")
+    logger.warning(
+        "Query execution agent tool not available - supervisor will work without query execution capability")
 
-# Metadata Agent Tool: NOT added to _tools list - called directly in handler for automatic routing
-# This ensures deterministic routing of natural language questions without LLM tool selection
-# The Supervisor handler explicitly calls metadata_agent_tool when question (not question_id) is provided
+# Metadata Agent Tool: Added to _tools list for LLM-driven orchestration
+# The Supervisor Agent LLM will invoke this tool when processing natural language questions
 if metadata_agent_tool:
-    logger.info("Metadata agent tool available - will be used for automatic routing of natural language questions")
+    _tools.append(metadata_agent_tool)
+    logger.info(
+        "Metadata agent tool added to supervisor tools - available for LLM orchestration")
 else:
-    logger.warning("Metadata agent tool not available - supervisor will not be able to process natural language questions")
+    logger.warning(
+        "Metadata agent tool not available - supervisor will not be able to process natural language questions")
 
 # Initialize BedrockModel and Supervisor Agent
 # Model ID is loaded from centralized config (shared/model_config.json)
@@ -983,7 +1019,8 @@ try:
     logger.info(f"Loaded Supervisor model from config: {model_id}")
 except Exception as e:
     logger.warning(f"Failed to load model config: {e}, using fallback")
-    model_id = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-3-5-sonnet-20241022-v2:0")
+    model_id = os.getenv("BEDROCK_MODEL_ID",
+                         "anthropic.claude-3-5-sonnet-20241022-v2:0")
 
 # Log model ID prominently for deployment verification and debugging
 # This helps verify the correct model is being used in production
@@ -999,16 +1036,35 @@ logger.info("=" * 80)
 model = BedrockModel(model_id=model_id)
 logger.info(f"BedrockModel initialized successfully with model_id: {model_id}")
 
+# Initialize SummarizingConversationManager for session context awareness
+# This enables the Supervisor Agent to remember previous questions in a session
+# and maintain context across multi-turn conversations
+try:
+    conversation_manager = SummarizingConversationManager(
+        window_size=50,                    # Keep last 50 messages before summarizing
+        summary_ratio=0.3,                 # Summarize ~30% of older messages
+        preserve_recent_messages=10,      # Always keep last 10 messages verbatim
+        should_truncate_results=True       # Truncate large tool results if needed
+    )
+    logger.info(
+        "SummarizingConversationManager initialized successfully with window_size=50, summary_ratio=0.3")
+except Exception as e:
+    logger.warning(
+        f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default conversation manager.")
+    conversation_manager = None  # Agent will use default SlidingWindowConversationManager
+
 # Initialize Supervisor Agent with tools and system prompt
 # The Agent instance handles LLM interactions and tool invocation
 # Note: While tools are registered, the handler calls them directly for deterministic routing
-logger.info(f"Initializing Supervisor Agent with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
+logger.info(
+    f"Initializing Supervisor Agent with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
 supervisor_agent = Agent(
     model=model,
     name="supervisor_agent",
     system_prompt=_system_prompt,
     tools=_tools,
-    callback_handler=None  # No custom callback handler - using direct tool invocation
+    callback_handler=None,  # No custom callback handler - using direct tool invocation
+    conversation_manager=conversation_manager  # Enable session context awareness
 )
 
 logger.info("Supervisor Agent initialization complete")
@@ -1018,13 +1074,13 @@ logger.info("Supervisor Agent initialization complete")
 def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Optional[str], name: str, session_id: Optional[str] = None, trace_input: Optional[Dict[str, Any]] = None, user_id: Optional[str] = None):
     """
     Context manager for Langfuse span creation using the Langfuse SDK v3 span-based API.
-    
+
     Creates a root span directly with the given name. This creates the trace automatically.
     Uses start_as_current_observation() with trace_context dict as per official Langfuse documentation.
-    
+
     Reference: https://langfuse.com/docs/observability/features/trace-ids-and-distributed-tracing
     Reference: https://langfuse.com/docs/observability/features/users
-    
+
     Args:
         trace_id: Trace ID (32-character hexadecimal string, will be converted to lowercase)
         parent_obs_id: Parent observation ID from caller (optional, for nested traces, 16 hex chars)
@@ -1032,7 +1088,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         session_id: Session ID for grouping traces in Langfuse dashboard (optional)
         trace_input: Input data to set at trace level (optional, shows in Langfuse UI Input panel)
         user_id: User ID for user tracking and session grouping (optional, groups sessions by user)
-        
+
     Yields:
         Langfuse span object or None
     """
@@ -1042,7 +1098,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             app.logger.warning("Langfuse client not available for: %s", name)
         yield None
         return
-        
+
     span = None
     observation_cm = None
     try:
@@ -1050,7 +1106,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         # https://langfuse.com/docs/observability/features/trace-ids-and-distributed-tracing
         trace_id_lower = trace_id.lower() if trace_id else None
         parent_obs_id_lower = parent_obs_id.lower() if parent_obs_id else None
-        
+
         app.logger.info(
             "Starting Langfuse span: %s trace_id=%s session_id=%s user_id=%s",
             name,
@@ -1058,15 +1114,16 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             session_id,
             user_id,
         )
-        
+
         # Create trace context as dict (per official Langfuse documentation)
         # Reference: https://langfuse.com/docs/observability/features/trace-ids-and-distributed-tracing
         trace_context_dict = {
             "trace_id": trace_id_lower,  # 32-character lowercase hexadecimal string
         }
         if parent_obs_id_lower:
-            trace_context_dict["parent_span_id"] = parent_obs_id_lower  # 16-character lowercase hexadecimal string
-        
+            # 16-character lowercase hexadecimal string
+            trace_context_dict["parent_span_id"] = parent_obs_id_lower
+
         # Create root span using start_as_current_observation() as per Langfuse documentation
         # This returns a context manager that must be entered to get the span object
         observation_cm = langfuse_client.start_as_current_observation(
@@ -1075,19 +1132,21 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             trace_context=trace_context_dict,  # Use dict, not TraceContext object
             metadata={"agent": "supervisor", "type": "main"}
         )
-        
+
         # Enter the context manager to get the actual span object
         span = observation_cm.__enter__()
-        app.logger.info("Langfuse span started: %s span_id=%s trace_id=%s", name, getattr(span, "id", "unknown"), trace_id_lower)
-        
+        app.logger.info("Langfuse span started: %s span_id=%s trace_id=%s",
+                        name, getattr(span, "id", "unknown"), trace_id_lower)
+
         # Import propagate_attributes for user tracking
         # Reference: https://langfuse.com/docs/observability/features/users
         try:
             from langfuse import propagate_attributes
         except ImportError:
             propagate_attributes = None
-            app.logger.warning("propagate_attributes not available, user_id will not be propagated to child observations")
-        
+            app.logger.warning(
+                "propagate_attributes not available, user_id will not be propagated to child observations")
+
         # Update trace with session_id, user_id, and input if provided
         # Setting both user_id and session_id together groups sessions by user in Langfuse
         # Reference: https://langfuse.com/docs/observability/sdk/instrumentation
@@ -1095,7 +1154,7 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         try:
             # Build update dict with all trace-level attributes
             trace_updates = {}
-            
+
             if session_id:
                 trace_updates["session_id"] = session_id
                 app.logger.debug(
@@ -1103,33 +1162,37 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
                     trace_id_lower[:30],
                     str(session_id)[:30],
                 )
-            
+
             if user_id:
-                trace_updates["user_id"] = str(user_id)  # Langfuse requires string, max 200 chars
+                # Langfuse requires string, max 200 chars
+                trace_updates["user_id"] = str(user_id)
                 app.logger.debug(
                     "Updating Langfuse trace with user_id (trace_id=%s, user_id=%s)",
                     trace_id_lower[:30],
                     str(user_id)[:30],
                 )
-            
+
             if trace_input:
                 trace_updates["input"] = trace_input
-                app.logger.debug("Updating Langfuse trace with input (trace_id=%s)", trace_id_lower[:30])
-            
+                app.logger.debug(
+                    "Updating Langfuse trace with input (trace_id=%s)", trace_id_lower[:30])
+
             # Update trace with all attributes at once
             if trace_updates:
                 span.update_trace(**trace_updates)
-                app.logger.debug("Successfully updated Langfuse trace with: %s", list(trace_updates.keys()))
+                app.logger.debug(
+                    "Successfully updated Langfuse trace with: %s", list(trace_updates.keys()))
             else:
                 app.logger.debug("No trace updates to apply")
-                
+
         except Exception as update_err:
-            app.logger.warning("Failed to update Langfuse trace: %s", update_err, exc_info=True)
-        
+            app.logger.warning(
+                "Failed to update Langfuse trace: %s", update_err, exc_info=True)
+
         # Add helper attributes to span for child operations
         span.trace_id = trace_id_lower
         span.langfuse_client = langfuse_client
-        
+
         # Use propagate_attributes to propagate user_id to all child observations
         # This ensures all nested observations (metadata, queryexec, viz agents) have user_id
         # Reference: https://langfuse.com/docs/observability/features/users
@@ -1139,9 +1202,10 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         else:
             yield span
         app.logger.info("Langfuse span yielded: %s", name)
-            
+
     except Exception as e:
-        app.logger.error("Failed to create Langfuse span: %s", e, exc_info=True)
+        app.logger.error("Failed to create Langfuse span: %s",
+                         e, exc_info=True)
         yield None
     finally:
         # Exit the context manager (which handles ending the span) and flush
@@ -1153,18 +1217,19 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
                 langfuse_client.flush()
                 app.logger.info("Langfuse flushed: %s", name)
             except Exception as e:
-                app.logger.error("Failed to exit/flush Langfuse span: %s", e, exc_info=True)
+                app.logger.error(
+                    "Failed to exit/flush Langfuse span: %s", e, exc_info=True)
 
 
 def _update_trace_output(obs: Any, result: Dict[str, Any], request_id: str) -> None:
     """
     Update Langfuse trace with the final output payload.
-    
+
     Uses the actual result dictionary that gets yielded to the client,
     ensuring the trace output matches exactly what was returned.
-    
+
     Reference: https://langfuse.com/faq/all/empty-trace-input-and-output
-    
+
     Args:
         obs: Langfuse observation/span object (can be None)
         result: Final result dictionary to set as trace output
@@ -1172,7 +1237,7 @@ def _update_trace_output(obs: Any, result: Dict[str, Any], request_id: str) -> N
     """
     if not obs:
         return
-    
+
     try:
         # Use the actual result payload as trace output
         obs.update_trace(output=result)
@@ -1185,93 +1250,95 @@ def _update_trace_output(obs: Any, result: Dict[str, Any], request_id: str) -> N
 async def handler(payload: Dict[str, Any], context):
     """
     Main request handler for AgentCore Runtime.
-    
+
     This is the entry point for all HTTP POST requests to the Supervisor Agent.
     The handler implements deterministic routing based on request parameters:
     - question_id present → FAQ path (pre-configured queries)
     - question present → Non-FAQ path (natural language queries with full flow)
-    
+
     REQUEST FORMATS SUPPORTED:
     --------------------------
     The handler supports multiple payload formats for compatibility:
     1. Direct format: {"question_id": "...", "question": "...", "headers": {"X-Amzn-Trace-Id": "...", "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": "..."}}
     2. AWS SDK wrapper: {"input": {"question_id": "...", "question": "...", "headers": {...}}}
     3. String JSON: '{"question_id": "...", "question": "...", "headers": {...}}'
-    
+
     Note: trace_id and session_id are extracted from headers, not from payload fields.
-    
+
     TRACE_ID and SESSION_ID EXTRACTION:
     -----------------------------------
     The handler extracts trace_id and session_id from AWS Bedrock AgentCore headers:
     - X-Amzn-Trace-Id: Trace identifier (auto-generated if header not found)
     - X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: Session identifier (optional, None if header not found)
-    
+
     ROUTING LOGIC:
     --------------
     FAQ Path (question_id provided):
     - Calls fetch_faq_data tool to retrieve SQL from DynamoDB and execute on Redshift
     - Calls visualization_agent_tool with query results
     - Returns: {query, data, visualization}
-    
+
     Non-FAQ Path (question provided):
-    - Calls metadata_agent_tool to generate grounding payload
-    - Calls query_exec_agent_tool with grounding payload
-    - QueryExec agent generates SQL, validates, executes via Lambda
-    - Calls visualization_agent_tool with query results
+    - Invokes Supervisor Agent LLM with the natural language question
+    - Supervisor Agent LLM orchestrates specialized agents as tools:
+      * Calls metadata_agent_tool to generate grounding payload
+      * Calls query_exec_agent_tool with grounding payload
+      * Calls visualization_agent_tool with query results
     - Returns: {query, data, visualization}
-    
+
     LANGFUSE TRACING:
     -----------------
     The handler supports distributed tracing via Langfuse by accepting:
     - trace_id: Trace identifier from AWS X-Amzn-Trace-Id header (auto-generated if header not found)
     - parent_obs_id: Parent observation ID to link this execution in trace hierarchy
     - session_id: Session identifier from X-Amzn-Bedrock-AgentCore-Runtime-Session-Id header (optional, enables session view in Langfuse)
-    
+
     ERROR HANDLING:
     --------------
     All errors are caught and returned as structured error responses with request_id
     for traceability. Errors are logged to CloudWatch with full context.
-    
+
     Args:
         payload: Request payload dictionary or string containing:
             - question_id (optional): FAQ question identifier
             - question (optional): Natural language question
             - headers (optional): Dictionary with X-Amzn-Trace-Id and X-Amzn-Bedrock-AgentCore-Runtime-Session-Id
             - parent_obs_id (optional): Langfuse parent observation ID (legacy support)
-    
+
     Yields:
         Dict[str, Any]: Response dictionary with structure:
             - Success: {query: str, data: List[Dict], visualization: Dict}
             - Error: {query: None, data: [], error: str, ...}
-        
+
         BedrockAgentCoreApp automatically handles JSON encoding of yielded dictionaries.
     """
     request_start = time.time()
     # Generate unique request ID for traceability across all log entries
     request_id = f"req-{int(request_start * 1000)}"
-    
+
     # Initialize trace_id to None (will be set in try block)
     trace_id = None
-    
+
     try:
         logger.info(f"Request received: id={request_id}")
-        
+
         # Handle string payload (JSON string format)
         if isinstance(payload, str):
             logger.debug(f"Parsing string payload: id={request_id}")
             payload = json.loads(payload)
-        
+
         # Handle AWS SDK format: {"input": {...}} or direct format: {...}
         # AWS SDK may wrap the actual payload in an "input" field
         if isinstance(payload, dict) and "input" in payload:
-            logger.debug(f"Extracting payload from SDK wrapper: id={request_id}")
+            logger.debug(
+                f"Extracting payload from SDK wrapper: id={request_id}")
             payload = payload["input"]
-        
+
         # Extract request parameters for routing decision
         # question_id indicates FAQ path, question indicates non-FAQ path
         question_id = payload.get('question_id')
         question = payload.get('question')
-        
+
         # STRICT OPTION-B:
         # Read request headers ONLY from AgentCore context (no payload["headers"] fallback).
         headers = getattr(context, "request_headers", None)
@@ -1287,16 +1354,17 @@ async def handler(payload: Dict[str, Any], context):
         # Do NOT trust user_id/activeRole from payload.
         user_id = None
         active_role = None
-        
+
         # Extract trace_id and session_id from AgentCore headers.
         # Priority: Standard Bedrock AgentCore headers first, then custom headers for backward compatibility.
         # Standard headers are used for proper session management across invocations.
-        
+
         # Trace ID: Check standard header first, then custom header, then auto-generate
         trace_id = (
             headers.get("X-Amzn-Trace-Id")  # Standard Bedrock AgentCore header
             or headers.get("x-amzn-trace-id")
-            or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")  # Custom header (backward compatibility)
+            # Custom header (backward compatibility)
+            or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-trace-id")
         )
         if not trace_id:
@@ -1307,21 +1375,26 @@ async def handler(payload: Dict[str, Any], context):
                 trace_id,
             )
         else:
-            logger.info(f"✅ [DEBUG] Found trace_id from header: {trace_id[:30]}...")
-        
+            logger.info(
+                f"✅ [DEBUG] Found trace_id from header: {trace_id[:30]}...")
+
         # Session ID: Check standard Bedrock AgentCore header first (for session consistency), then custom header
         # Standard header: X-Amzn-Bedrock-AgentCore-Runtime-Session-Id (used by Bedrock AgentCore for session management)
         session_id = (
-            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Session-Id")  # Standard Bedrock AgentCore header
+            # Standard Bedrock AgentCore header
+            headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Session-Id")
             or headers.get("x-amzn-bedrock-agentcore-runtime-session-id")
-            or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")  # Custom header (backward compatibility)
+            # Custom header (backward compatibility)
+            or headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
         )
         if session_id:
-            logger.info(f"✅ [DEBUG] Found session_id from header: {session_id[:30]}... (length: {len(session_id)})")
+            logger.info(
+                f"✅ [DEBUG] Found session_id from header: {session_id[:30]}... (length: {len(session_id)})")
         else:
-            logger.warning("⚠️  [DEBUG] Session header not found, session_id will be None (each invocation will be a new session)")
-        
+            logger.warning(
+                "⚠️  [DEBUG] Session header not found, session_id will be None (each invocation will be a new session)")
+
         parent_obs_id = payload.get('parent_obs_id')
 
         # ============================================================
@@ -1336,9 +1409,11 @@ async def handler(payload: Dict[str, Any], context):
             or ""
         )
         try:
-            token_oid, token_email, token_groups = _validate_jwt_and_extract_identity(auth_header)
+            token_oid, token_email, token_groups = _validate_jwt_and_extract_identity(
+                auth_header)
         except Exception as auth_err:
-            logger.error("JWT validation failed: %s", str(auth_err), exc_info=True)
+            logger.error("JWT validation failed: %s",
+                         str(auth_err), exc_info=True)
             yield {
                 "type": "final_response",
                 "query": None,
@@ -1399,18 +1474,20 @@ async def handler(payload: Dict[str, Any], context):
                 "error": f"Access Denied: {reason}",
             }
             return
-        
-        logger.info(f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}, session_id={session_id}")
-        
+
+        logger.info(
+            f"Request parsed: id={request_id}, question_id={question_id}, has_question={bool(question)}, trace_id={trace_id}, session_id={session_id}")
+
         # Prepare trace-level input (shows in Langfuse UI Input panel)
         trace_input = {
             "question_id": question_id,
-            "question": question[:200] if question else None,  # Truncate for display
+            # Truncate for display
+            "question": question[:200] if question else None,
             "request_id": request_id,
             "has_question": bool(question),
             "has_question_id": bool(question_id)
         }
-        
+
         # Stage 1: Router - Routing decision
         routing_decision = None
         if question_id:
@@ -1423,9 +1500,9 @@ async def handler(payload: Dict[str, Any], context):
                 routing_decision = "Non-FAQ path"
         else:
             routing_decision = "error"
-        
+
         yield _emit_pipeline_progress("router", "completed", message=f"Request routed to {routing_decision}")
-        
+
         # Stage 2: Guardrails - Request validation
         # Note: Guardrails validation is skipped, but we still validate basic request parameters for error handling
         if not question_id and not question:
@@ -1438,16 +1515,19 @@ async def handler(payload: Dict[str, Any], context):
                 "error": "Either question_id or question must be provided"
             }
             total_duration = time.time() - request_start
-            logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
-            logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
+            logger.error(
+                f"Request validation failed: id={request_id}, reason=missing_parameters")
+            logger.info(
+                f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
             yield result
             return
-        
+
         # Handle general greetings - return friendly response without triggering non-FAQ path
         if question and _is_general_greeting(question):
-            logger.info(f"General greeting detected: id={request_id}, question='{question}'")
+            logger.info(
+                f"General greeting detected: id={request_id}, question='{question}'")
             yield _emit_pipeline_progress("guardrails", "completed", message="General greeting detected - returning friendly response")
-            
+
             # Return friendly greeting response
             result = {
                 "type": "final_response",
@@ -1456,14 +1536,15 @@ async def handler(payload: Dict[str, Any], context):
                 "message": "Hello! I'm here to help you with data analytics questions. You can ask me about revenue, inquiries, vendors, publishers, or any other data insights. How can I assist you today?"
             }
             total_duration = time.time() - request_start
-            logger.info(f"Request completed: id={request_id}, path=greeting, duration={total_duration:.2f}s")
-            
+            logger.info(
+                f"Request completed: id={request_id}, path=greeting, duration={total_duration:.2f}s")
+
             # Note: Greeting responses occur before the Langfuse context manager is entered,
             # so we cannot update the trace here. Trace will be created when the context manager is entered for other paths.
-            
+
             yield result
             return
-        
+
         yield _emit_pipeline_progress("guardrails", "skipped", message="Guardrails validation skipped - not yet implemented")
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
@@ -1471,27 +1552,30 @@ async def handler(payload: Dict[str, Any], context):
             # FAQ Path - Pre-configured query execution flow
             # This path handles pre-validated SQL queries stored in DynamoDB
             # Flow: Supervisor → FAQ Lambda → DynamoDB (SQL template) → Redshift → Viz Agent → Response
-            logger.info(f"Routing decision: FAQ path selected for question_id={question_id}, id={request_id}")
-            
+            logger.info(
+                f"Routing decision: FAQ path selected for question_id={question_id}, id={request_id}")
+
             # Wrap execution in Langfuse observation context for distributed tracing
             # This creates "Request" root span and "Supervisor Agent" child span automatically
-            logger.info(f"🔍 [DEBUG] Creating Langfuse context - trace_id: {trace_id[:30] if trace_id else None}..., session_id: {session_id[:30] if session_id else None}..., user_id: {user_id[:30] if user_id else None}...")
+            logger.info(
+                f"🔍 [DEBUG] Creating Langfuse context - trace_id: {trace_id[:30] if trace_id else None}..., session_id: {session_id[:30] if session_id else None}..., user_id: {user_id[:30] if user_id else None}...")
             with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input, user_id=user_id) as obs:
-                
+
                 # Step 0: Parse request - capture input parsing with timing
                 parse_start = time.time()
                 _record_reasoning_step(
                     obs,
                     "parse_request",
                     span_type="event",
-                    inputs={"question_id": question_id, "request_id": request_id},
+                    inputs={"question_id": question_id,
+                            "request_id": request_id},
                     outputs={
-                        "path": "faq", 
+                        "path": "faq",
                         "validated": True,
                         "duration_seconds": time.time() - parse_start
                     }
                 )
-                
+
                 # Step 1: Agent thinking - routing decision with timing
                 routing_start = time.time()
                 _record_reasoning_step(
@@ -1501,26 +1585,27 @@ async def handler(payload: Dict[str, Any], context):
                     reason="Analyzing request and determining execution path",
                     inputs={"question_id": question_id},
                     outputs={
-                        "routing_decision": "FAQ path", 
+                        "routing_decision": "FAQ path",
                         "reason": "question_id provided",
                         "duration_seconds": time.time() - routing_start
                     }
                 )
-                
+
                 # Step 2: Execute FAQ path
                 with _child_span(obs, "execute_faq_path", span_type="chain") as faq_path_span:
-                    
+
                     # Stage 3: Metadata - Skipped for FAQ path (using pre-configured SQL)
                     yield _emit_pipeline_progress("metadata", "skipped", message="Metadata discovery skipped - using pre-configured SQL query")
-                    
+
                     # Stage 4: SQL - Start retrieving pre-configured SQL query
                     yield _emit_pipeline_progress("sql", "in_progress", message="Retrieving pre-configured SQL query from FAQ")
-                    
+
                     # Step 2a: Fetch FAQ data by invoking FAQ Lambda
                     # The Lambda retrieves SQL template from DynamoDB and executes on Redshift
                     faq_start = time.time()
-                    logger.info("[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
-                    
+                    logger.info(
+                        "[PERF] FAQ path - Invoking FAQ Lambda for question_id=%s, id=%s", question_id, request_id)
+
                     with _child_span(faq_path_span, "fetch_faq_data", span_type="tool", input={"question_id": question_id}) as faq_tool_span:
                         # Check if it's a saved query (requires user_id and activeRole)
                         if question_id and question_id.startswith("saved_"):
@@ -1538,7 +1623,7 @@ async def handler(payload: Dict[str, Any], context):
                             # Regular FAQ query
                             faq_result = fetch_faq_data(question_id)
                         faq_time = time.time() - faq_start
-                        
+
                         if faq_tool_span:
                             faq_tool_span.update(
                                 output={
@@ -1548,7 +1633,7 @@ async def handler(payload: Dict[str, Any], context):
                                     "duration_seconds": faq_time
                                 }
                             )
-                
+
                 # Check for errors in FAQ Lambda response
                 if "error" in faq_result:
                     # SQL stage error (failed to retrieve SQL)
@@ -1577,16 +1662,16 @@ async def handler(payload: Dict[str, Any], context):
                         "[PERF] FAQ Lambda complete - id=%s, rows=%d, query_length=%d, faq_lambda_time=%.3fs",
                         request_id, row_count, query_length, faq_time
                     )
-                    
+
                     # Stage 4: SQL - SQL query retrieved successfully (fast - DynamoDB fetch completed quickly)
                     yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="Pre-configured SQL query retrieved from FAQ")
-                    
+
                     # Stage 5: Execution - Execution happened during Lambda (slower - Redshift query execution)
                     yield _emit_pipeline_progress("execution", "in_progress", message="Executing query on Redshift")
-                    
+
                     # Execution already completed in Lambda, so we acknowledge completion
                     yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
-                    
+
                     # Step 2b: Generate visualization if we have data and visualization tool is available
                     # Visualization agent generates Recharts-compatible charts, KPIs, and insights
                     if results and visualization_agent_tool:
@@ -1594,13 +1679,15 @@ async def handler(payload: Dict[str, Any], context):
                         yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
                         try:
                             viz_start = time.time()
-                            logger.info("[PERF] FAQ path - Generating visualization - id=%s, rows=%d", request_id, row_count)
-                            
+                            logger.info(
+                                "[PERF] FAQ path - Generating visualization - id=%s, rows=%d", request_id, row_count)
+
                             # Call visualization agent tool with SQL query and results
                             # The viz agent analyzes the data and generates Recharts-compatible visualizations
                             # Metadata includes question_id and source path for context
-                            metadata = {"question_id": question_id, "source": "faq_path"}
-                            
+                            metadata = {"question_id": question_id,
+                                        "source": "faq_path"}
+
                             with _child_span(faq_path_span, "Visualization Agent", span_type="tool") as viz_tool_span:
                                 if viz_tool_span:
                                     viz_tool_span.update(
@@ -1610,7 +1697,7 @@ async def handler(payload: Dict[str, Any], context):
                                             "metadata": metadata
                                         }
                                     )
-                                
+
                                 # Pass parent span to tool so it can create child spans for flowchart
                                 viz_response_str = visualization_agent_tool(
                                     sql_query=sql_query,
@@ -1618,10 +1705,11 @@ async def handler(payload: Dict[str, Any], context):
                                     metadata=metadata,
                                     parent_span=viz_tool_span
                                 )
-                                
+
                                 viz_duration = time.time() - viz_start
-                                logger.info("[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
-                                
+                                logger.info(
+                                    "[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
+
                                 if viz_tool_span:
                                     viz_tool_span.update(
                                         output={
@@ -1630,46 +1718,55 @@ async def handler(payload: Dict[str, Any], context):
                                             "duration_seconds": viz_duration
                                         }
                                     )
-                            
+
                             # Validate visualization agent response before parsing
                             # Response must be a JSON string for parsing
                             if not viz_response_str or not isinstance(viz_response_str, str):
-                                logger.error(f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
-                                raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
-                            
+                                logger.error(
+                                    f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
+                                raise ValueError(
+                                    f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
+
                             # Parse visualization response JSON
                             # Also contains _agent_metrics field with Strands agent metrics
                             agent_metrics_collected = {}  # Collect metrics from all agents
                             try:
                                 viz_response = json.loads(viz_response_str)
-                                
+
                                 # Extract viz agent metrics if present
-                                viz_metrics = _extract_agent_metrics_from_response(viz_response)
+                                viz_metrics = _extract_agent_metrics_from_response(
+                                    viz_response)
                                 if viz_metrics:
                                     agent_metrics_collected["viz"] = viz_metrics
                                     # Remove from viz_response to keep it clean
                                     viz_response.pop("_agent_metrics", None)
-                                
+
                                 # Validate that viz_response is a dict
                                 if not isinstance(viz_response, dict):
-                                    logger.error(f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
-                                    raise ValueError(f"Expected dict, got {type(viz_response).__name__}")
-                                
+                                    logger.error(
+                                        f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
+                                    raise ValueError(
+                                        f"Expected dict, got {type(viz_response).__name__}")
+
                                 # Extract visualization object from response
                                 # The viz agent returns: {visualization: {...}} (minimal format)
                                 # Handle None case: if visualization key is missing or None, default to empty dict
-                                viz_obj = viz_response.get("visualization", {}) or {}
-                                
+                                viz_obj = viz_response.get(
+                                    "visualization", {}) or {}
+
                                 # Enrich visualization metadata with row counts (even for error responses)
                                 # Only add metadata if viz_obj is a dict (defensive check)
                                 if isinstance(viz_obj, dict):
-                                    viz_metadata = viz_obj.setdefault("metadata", {})
-                                    viz_metadata.setdefault("total_rows", row_count)
-                                    viz_metadata.setdefault("visualization_rows", len(results))
-                                
+                                    viz_metadata = viz_obj.setdefault(
+                                        "metadata", {})
+                                    viz_metadata.setdefault(
+                                        "total_rows", row_count)
+                                    viz_metadata.setdefault(
+                                        "visualization_rows", len(results))
+
                                 # Stage 6: Results - Visualization generation completed
                                 yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully")
-                                
+
                                 # Build final response
                                 # Client receives: {type, query, data, visualization}
                                 result = {
@@ -1682,13 +1779,15 @@ async def handler(payload: Dict[str, Any], context):
                                 if agent_metrics_collected:
                                     result["agent_metrics"] = agent_metrics_collected
                                     # Add combined/accumulated metrics
-                                    result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                                
+                                    result["agent_metrics_combined"] = _combine_agent_metrics(
+                                        agent_metrics_collected)
+
                                 # Update trace output with actual result
                                 _update_trace_output(obs, result, request_id)
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
-                                logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                logger.error(
+                                    f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
                                 # Results stage error - visualization parsing failed
                                 yield _emit_pipeline_progress("results", "error", error=f"Failed to parse visualization response: {str(e)}")
                                 # Fallback to basic response
@@ -1701,7 +1800,8 @@ async def handler(payload: Dict[str, Any], context):
                                 _update_trace_output(obs, result, request_id)
                                 yield result
                         except Exception as e:
-                            logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
+                            logger.error(
+                                f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
                             # Results stage error - visualization generation failed
                             yield _emit_pipeline_progress("results", "error", error=f"Visualization generation failed: {str(e)}")
                             # Fallback to basic response without visualization
@@ -1716,13 +1816,15 @@ async def handler(payload: Dict[str, Any], context):
                     else:
                         # No data or visualization tool not available - return basic response
                         if not results:
-                            logger.warning(f"No results returned from FAQ query: id={request_id}")
+                            logger.warning(
+                                f"No results returned from FAQ query: id={request_id}")
                         if not visualization_agent_tool:
-                            logger.warning(f"Visualization tool not available: id={request_id}")
-                        
+                            logger.warning(
+                                f"Visualization tool not available: id={request_id}")
+
                         # Stage 6: Results - Skipped (no data or tool unavailable)
                         yield _emit_pipeline_progress("results", "completed", message="Visualization skipped - no data or tool unavailable")
-                        
+
                         result = {
                             "type": "final_response",
                             "query": sql_query,
@@ -1731,7 +1833,7 @@ async def handler(payload: Dict[str, Any], context):
                         # Update trace output with actual result
                         _update_trace_output(obs, result, request_id)
                         yield result
-            
+
                 # Note: All result paths now yield immediately after building result
                 # This final section should only be reached if no result was yielded yet
                 # (which shouldn't happen in normal flow, but kept as safety net)
@@ -1742,37 +1844,39 @@ async def handler(payload: Dict[str, Any], context):
                     logger.info(
                         "[PERF] FAQ path complete - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
                         "viz_time=%.3fs, response_size=%d bytes",
-                        request_id, total_duration, faq_time, 
+                        request_id, total_duration, faq_time,
                         viz_duration if 'viz_duration' in locals() else 0, response_size
                     )
                     # Ensure result has type field if not already present
                     if "type" not in result:
                         result["type"] = "final_response"
                     yield result
-            
+
         elif question:
             # Non-FAQ Path - Natural language query with complete execution flow
             # This path implements the full agent orchestration: Metadata → QueryExec → Lambda → Viz
             # Flow: Supervisor → Metadata Agent → Grounding Payload → QueryExec Agent → Lambda → Redshift → Viz Agent → Response
-            logger.info(f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
-            
+            logger.info(
+                f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
+
             # Wrap execution in Langfuse observation context for distributed tracing
             with _langfuse_observation_context(trace_id, parent_obs_id, "Supervisor Agent", session_id=session_id, trace_input=trace_input, user_id=user_id) as obs:
-                
+
                 # Step 0: Parse request - capture input parsing with timing
                 parse_start = time.time()
                 _record_reasoning_step(
                     obs,
                     "parse_request",
                     span_type="event",
-                    inputs={"question": question[:100], "request_id": request_id},
+                    inputs={"question": question[:100],
+                            "request_id": request_id},
                     outputs={
-                        "path": "non-faq", 
+                        "path": "non-faq",
                         "validated": True,
                         "duration_seconds": time.time() - parse_start
                     }
                 )
-                
+
                 # Step 1: Agent thinking - routing decision with timing
                 routing_start = time.time()
                 _record_reasoning_step(
@@ -1782,151 +1886,213 @@ async def handler(payload: Dict[str, Any], context):
                     reason="Analyzing request and determining execution path",
                     inputs={"question": question[:100]},
                     outputs={
-                        "routing_decision": "Non-FAQ path", 
+                        "routing_decision": "Non-FAQ path",
                         "reason": "natural language question provided",
                         "duration_seconds": time.time() - routing_start
                     }
                 )
-                
+
                 try:
-                    # Step 2: Execute Non-FAQ path
+                    # Step 2: Execute Non-FAQ path via Supervisor Agent LLM
+                    # The Supervisor Agent LLM will orchestrate the specialized agents (metadata, queryexec, viz)
                     with _child_span(obs, "execute_non_faq_path", span_type="chain") as nonfaq_path_span:
-                        
-                        # Step 2a: Validate metadata agent tool availability
-                        # Metadata agent is required for non-FAQ path to convert NL question to grounding payload
-                        if not metadata_agent_tool:
-                            logger.error(f"Metadata agent tool not available: id={request_id}")
-                            # Metadata stage error - tool not available
-                            yield _emit_pipeline_progress("metadata", "error", error="Metadata agent tool not available")
+
+                        # Validate Supervisor Agent is available
+                        if not supervisor_agent:
+                            logger.error(
+                                f"Supervisor Agent not available: id={request_id}")
+                            yield _emit_pipeline_progress("supervisor", "error", error="Supervisor Agent not available")
                             result = {
                                 "type": "final_response",
                                 "query": None,
                                 "data": [],
-                                "grounding_payload": None,
-                                "error": "Metadata agent tool not available"
+                                "error": "Supervisor Agent not available"
                             }
                             total_duration = time.time() - request_start
-                            logger.info(f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
-                            # Update trace output with actual result
+                            logger.info(
+                                f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
                             _update_trace_output(obs, result, request_id)
                             yield result
                             return
-                        
-                        # Step 2b: Call metadata agent to convert natural language question to grounding payload
-                        # The metadata agent analyzes the question and discovers relevant tables/columns from schema
-                        # It loads metadata instructions from DynamoDB and combines with system prompt
-                        
-                        # Stage 3: Metadata - Start grounding payload generation
-                        yield _emit_pipeline_progress("metadata", "in_progress", message="Analyzing question and discovering schema")
-                        
-                        metadata_start = time.time()
-                        logger.info("[PERF] Non-FAQ path - Calling metadata agent - id=%s, question_length=%d", request_id, len(question))
-                        
-                        # Use active_role from header as instructions_type for role-based metadata instructions
-                        # This allows different prompts/metadata per role (e.g., "Personal Loans", "Credit")
-                        # The role value must match the instructions_type partition key in DynamoDB table
-                        instructions_type = active_role
-                        
-                        # Wrap metadata agent tool call with timing span and retry logic
-                        with _child_span(nonfaq_path_span, "Metadata Agent Tool", span_type="tool",
-                                         input={"question": question[:100], "instructions_type": instructions_type}) as metadata_tool_span:
-                            # Call metadata agent tool with retry logic and circuit breaker protection
+
+                        # Stage: Supervisor - Invoke Supervisor Agent LLM for orchestration
+                        yield _emit_pipeline_progress("supervisor", "in_progress", message="Supervisor Agent orchestrating specialized agents")
+
+                        supervisor_start = time.time()
+                        logger.info(
+                            "[PERF] Non-FAQ path - Invoking Supervisor Agent LLM - id=%s, question_length=%d", request_id, len(question))
+
+                        # Build context message for Supervisor Agent
+                        # Include role information for metadata agent tool
+                        context_message = question
+                        if active_role:
+                            context_message += f"\n\nUser role: {active_role}"
+
+                        # Wrap Supervisor Agent invocation with timing span
+                        with _child_span(nonfaq_path_span, "Supervisor Agent LLM", span_type="llm",
+                                         input={"question": question[:100], "role": active_role}) as supervisor_llm_span:
                             try:
-                                grounding_payload_json = _invoke_metadata_agent_with_retry(
-                                    question=question,
-                                    instructions_type=instructions_type,
-                                    parent_span=metadata_tool_span
-                                )
-                                
-                                # Calculate duration after tool call completes
-                                metadata_duration = time.time() - metadata_start
-                                
+                                # Invoke Supervisor Agent LLM - it will orchestrate tools (metadata, queryexec, viz)
+                                # The Supervisor Agent will decide which tools to call and in what order
+                                supervisor_response = supervisor_agent(
+                                    context_message)
+
+                                supervisor_duration = time.time() - supervisor_start
+
                                 # Update span with timing information
-                                if metadata_tool_span:
-                                    metadata_tool_span.update(
+                                if supervisor_llm_span:
+                                    supervisor_llm_span.update(
                                         output={
-                                            "payload_length": len(grounding_payload_json),
-                                            "duration_seconds": metadata_duration
+                                            "response_length": len(str(supervisor_response)) if supervisor_response else 0,
+                                            "duration_seconds": supervisor_duration
                                         }
                                     )
-                            except CircuitBreakerError as e:
-                                # Circuit breaker is open - metadata service temporarily unavailable
-                                metadata_duration = time.time() - metadata_start
-                                logger.error(f"Metadata agent circuit breaker is open: id={request_id}, error={str(e)}")
-                                yield _emit_pipeline_progress("metadata", "error", error="Metadata service is temporarily unavailable. Please try again later.")
+
+                                logger.info(
+                                    "[PERF] Supervisor Agent LLM complete - id=%s, duration=%.3fs",
+                                    request_id, supervisor_duration
+                                )
+
+                                # Parse Supervisor Agent response
+                                # The Supervisor Agent LLM orchestrates tools and returns a response
+                                # We need to extract the final structured response
+                                try:
+                                    # Extract response text from Supervisor Agent result
+                                    # Supervisor Agent returns AgentResult which contains the response
+                                    response_text = str(supervisor_response)
+
+                                    # Try to parse as JSON first (if Supervisor returns structured JSON)
+                                    try:
+                                        supervisor_result = json.loads(
+                                            response_text)
+                                    except json.JSONDecodeError:
+                                        # If not JSON, treat as text response and try to extract structured data
+                                        # The Supervisor Agent may return text that we need to parse
+                                        supervisor_result = {
+                                            "response": response_text}
+
+                                    # Extract final response structure from Supervisor Agent result
+                                    # Supervisor Agent should return: {query, data, visualization} or similar
+                                    # Check for common response formats
+                                    if isinstance(supervisor_result, dict):
+                                        # Check if Supervisor returned structured response
+                                        if "query" in supervisor_result or "data" in supervisor_result or "visualization" in supervisor_result:
+                                            # Supervisor returned structured response - use it directly
+                                            result = {
+                                                "type": "final_response",
+                                                "query": supervisor_result.get("query"),
+                                                "data": supervisor_result.get("data", []),
+                                                "visualization": supervisor_result.get("visualization", {})
+                                            }
+
+                                            # Stage: Supervisor - Completed successfully
+                                            yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent orchestration completed successfully")
+
+                                            # Extract agent metrics if present
+                                            agent_metrics_collected = {}
+                                            if "_agent_metrics" in supervisor_result:
+                                                agent_metrics_collected = supervisor_result.get(
+                                                    "_agent_metrics", {})
+                                                result["agent_metrics"] = agent_metrics_collected
+                                                if agent_metrics_collected:
+                                                    result["agent_metrics_combined"] = _combine_agent_metrics(
+                                                        agent_metrics_collected)
+
+                                            total_duration = time.time() - request_start
+                                            logger.info(
+                                                "[PERF] Non-FAQ path complete - id=%s, supervisor_time=%.3fs, total_time=%.3fs",
+                                                request_id, supervisor_duration, total_duration
+                                            )
+
+                                            _update_trace_output(
+                                                obs, result, request_id)
+                                            yield result
+                                            return
+                                        else:
+                                            # Supervisor returned text response - try to extract JSON from text
+                                            # Look for JSON blocks in the response
+                                            json_match = re.search(
+                                                r'\{[^{}]*"query"[^{}]*\}', response_text, re.DOTALL)
+                                            if json_match:
+                                                try:
+                                                    parsed_json = json.loads(
+                                                        json_match.group())
+                                                    result = {
+                                                        "type": "final_response",
+                                                        "query": parsed_json.get("query"),
+                                                        "data": parsed_json.get("data", []),
+                                                        "visualization": parsed_json.get("visualization", {})
+                                                    }
+                                                    yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent orchestration completed")
+                                                    _update_trace_output(
+                                                        obs, result, request_id)
+                                                    yield result
+                                                    return
+                                                except:
+                                                    pass
+
+                                    # If we can't parse structured response, return Supervisor's text response
+                                    # This handles cases where Supervisor returns conversational response
+                                    logger.warning(
+                                        f"Supervisor Agent returned unstructured response: id={request_id}, response_type={type(supervisor_response)}")
+                                    result = {
+                                        "type": "final_response",
+                                        "query": None,
+                                        "data": [],
+                                        "message": response_text[:500] if response_text else "Supervisor Agent completed but response format not recognized",
+                                        "raw_response": response_text[:1000] if response_text else None
+                                    }
+                                    yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent completed with text response")
+                                    _update_trace_output(
+                                        obs, result, request_id)
+                                    yield result
+                                    return
+
+                                except Exception as parse_error:
+                                    logger.error(
+                                        f"Failed to parse Supervisor Agent response: id={request_id}, error={str(parse_error)}", exc_info=True)
+                                    yield _emit_pipeline_progress("supervisor", "error", error=f"Failed to parse Supervisor response: {str(parse_error)}")
+                                    result = {
+                                        "type": "final_response",
+                                        "query": None,
+                                        "data": [],
+                                        "error": f"Failed to parse Supervisor Agent response: {str(parse_error)}"
+                                    }
+                                    _update_trace_output(
+                                        obs, result, request_id)
+                                    yield result
+                                    return
+
+                            except Exception as supervisor_error:
+                                # Supervisor Agent invocation failed
+                                supervisor_duration = time.time() - supervisor_start
+                                logger.error(
+                                    f"Supervisor Agent invocation failed: id={request_id}, error={str(supervisor_error)}", exc_info=True)
+                                yield _emit_pipeline_progress("supervisor", "error", error=f"Supervisor Agent failed: {str(supervisor_error)}")
                                 result = {
                                     "type": "final_response",
                                     "query": None,
                                     "data": [],
-                                    "grounding_payload": None,
-                                    "error": "Metadata service is temporarily unavailable. Please try again later."
+                                    "error": f"Supervisor Agent invocation failed: {str(supervisor_error)}"
                                 }
-                                # Update trace output with actual result
                                 _update_trace_output(obs, result, request_id)
                                 yield result
                                 return
-                        
-                        logger.info(
-                            "[PERF] Metadata agent complete - id=%s, duration=%.3fs, payload_length=%d",
-                            request_id, metadata_duration, len(grounding_payload_json)
-                        )
-                    
-                    # Parse grounding payload JSON response from metadata agent
-                    # Grounding payload structure: {tables, columns, joins, filters, group_by, aggregations, formulas, order_by, limit, having, question}
-                    # Also contains _agent_metrics field with Strands agent metrics
-                    agent_metrics_collected = {}  # Collect metrics from all agents
-                    try:
-                        grounding_payload = json.loads(grounding_payload_json)
-                        
-                        # Extract metadata agent metrics if present
-                        metadata_metrics = _extract_agent_metrics_from_response(grounding_payload)
-                        if metadata_metrics:
-                            agent_metrics_collected["metadata"] = metadata_metrics
-                            # Remove from grounding_payload to keep it clean
-                            grounding_payload.pop("_agent_metrics", None)
-                        
-                        # Check for errors in metadata agent response
-                        # Metadata agent may return error if instructions not found or parsing fails
-                        if "error" in grounding_payload:
-                            # Metadata stage error
-                            yield _emit_pipeline_progress("metadata", "error", error=grounding_payload.get("error", "Unknown error from metadata agent"))
-                            result = {
-                                "type": "final_response",
-                                "query": None,
-                                "data": [],
-                                "grounding_payload": grounding_payload,
-                                "error": grounding_payload.get("error", "Unknown error from metadata agent")
-                            }
-                            # Include collected metrics even in error case
-                            if agent_metrics_collected:
-                                result["agent_metrics"] = agent_metrics_collected
-                                # Add combined/accumulated metrics
-                                result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
-                            # Update trace output with actual result
-                            _update_trace_output(obs, result, request_id)
-                            yield result
-                        else:
-                            # Stage 3: Metadata - Grounding payload generated successfully
-                            tables_count = len(grounding_payload.get('tables', []))
-                            columns_count = len(grounding_payload.get('columns', []))
-                            yield _emit_pipeline_progress("metadata", "completed", message=f"Schema discovered: {tables_count} table(s), {columns_count} column(s)")
-                            
-                            # Grounding payload generated successfully - proceed to QueryExec agent
-                            logger.info(f"Grounding payload generated successfully: id={request_id}, tables={tables_count}, columns={columns_count}")
-                            
-                            # Step 2c: Call QueryExec agent with grounding payload for SQL generation and execution
-                            # QueryExec agent normalizes the grounding payload, generates SQL, validates, and executes
-                            if query_exec_agent_tool:
+
+                            # All Non-FAQ orchestration is now handled by Supervisor Agent LLM
+                            # The Supervisor Agent invokes specialized agents (metadata, queryexec, viz) as tools
+                            # and returns the final structured response
                                 # Stage 4: SQL - Start SQL generation
                                 yield _emit_pipeline_progress("sql", "in_progress", message="Generating SQL query from grounding payload")
-                                
+
                                 try:
                                     query_exec_start = time.time()
                                     logger.info(
                                         "[PERF] Non-FAQ path - Calling QueryExec agent - id=%s, grounding_tables=%d",
-                                        request_id, len(grounding_payload.get('tables', []))
+                                        request_id, len(
+                                            grounding_payload.get('tables', []))
                                     )
-                                    
+
                                     # Wrap QueryExec agent tool call with timing span
                                     with _child_span(nonfaq_path_span, "QueryExec Agent Tool", span_type="tool",
                                                      input={
@@ -1945,10 +2111,10 @@ async def handler(payload: Dict[str, Any], context):
                                             grounding=grounding_payload,  # Pass as dict - tool handles normalization internally
                                             parent_span=queryexec_tool_span
                                         )
-                                        
+
                                         # Calculate duration after tool call completes
                                         query_exec_duration = time.time() - query_exec_start
-                                        
+
                                         # Update span with timing information
                                         if queryexec_tool_span:
                                             queryexec_tool_span.update(
@@ -1957,45 +2123,53 @@ async def handler(payload: Dict[str, Any], context):
                                                     "duration_seconds": query_exec_duration
                                                 }
                                             )
-                                    
+
                                     logger.info(
                                         "[PERF] QueryExec agent complete - id=%s, duration=%.3fs, response_length=%d",
-                                        request_id, query_exec_duration, len(query_exec_result_json)
+                                        request_id, query_exec_duration, len(
+                                            query_exec_result_json)
                                     )
-                                    
+
                                     # Parse QueryExec agent response JSON
                                     # Response structure: {user_question, query, status, authorized, rows_returned, columns, data, visualization_data, ...}
                                     # Also contains _agent_metrics field with Strands agent metrics
                                     try:
-                                        query_exec_result = json.loads(query_exec_result_json)
-                                        
+                                        query_exec_result = json.loads(
+                                            query_exec_result_json)
+
                                         # Extract queryexec agent metrics if present
-                                        queryexec_metrics = _extract_agent_metrics_from_response(query_exec_result)
+                                        queryexec_metrics = _extract_agent_metrics_from_response(
+                                            query_exec_result)
                                         if queryexec_metrics:
                                             agent_metrics_collected["queryexec"] = queryexec_metrics
                                             # Remove from query_exec_result to keep it clean
-                                            query_exec_result.pop("_agent_metrics", None)
-                                        
+                                            query_exec_result.pop(
+                                                "_agent_metrics", None)
+
                                         # Check query execution status
                                         # Status can be: SUCCESS, UNAUTHORIZED, FAILED, ERROR
-                                        status = query_exec_result.get("status", "UNKNOWN")
-                                        
+                                        status = query_exec_result.get(
+                                            "status", "UNKNOWN")
+
                                         # Extract SQL query (may be None if generation failed)
-                                        sql_query = query_exec_result.get("query", "")
-                                        
+                                        sql_query = query_exec_result.get(
+                                            "query", "")
+
                                         if status != "SUCCESS":
                                             # Query execution failed or was unauthorized
                                             # Extract error message: prefer error field, fallback to authorization_message only for UNAUTHORIZED
                                             if status == "UNAUTHORIZED":
                                                 # For unauthorized queries, use authorization_message
-                                                error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query not authorized")
+                                                error_msg = query_exec_result.get("error") or query_exec_result.get(
+                                                    "authorization_message", "Query not authorized")
                                                 # SQL was generated but not authorized
                                                 if sql_query:
                                                     yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="SQL generated")
                                                 yield _emit_pipeline_progress("execution", "error", error=error_msg)
                                             else:
                                                 # For execution failures, use error field (should be present)
-                                                error_msg = query_exec_result.get("error") or query_exec_result.get("authorization_message", "Query execution failed")
+                                                error_msg = query_exec_result.get("error") or query_exec_result.get(
+                                                    "authorization_message", "Query execution failed")
                                                 # SQL may or may not have been generated
                                                 if sql_query:
                                                     yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="SQL generated")
@@ -2003,8 +2177,9 @@ async def handler(payload: Dict[str, Any], context):
                                                 else:
                                                     # SQL generation failed
                                                     yield _emit_pipeline_progress("sql", "error", error=error_msg)
-                                            
-                                            logger.error(f"QueryExec agent returned error: id={request_id}, status={status}, error={error_msg}")
+
+                                            logger.error(
+                                                f"QueryExec agent returned error: id={request_id}, status={status}, error={error_msg}")
                                             result = {
                                                 "type": "final_response",
                                                 "query": sql_query,
@@ -2018,48 +2193,56 @@ async def handler(payload: Dict[str, Any], context):
                                             if agent_metrics_collected:
                                                 result["agent_metrics"] = agent_metrics_collected
                                                 # Add combined/accumulated metrics
-                                                result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                                result["agent_metrics_combined"] = _combine_agent_metrics(
+                                                    agent_metrics_collected)
                                             # Update trace output with actual result
-                                            _update_trace_output(obs, result, request_id)
+                                            _update_trace_output(
+                                                obs, result, request_id)
                                             yield result
                                         else:
                                             # QueryExec succeeded - extract SQL query and results
-                                            sql_query = query_exec_result.get("query", "")
-                                            
+                                            sql_query = query_exec_result.get(
+                                                "query", "")
+
                                             # Stage 4: SQL - SQL generated successfully
                                             yield _emit_pipeline_progress("sql", "completed", query=sql_query, message="SQL query generated successfully")
-                                            
+
                                             # Extract complete data arrays for visualization and response
-                                            full_data = query_exec_result.get("data", [])
-                                            visualization_data = query_exec_result.get("visualization_data", full_data)
-                                            columns = query_exec_result.get("columns", [])
+                                            full_data = query_exec_result.get(
+                                                "data", [])
+                                            visualization_data = query_exec_result.get(
+                                                "visualization_data", full_data)
+                                            columns = query_exec_result.get(
+                                                "columns", [])
                                             row_count = len(full_data)
-                                            
+
                                             # Stage 5: Execution - Start execution acknowledgment (execution already happened in QueryExec)
                                             yield _emit_pipeline_progress("execution", "in_progress", message="Executing query on Redshift")
-                                            
+
                                             # Execution already completed in QueryExec agent, so we acknowledge completion
                                             yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
-                                            
+
                                             logger.info(
                                                 "[PERF] QueryExec succeeded - id=%s, rows=%d, query_length=%d, viz_data_rows=%d",
-                                                request_id, row_count, len(sql_query), len(visualization_data)
+                                                request_id, row_count, len(
+                                                    sql_query), len(visualization_data)
                                             )
-                                            
+
                                             # Step 2d: Call Viz agent with query results for visualization generation
                                             # Viz agent generates Recharts-compatible charts, KPIs, and insights
                                             # Only proceed if we have data and visualization tool is available
                                             if visualization_agent_tool and visualization_data:
                                                 # Stage 6: Results - Start visualization generation
                                                 yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
-                                                
+
                                                 try:
                                                     viz_start = time.time()
                                                     logger.info(
                                                         "[PERF] Non-FAQ path - Generating visualization - id=%s, viz_rows=%d, total_rows=%d",
-                                                        request_id, len(visualization_data), row_count
+                                                        request_id, len(
+                                                            visualization_data), row_count
                                                     )
-                                                    
+
                                                     with _child_span(nonfaq_path_span, "Visualization Agent", span_type="tool") as viz_tool_span:
                                                         if viz_tool_span:
                                                             viz_tool_span.update(
@@ -2069,23 +2252,24 @@ async def handler(payload: Dict[str, Any], context):
                                                                     "total_row_count": row_count
                                                                 }
                                                             )
-                                                    
+
                                                         # Call visualization agent with complete query results
                                                         # Pass parent span to tool so it can create child spans for flowchart
-                                                        metadata = {"source": "non_faq_path", "request_id": request_id}
+                                                        metadata = {
+                                                            "source": "non_faq_path", "request_id": request_id}
                                                         viz_response_str = visualization_agent_tool(
                                                             sql_query=sql_query,
                                                             results=visualization_data,  # Complete dataset
                                                             metadata=metadata,
                                                             parent_span=viz_tool_span
                                                         )
-                                                        
+
                                                         viz_duration = time.time() - viz_start
                                                         logger.info(
                                                             "[PERF] Visualization generated - id=%s, duration=%.3fs",
                                                             request_id, viz_duration
                                                         )
-                                                        
+
                                                         if viz_tool_span:
                                                             viz_tool_span.update(
                                                                 output={
@@ -2094,44 +2278,55 @@ async def handler(payload: Dict[str, Any], context):
                                                                     "duration_seconds": viz_duration
                                                                 }
                                                             )
-                                                    
+
                                                     # Validate visualization agent response before parsing
                                                     # Response must be a valid JSON string
                                                     if not viz_response_str or not isinstance(viz_response_str, str):
-                                                        logger.error(f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
-                                                        raise ValueError(f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
-                                                    
+                                                        logger.error(
+                                                            f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
+                                                        raise ValueError(
+                                                            f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
+
                                                     # Parse visualization response JSON
                                                     try:
-                                                        viz_response = json.loads(viz_response_str)
-                                                        
+                                                        viz_response = json.loads(
+                                                            viz_response_str)
+
                                                         # Extract viz agent metrics if present
-                                                        viz_metrics = _extract_agent_metrics_from_response(viz_response)
+                                                        viz_metrics = _extract_agent_metrics_from_response(
+                                                            viz_response)
                                                         if viz_metrics:
                                                             agent_metrics_collected["viz"] = viz_metrics
                                                             # Remove from viz_response to keep it clean
-                                                            viz_response.pop("_agent_metrics", None)
-                                                        
+                                                            viz_response.pop(
+                                                                "_agent_metrics", None)
+
                                                         # Validate that viz_response is a dict
                                                         if not isinstance(viz_response, dict):
-                                                            logger.error(f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
-                                                            raise ValueError(f"Expected dict, got {type(viz_response).__name__}")
-                                                        
+                                                            logger.error(
+                                                                f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
+                                                            raise ValueError(
+                                                                f"Expected dict, got {type(viz_response).__name__}")
+
                                                         # Extract visualization object from response
                                                         # Viz agent returns: {visualization: {...}} (minimal format)
                                                         # Handle None case: if visualization key is missing or None, default to empty dict
-                                                        viz_obj = viz_response.get("visualization", {}) or {}
-                                                        
+                                                        viz_obj = viz_response.get(
+                                                            "visualization", {}) or {}
+
                                                         # Enrich visualization metadata with row counts (even for error responses)
                                                         # Only add metadata if viz_obj is a dict (defensive check)
                                                         if isinstance(viz_obj, dict):
-                                                            viz_metadata = viz_obj.setdefault("metadata", {})
-                                                            viz_metadata.setdefault("total_rows", row_count)
-                                                            viz_metadata.setdefault("visualization_rows", len(visualization_data))
-                                                        
+                                                            viz_metadata = viz_obj.setdefault(
+                                                                "metadata", {})
+                                                            viz_metadata.setdefault(
+                                                                "total_rows", row_count)
+                                                            viz_metadata.setdefault(
+                                                                "visualization_rows", len(visualization_data))
+
                                                         # Stage 6: Results - Visualization generation completed
                                                         yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully")
-                                                        
+
                                                         # Build final response with complete data
                                                         result = {
                                                             "type": "final_response",
@@ -2143,13 +2338,16 @@ async def handler(payload: Dict[str, Any], context):
                                                         if agent_metrics_collected:
                                                             result["agent_metrics"] = agent_metrics_collected
                                                             # Add combined/accumulated metrics
-                                                            result["agent_metrics_combined"] = _combine_agent_metrics(agent_metrics_collected)
+                                                            result["agent_metrics_combined"] = _combine_agent_metrics(
+                                                                agent_metrics_collected)
                                                         # Update trace output with actual result
-                                                        _update_trace_output(obs, result, request_id)
+                                                        _update_trace_output(
+                                                            obs, result, request_id)
                                                         yield result
-                                                            
+
                                                     except (json.JSONDecodeError, ValueError, TypeError) as e:
-                                                        logger.error(f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                                        logger.error(
+                                                            f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
                                                         # Results stage error - visualization parsing failed
                                                         yield _emit_pipeline_progress("results", "error", error=f"Failed to parse visualization response: {str(e)}")
                                                         # Fallback to basic response without visualization
@@ -2159,11 +2357,13 @@ async def handler(payload: Dict[str, Any], context):
                                                             "data": full_data  # Use full data in fallback response
                                                         }
                                                         # Update trace output with actual result
-                                                        _update_trace_output(obs, result, request_id)
+                                                        _update_trace_output(
+                                                            obs, result, request_id)
                                                         yield result
-                                                        
+
                                                 except Exception as e:
-                                                    logger.error(f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
+                                                    logger.error(
+                                                        f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
                                                     # Results stage error - visualization generation failed
                                                     yield _emit_pipeline_progress("results", "error", error=f"Visualization generation failed: {str(e)}")
                                                     # Fallback to basic response without visualization
@@ -2173,18 +2373,21 @@ async def handler(payload: Dict[str, Any], context):
                                                         "data": full_data  # Use full data in fallback response
                                                     }
                                                     # Update trace output with actual result
-                                                    _update_trace_output(obs, result, request_id)
+                                                    _update_trace_output(
+                                                        obs, result, request_id)
                                                     yield result
                                             else:
                                                 # No data or visualization tool not available - return query results only
                                                 if not full_data:
-                                                    logger.warning(f"No results returned from query: id={request_id}")
+                                                    logger.warning(
+                                                        f"No results returned from query: id={request_id}")
                                                 if not visualization_agent_tool:
-                                                    logger.warning(f"Visualization tool not available: id={request_id}")
-                                                
+                                                    logger.warning(
+                                                        f"Visualization tool not available: id={request_id}")
+
                                                 # Stage 6: Results - Skipped (no data or tool unavailable)
                                                 yield _emit_pipeline_progress("results", "completed", message="Visualization skipped - no data or tool unavailable")
-                                                
+
                                                 result = {
                                                     "type": "final_response",
                                                     "query": sql_query,
@@ -2195,11 +2398,13 @@ async def handler(payload: Dict[str, Any], context):
                                                 if agent_metrics_collected:
                                                     result["agent_metrics"] = agent_metrics_collected
                                                 # Update trace output with actual result
-                                                _update_trace_output(obs, result, request_id)
+                                                _update_trace_output(
+                                                    obs, result, request_id)
                                                 yield result
-                                    
+
                                     except json.JSONDecodeError as e:
-                                        logger.error(f"Failed to parse QueryExec response JSON: id={request_id}, error={str(e)}")
+                                        logger.error(
+                                            f"Failed to parse QueryExec response JSON: id={request_id}, error={str(e)}")
                                         # SQL stage error - failed to parse QueryExec response
                                         yield _emit_pipeline_progress("sql", "error", error=f"Failed to parse QueryExec response: {str(e)}")
                                         result = {
@@ -2211,14 +2416,16 @@ async def handler(payload: Dict[str, Any], context):
                                             "raw_response": query_exec_result_json
                                         }
                                         # Update trace output with actual result
-                                        _update_trace_output(obs, result, request_id)
+                                        _update_trace_output(
+                                            obs, result, request_id)
                                         yield result
-                                
+
                                 except Exception as e:
                                     # QueryExec agent invocation failed (exception during tool call)
                                     # Fallback: return grounding payload only for backward compatibility
                                     # This matches Harsha's original behavior where only grounding payload was returned
-                                    logger.error(f"QueryExec agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
+                                    logger.error(
+                                        f"QueryExec agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
                                     # SQL stage error - QueryExec agent invocation failed
                                     yield _emit_pipeline_progress("sql", "error", error=f"QueryExec agent invocation failed: {str(e)}")
                                     result = {
@@ -2230,13 +2437,15 @@ async def handler(payload: Dict[str, Any], context):
                                         "error": f"QueryExec agent failed: {str(e)}"
                                     }
                                     # Update trace output with actual result
-                                    _update_trace_output(obs, result, request_id)
+                                    _update_trace_output(
+                                        obs, result, request_id)
                                     yield result
                             else:
                                 # QueryExec agent tool not available (not imported or failed to initialize)
                                 # Fallback: return grounding payload only (Harsha's original behavior)
                                 # This allows the system to work in degraded mode where only metadata grounding is available
-                                logger.warning(f"QueryExec agent tool not available: id={request_id}, returning grounding payload only")
+                                logger.warning(
+                                    f"QueryExec agent tool not available: id={request_id}, returning grounding payload only")
                                 # SQL stage - tool not available, skip SQL generation
                                 yield _emit_pipeline_progress("sql", "completed", message="QueryExec agent tool not available - returning grounding payload only")
                                 result = {
@@ -2249,40 +2458,7 @@ async def handler(payload: Dict[str, Any], context):
                                 # Update trace output with actual result
                                 _update_trace_output(obs, result, request_id)
                                 yield result
-                    
-                    except json.JSONDecodeError as e:
-                        logger.error(f"Failed to parse grounding payload JSON: id={request_id}, error={str(e)}")
-                        # Metadata stage error - failed to parse grounding payload JSON
-                        yield _emit_pipeline_progress("metadata", "error", error=f"Failed to parse grounding payload: {str(e)}")
-                        result = {
-                            "type": "final_response",
-                            "query": None,
-                            "data": [],
-                            "grounding_payload": None,
-                            "error": f"Failed to parse grounding payload: {str(e)}",
-                            "raw_payload": grounding_payload_json
-                        }
-                        # Update trace output with actual result
-                        _update_trace_output(obs, result, request_id)
-                        yield result
-                        return
-                        
-                except Exception as e:
-                    logger.error(f"Metadata agent invocation failed: id={request_id}, error={str(e)}", exc_info=True)
-                    # Metadata stage error - agent invocation failed
-                    yield _emit_pipeline_progress("metadata", "error", error=f"Metadata agent invocation failed: {str(e)}")
-                    result = {
-                        "type": "final_response",
-                        "query": None,
-                        "data": [],
-                        "grounding_payload": None,
-                        "error": f"Metadata agent failed: {str(e)}"
-                    }
-                    # Update trace output with actual result
-                    _update_trace_output(obs, result, request_id)
-                    yield result
-                    return
-                
+
                 # Note: All result paths now yield immediately after building result
                 # This final section should only be reached if no result was yielded yet
                 # (which shouldn't happen in normal flow, but kept as safety net)
@@ -2293,10 +2469,10 @@ async def handler(payload: Dict[str, Any], context):
                     logger.info(
                         "[PERF] Non-FAQ path complete - id=%s, total_time=%.3fs, "
                         "metadata_time=%.3fs, queryexec_time=%.3fs, viz_time=%.3fs",
-                        request_id, total_duration, metadata_duration, 
+                        request_id, total_duration, metadata_duration,
                         query_exec_duration if 'query_exec_duration' in locals() else 0, viz_time
                     )
-                    
+
                     # Ensure result has type field if not already present
                     if "type" not in result:
                         result["type"] = "final_response"
@@ -2306,39 +2482,42 @@ async def handler(payload: Dict[str, Any], context):
         # Note: Guardrails validation failure is already handled above with streaming events
         # This else block should not be reached if validation is done correctly above
         else:
-            logger.error(f"Request validation failed: id={request_id}, reason=missing_parameters")
+            logger.error(
+                f"Request validation failed: id={request_id}, reason=missing_parameters")
             result = {
                 "type": "final_response",
                 "query": None,
                 "data": [],
                 "error": "Either question_id or question must be provided"
             }
-            
+
             total_duration = time.time() - request_start
-            logger.info(f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
-            
+            logger.info(
+                f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
+
             # Note: Error case occurs before Langfuse context manager is entered,
             # so we cannot update the trace here. Trace will be created when the context manager is entered for valid paths.
-            
+
             yield result
-        
+
     except Exception as e:
         total_duration = time.time() - request_start
-        logger.error(f"Request failed: id={request_id}, duration={total_duration:.2f}s, error={str(e)}", exc_info=True)
-        
+        logger.error(
+            f"Request failed: id={request_id}, duration={total_duration:.2f}s, error={str(e)}", exc_info=True)
+
         # Emit error event for top-level exception
         yield _emit_pipeline_progress("execution", "error", error=f"Supervisor agent error: {str(e)}")
-        
+
         result = {
             "type": "final_response",
             "query": None,
             "data": [],
             "error": f"Supervisor agent error: {str(e)}"
         }
-        
+
         # Note: Exception case occurs before Langfuse context manager is entered or outside it,
         # so we cannot update the trace here. Trace updates happen inside the context manager for successful paths.
-        
+
         # Flush Langfuse traces before returning (critical for serverless/container environments)
         if langfuse_client:
             try:
@@ -2346,9 +2525,8 @@ async def handler(payload: Dict[str, Any], context):
                 logger.info("Langfuse traces flushed successfully")
             except Exception as flush_err:
                 logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
-        
-        yield result
 
+        yield result
 
 
 if __name__ == "__main__":
