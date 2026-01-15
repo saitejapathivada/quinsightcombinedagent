@@ -821,6 +821,14 @@ def handler(event, context):
         # Remove duplicates while preserving order
         model_arns = list(dict.fromkeys(model_arns))
         
+        # Add inference profile ARNs for Claude Sonnet 4 (global cross-region inference)
+        # Both global format and account-specific format for compatibility
+        inference_profile_arns = [
+            f"arn:aws:bedrock:{self.region}::inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
+            f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
+        ]
+        model_arns.extend(inference_profile_arns)
+        
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 sid="InvokeBedrockModels",

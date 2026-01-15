@@ -675,6 +675,35 @@ def handler(event, context):
         )
 
         # Grant permissions for AgentCore
+        # Build resources list with foundation-model ARNs and inference-profile ARNs
+        model_resources = (
+            get_model_arns(self.region)
+            if MODELS_IMPORTED
+            else [
+                # Fallback: Hardcoded model ARNs if shared config not available
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2407-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2402-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mixtral-8x7b-instruct-v0:1",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-7b-instruct-v0:2",
+                f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-70b-instruct-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-8b-instruct-v1:0",
+            ]
+        )
+        
+        # Add inference profile ARNs for Claude Sonnet 4 (global cross-region inference)
+        # Both global format and account-specific format for compatibility
+        inference_profile_arns = [
+            f"arn:aws:bedrock:{self.region}::inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
+            f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/global.anthropic.claude-sonnet-4-20250514-v1:0",
+        ]
+        
+        # Combine foundation-model and inference-profile ARNs
+        all_resources = list(model_resources) + inference_profile_arns
+        
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
                 sid="InvokeBedrockModels",
@@ -685,24 +714,7 @@ def handler(event, context):
                     "bedrock:ConverseStream",
                     "bedrock:Converse",
                 ],
-                # Model ARNs loaded from config file (shared/model_config.json)
-                resources=(
-                    get_model_arns(self.region)
-                    if MODELS_IMPORTED
-                    else [
-                        # Fallback: Hardcoded model ARNs if shared config not available
-                    f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
-                    f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
-                    f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2407-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2402-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mixtral-8x7b-instruct-v0:1",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-7b-instruct-v0:2",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-70b-instruct-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-8b-instruct-v1:0",
-                    ]
-                ),
+                resources=all_resources,
             )
         )
         
