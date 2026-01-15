@@ -887,6 +887,19 @@ def handler(event, context):
                     f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{non_global_claude_sonnet4_model_id}"
                 )
 
+        # Add regionless ARNs (for global/wildcard access patterns)
+        # AWS Bedrock may use regionless ARNs (arn:aws:bedrock:::) for global resources
+        # This is required to fix AccessDeniedException when AWS uses regionless ARN format
+        model_arns.append(
+            f"arn:aws:bedrock:::foundation-model/{non_global_claude_sonnet4_model_id}"
+        )
+        model_arns.append(
+            f"arn:aws:bedrock:::inference-profile/{global_claude_sonnet4_model_id}"
+        )
+        model_arns.append(
+            f"arn:aws:bedrock:::inference-profile/{non_global_claude_sonnet4_model_id}"
+        )
+
         # Remove duplicates again after adding global Claude Sonnet 4 ARNs
         model_arns = list(dict.fromkeys(model_arns))
 
