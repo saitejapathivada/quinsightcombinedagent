@@ -861,15 +861,30 @@ def handler(event, context):
         # Add inference profile ARNs for global Claude Sonnet 4 model
         # This model requires inference profile access (not direct foundation model access)
         global_claude_sonnet4_model_id = "global.anthropic.claude-sonnet-4-20250514-v1:0"
+        # Also handle the non-global version in case SDK strips the prefix
+        non_global_claude_sonnet4_model_id = "anthropic.claude-sonnet-4-20250514-v1:0"
+
         for region in regions_to_try:
-            # Global inference profile ARN format
+            # Global inference profile ARN format (for model ID with global. prefix)
             model_arns.append(
                 f"arn:aws:bedrock:{region}::inference-profile/{global_claude_sonnet4_model_id}"
+            )
+            # Inference profile ARN for non-global version (in case SDK strips global. prefix)
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::inference-profile/{non_global_claude_sonnet4_model_id}"
+            )
+            # Foundation model ARN for non-global version (in case SDK tries to use it as foundation model)
+            # Note: This may fail with "on-demand not supported" but we need IAM permission to try
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::foundation-model/{non_global_claude_sonnet4_model_id}"
             )
             # Account-specific inference profile (only for primary region to save space)
             if region == self.region:
                 model_arns.append(
                     f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{global_claude_sonnet4_model_id}"
+                )
+                model_arns.append(
+                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{non_global_claude_sonnet4_model_id}"
                 )
 
         # Remove duplicates again after adding global Claude Sonnet 4 ARNs
