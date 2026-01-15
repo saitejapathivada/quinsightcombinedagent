@@ -5,20 +5,25 @@
  */
 
 import { PublicClientApplication, AccountInfo, AuthenticationResult } from '@azure/msal-browser';
+import { loadConfig } from '../config/configLoader';
 
-// Azure AD Configuration from environment variables
-const AZURE_TENANT_ID = import.meta.env.VITE_AZURE_TENANT_ID;
-const AZURE_CLIENT_ID = import.meta.env.VITE_AZURE_CLIENT_ID;
+// Cached Azure config (loaded on initialization)
+let azureConfig: { tenantId: string; clientId: string; redirectUri?: string; authority?: string; apiScope?: string } | null = null;
 
 // For redirect URI: use window.location.origin for local development (localhost)
 // Only use env variable if it's explicitly set and not a placeholder
-const getRedirectUri = (): string => {
+const getRedirectUri = (configRedirectUri?: string): string => {
   const envRedirectUri = import.meta.env.VITE_AZURE_REDIRECT_URI;
   const currentOrigin = window.location.origin;
   
   // If running on localhost, always use current origin (works for any port)
   if (currentOrigin.includes('localhost') || currentOrigin.includes('127.0.0.1')) {
     return currentOrigin;
+  }
+  
+  // Use config value if provided
+  if (configRedirectUri && !configRedirectUri.includes('your-cloudfront-domain')) {
+    return configRedirectUri;
   }
   
   // For production, use env variable if set, otherwise use current origin
@@ -29,28 +34,14 @@ const getRedirectUri = (): string => {
   return currentOrigin;
 };
 
-const AZURE_REDIRECT_URI = getRedirectUri();
-
-// Log redirect URI for debugging
-console.log('Azure AD Redirect URI:', AZURE_REDIRECT_URI);
-console.log('Current origin:', window.location.origin);
-
-const AZURE_AUTHORITY = import.meta.env.VITE_AZURE_AUTHORITY || 
-  `https://login.microsoftonline.com/${AZURE_TENANT_ID}`;
-const AZURE_API_SCOPE = import.meta.env.VITE_AZURE_API_SCOPE || 
-  `api://${AZURE_CLIENT_ID}/Quinstreet.Read`;
-
-// MSAL Configuration
-const msalConfig = {
-  auth: {
-    clientId: AZURE_CLIENT_ID || '',
-    authority: AZURE_AUTHORITY,
-    redirectUri: AZURE_REDIRECT_URI,
-  },
-  cache: {
-    cacheLocation: 'sessionStorage', // This configures where your cache will be stored
-    storeAuthStateInCookie: false, // Set this to "true" if you are having issues on IE11 or Edge
-  },
+// Helper to get API scope (with fallback)
+const getApiScope = (): string => {
+  if (azureConfig?.apiScope) {
+    return azureConfig.apiScope;
+  }
+  // Fallback to env or default
+  const fallbackClientId = azureConfig?.clientId || import.meta.env.VITE_AZURE_CLIENT_ID || '';
+  return import.meta.env.VITE_AZURE_API_SCOPE || `api://${fallbackClientId}/Quinstreet.Read`;
 };
 
 // Create MSAL instance
@@ -75,9 +66,34 @@ export async function initializeMsal(): Promise<PublicClientApplication> {
   
   // Start initialization
   initializationPromise = (async () => {
-    if (!AZURE_CLIENT_ID || !AZURE_TENANT_ID) {
-      throw new Error('Azure AD configuration is missing. Please check your environment variables.');
+    // Load configuration (now synchronous)
+    const config = loadConfig();
+    azureConfig = config.azure;
+    
+    const tenantId = azureConfig.tenantId;
+    const clientId = azureConfig.clientId;
+    const authority = azureConfig.authority || `https://login.microsoftonline.com/${tenantId}`;
+    const redirectUri = getRedirectUri(azureConfig.redirectUri);
+    
+    if (!clientId || !tenantId) {
+      throw new Error('Azure AD configuration is missing. Please set VITE_AZURE_TENANT_ID and VITE_AZURE_CLIENT_ID environment variables.');
     }
+    
+    // Log redirect URI for debugging
+    console.log('Azure AD Redirect URI:', redirectUri);
+    console.log('Current origin:', window.location.origin);
+    
+    const msalConfig = {
+      auth: {
+        clientId: clientId,
+        authority: authority,
+        redirectUri: redirectUri,
+      },
+      cache: {
+        cacheLocation: 'sessionStorage',
+        storeAuthStateInCookie: false,
+      },
+    };
     
     msalInstance = new PublicClientApplication(msalConfig);
     await msalInstance.initialize();
@@ -103,9 +119,10 @@ export function getMsalInstance(): PublicClientApplication {
  */
 export async function login(): Promise<void> {
   const msal = getMsalInstance();
+  const apiScope = getApiScope();
   
   const loginRequest = {
-    scopes: ['openid', 'profile', 'email', AZURE_API_SCOPE],
+    scopes: ['openid', 'profile', 'email', apiScope],
     prompt: 'select_account', // Force account selection
   };
 
@@ -166,13 +183,14 @@ export function isAuthenticated(): boolean {
 export async function getAccessToken(): Promise<string | null> {
   const msal = getMsalInstance();
   const account = getAccount();
+  const apiScope = getApiScope();
 
   if (!account) {
     return null;
   }
 
   const tokenRequest = {
-    scopes: ['openid', 'profile', 'email', AZURE_API_SCOPE],
+    scopes: ['openid', 'profile', 'email', apiScope],
     account: account,
   };
 
@@ -259,32 +277,6 @@ export function getUserGroups(): string[] {
     [];
 
   return Array.isArray(groups) ? groups : [];
-}
-
-/**
- * Check if user has access to Personal Loans role
- */
-export function hasPersonalLoansAccess(): boolean {
-  const PERSONAL_LOANS_GROUP = import.meta.env.VITE_AZURE_GROUP_PERSONAL_LOANS;
-  if (!PERSONAL_LOANS_GROUP) {
-    return true; // If group not configured, allow access
-  }
-
-  const userGroups = getUserGroups();
-  return userGroups.includes(PERSONAL_LOANS_GROUP);
-}
-
-/**
- * Check if user has access to Credit role
- */
-export function hasCreditAccess(): boolean {
-  const CREDIT_GROUP = import.meta.env.VITE_AZURE_GROUP_CREDIT;
-  if (!CREDIT_GROUP) {
-    return false; // If group not configured, deny access
-  }
-
-  const userGroups = getUserGroups();
-  return userGroups.includes(CREDIT_GROUP);
 }
 
 /**

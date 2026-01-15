@@ -2,35 +2,26 @@
  * Application Roles Configuration
  * 
  * Defines the roles available in the application and maps them to Azure AD groups
+ * Roles are loaded from environment variables (see configLoader.ts)
  */
 
-export interface ApplicationRole {
-  id: string;           // Unique role ID (e.g., 'personal_loans', 'credit')
-  name: string;         // Display name (e.g., 'Personal Loans', 'Credit')
-  description: string;  // Role description
-  azureGroupId?: string; // Azure AD group ID/name (from env var)
-  icon?: string;        // Optional icon name
-}
+import { type RoleConfig, getConfig } from './configLoader';
+
+// Re-export RoleConfig as ApplicationRole for backward compatibility
+export type ApplicationRole = RoleConfig;
 
 /**
- * All available application roles
- * Add new roles here as needed
+ * Get all available application roles from configuration
  */
-export const APPLICATION_ROLES: ApplicationRole[] = [
-  {
-    id: 'personal_loans',
-    name: 'Personal Loans',
-    description: 'Access to personal loans data and analytics',
-    azureGroupId: import.meta.env.VITE_AZURE_GROUP_PERSONAL_LOANS,
-  },
-  {
-    id: 'credit',
-    name: 'Credit',
-    description: 'Access to credit data and analytics',
-    azureGroupId: import.meta.env.VITE_AZURE_GROUP_CREDIT,
-  },
-  // Add more roles as needed
-];
+export function getApplicationRoles(): ApplicationRole[] {
+  try {
+    const config = getConfig();
+    return config.roles;
+  } catch (error) {
+    console.error('Error getting application roles:', error);
+    return [];
+  }
+}
 
 /**
  * Get roles that user has access to based on their Azure AD groups
@@ -39,13 +30,15 @@ export const APPLICATION_ROLES: ApplicationRole[] = [
  * @returns Array of ApplicationRole that the user has access to
  */
 export function getAvailableRoles(userGroups: string[]): ApplicationRole[] {
+  const roles = getApplicationRoles();
+  
   // If no groups configured, return all roles (for development/testing)
-  if (APPLICATION_ROLES.every(role => !role.azureGroupId)) {
+  if (roles.every(role => !role.azureGroupId)) {
     console.warn('No Azure AD groups configured for roles. Returning all roles for testing.');
-    return APPLICATION_ROLES;
+    return roles;
   }
 
-  return APPLICATION_ROLES.filter(role => {
+  return roles.filter(role => {
     // If role has no Azure group configured, don't include it
     if (!role.azureGroupId) {
       return false;
@@ -59,7 +52,8 @@ export function getAvailableRoles(userGroups: string[]): ApplicationRole[] {
  * Get role by ID
  */
 export function getRoleById(roleId: string): ApplicationRole | undefined {
-  return APPLICATION_ROLES.find(role => role.id === roleId);
+  const roles = getApplicationRoles();
+  return roles.find(role => role.id === roleId);
 }
 
 /**
