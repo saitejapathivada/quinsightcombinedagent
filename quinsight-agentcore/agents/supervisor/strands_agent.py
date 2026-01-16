@@ -2511,6 +2511,7 @@ async def handler(payload: Dict[str, Any], context):
                                 extracted_data = []
                                 extracted_viz = {}
                                 stream_completed_successfully = False  # Track if stream completed with end_turn
+                                text_received_from_deltas = False  # Track if we received text from deltas (to avoid double accumulation from final_message)
 
                                 # Text batching buffer for reducing event count
                                 text_batch_buffer = ""
@@ -2564,8 +2565,9 @@ async def handler(payload: Dict[str, Any], context):
                                                 request_id, stop_reason, chunk_count
                                             )
 
-                                            # Extract text from final message
-                                            if final_message:
+                                            # Extract text from final message ONLY if we haven't received it from deltas
+                                            # This prevents double accumulation (text from deltas + text from final_message)
+                                            if final_message and not text_received_from_deltas:
                                                 if isinstance(final_message, dict):
                                                     content = final_message.get(
                                                         "content", [])
@@ -2619,8 +2621,42 @@ async def handler(payload: Dict[str, Any], context):
                                             delta_text = event.delta.get("text", "") if isinstance(
                                                 event.delta, dict) else ""
                                             if delta_text:
-                                                accumulated_text += delta_text
-                                                text_batch_buffer += delta_text
+                                                # The Strands SDK sometimes sends duplicate deltas
+                                                # Deduplicate: Remove duplicate word sequences within the delta
+                                                # Example: "WelcomeWelcome! I'm your Quinstreet!" -> "Welcome! I'm your Quinstreet!"
+                                                words = delta_text.split()
+                                                if len(words) > 1:
+                                                    # Look for duplicate consecutive words/phrases
+                                                    deduplicated_words = []
+                                                    i = 0
+                                                    while i < len(words):
+                                                        word = words[i]
+                                                        deduplicated_words.append(word)
+                                                        
+                                                        # Check for immediate duplicate of word or phrase (2-4 words)
+                                                        # This handles cases like "WelcomeWelcome!" or "I'm yourI'm your"
+                                                        found_duplicate = False
+                                                        for phrase_len in range(1, min(5, len(words) - i)):
+                                                            current_phrase = ' '.join(words[i:i+phrase_len])
+                                                            # Check if next phrase matches current phrase
+                                                            if i + phrase_len * 2 <= len(words):
+                                                                next_phrase = ' '.join(words[i+phrase_len:i+phrase_len*2])
+                                                                if current_phrase == next_phrase and len(current_phrase) > 3:
+                                                                    # Found duplicate phrase - skip it
+                                                                    i += phrase_len  # Skip the duplicate
+                                                                    found_duplicate = True
+                                                                    break
+                                                        
+                                                        if not found_duplicate:
+                                                            i += 1
+                                                    
+                                                    deduplicated_delta = ' '.join(deduplicated_words)
+                                                else:
+                                                    deduplicated_delta = delta_text
+                                                
+                                                accumulated_text += deduplicated_delta
+                                                text_batch_buffer += deduplicated_delta
+                                                text_received_from_deltas = True  # Mark that we received text from deltas
 
                                                 logger.debug(
                                                     "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
@@ -2736,8 +2772,13 @@ async def handler(payload: Dict[str, Any], context):
                                                 delta_text = converted_event.get(
                                                     "data", {}).get("delta", "")
                                                 if delta_text:
-                                                    accumulated_text += delta_text
-                                                    text_batch_buffer += delta_text
+                                                    # Only accumulate if we haven't already accumulated this delta from TextStreamEvent
+                                                    # TextStreamEvent and converted event might represent the same delta
+                                                    if not text_received_from_deltas or not isinstance(event, TextStreamEvent):
+                                                        accumulated_text += delta_text
+                                                        text_batch_buffer += delta_text
+                                                        if delta_text:
+                                                            text_received_from_deltas = True
 
                                                     # Check if we should flush the batch (same logic as TextStreamEvent)
                                                     current_time = time.time()
@@ -2777,7 +2818,8 @@ async def handler(payload: Dict[str, Any], context):
                                                     # Don't yield the individual converted event - we're batching
                                             else:
                                                 # Check if this is a message event (for text extraction)
-                                                if "message" in event:
+                                                # Only extract if we haven't received text from deltas (avoid double accumulation)
+                                                if "message" in event and not text_received_from_deltas:
                                                     message_data = event["message"]
                                                     if isinstance(message_data, dict) and "content" in message_data:
                                                         # Extract text from message content
@@ -2786,6 +2828,7 @@ async def handler(payload: Dict[str, Any], context):
                                                                 text_content = content_block["text"]
                                                                 if text_content:
                                                                     accumulated_text += text_content
+                                                                    text_received_from_deltas = True
 
                                                 # Yield converted event (if not filtered and not a text delta)
                                                 if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
@@ -2831,13 +2874,16 @@ async def handler(payload: Dict[str, Any], context):
                                                 content = getattr(
                                                     final_message, 'content', [])
 
-                                            if content:
+                                            # Only extract text from final_message if we haven't received it from deltas
+                                            # This prevents double accumulation (text from deltas + text from ModelStopReason final_message)
+                                            if content and not text_received_from_deltas:
                                                 for content_block in content:
                                                     if isinstance(content_block, dict):
                                                         if "text" in content_block:
                                                             text_content = content_block["text"]
                                                             if text_content:
                                                                 accumulated_text += text_content
+                                                                text_received_from_deltas = True
                                                         elif "toolUse" in content_block:
                                                             tool_calls.append(
                                                                 content_block["toolUse"])
@@ -3415,15 +3461,39 @@ async def handler(payload: Dict[str, Any], context):
                                 # Try: 1) accumulated_text from streaming, 2) final_message.content, 3) tool results
                                 try:
                                     # Primary source: accumulated_text from streaming
+                                    # Deduplicate text before using it (remove duplicate substrings)
                                     response_text = accumulated_text.strip()
-
-                                    # Fallback 1: If empty, try extracting from final_message
-                                    if not response_text and final_message and final_message.content:
-                                        for content_block in final_message.content:
-                                            if "text" in content_block:
-                                                text_content = content_block["text"]
-                                                if text_content:
-                                                    response_text += text_content
+                                    
+                                    # Deduplicate text: Remove duplicate sentences/phrases
+                                    if response_text:
+                                        # Split by newlines and sentences, remove duplicates
+                                        lines = response_text.split('\n')
+                                        seen_lines = set()
+                                        deduplicated_lines = []
+                                        for line in lines:
+                                            line_stripped = line.strip()
+                                            line_lower = line_stripped.lower()
+                                            # Only add if we haven't seen this line before (case-insensitive)
+                                            if line_stripped and line_lower not in seen_lines:
+                                                seen_lines.add(line_lower)
+                                                deduplicated_lines.append(line_stripped)
+                                        
+                                        # If deduplication removed content, use original (might have intentional repetition)
+                                        # Otherwise use deduplicated version
+                                        if len(deduplicated_lines) > 0:
+                                            deduplicated_text = '\n'.join(deduplicated_lines)
+                                            # Only use deduplicated if it's significantly shorter (indicates duplicates)
+                                            if len(deduplicated_text) < len(response_text) * 0.7:
+                                                response_text = deduplicated_text
+                                    
+                                    # Fallback 1: If empty, try extracting from final_message (only if we didn't get deltas)
+                                    if not response_text and final_message and not text_received_from_deltas:
+                                        if hasattr(final_message, 'content'):
+                                            for content_block in final_message.content:
+                                                if "text" in content_block:
+                                                    text_content = content_block["text"]
+                                                    if text_content:
+                                                        response_text += text_content
                                         response_text = response_text.strip()
 
                                     # Fallback 2: If still empty, use tool results or conversational response
