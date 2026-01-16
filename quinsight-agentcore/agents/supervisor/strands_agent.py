@@ -2285,40 +2285,40 @@ async def handler(payload: Dict[str, Any], context):
                                                             # Parse tool result to extract structured data
                                                             tool_result = content_block["toolResult"]
                                                             try:
-                                                            # Tool result may be a string (JSON) or dict
-                                                            if isinstance(tool_result, str):
-                                                                tool_result_data = json.loads(
-                                                                    tool_result)
-                                                            else:
-                                                                tool_result_data = tool_result
+                                                                # Tool result may be a string (JSON) or dict
+                                                                if isinstance(tool_result, str):
+                                                                    tool_result_data = json.loads(
+                                                                        tool_result)
+                                                                else:
+                                                                    tool_result_data = tool_result
 
-                                                            # Extract query, data, visualization from tool results
-                                                            if "query" in tool_result_data:
-                                                                extracted_query = tool_result_data.get(
-                                                                    "query")
-                                                            if "data" in tool_result_data:
-                                                                extracted_data = tool_result_data.get(
-                                                                    "data", [])
-                                                            if "visualization" in tool_result_data:
-                                                                extracted_viz = tool_result_data.get(
-                                                                    "visualization", {})
+                                                                # Extract query, data, visualization from tool results
+                                                                if "query" in tool_result_data:
+                                                                    extracted_query = tool_result_data.get(
+                                                                        "query")
+                                                                if "data" in tool_result_data:
+                                                                    extracted_data = tool_result_data.get(
+                                                                        "data", [])
+                                                                if "visualization" in tool_result_data:
+                                                                    extracted_viz = tool_result_data.get(
+                                                                        "visualization", {})
 
-                                                            # Emit completion events for tools based on tool result content
-                                                            if extracted_query:
-                                                                yield _emit_pipeline_progress("sql", "completed", query=extracted_query, message="SQL query generated")
-                                                            if extracted_data:
-                                                                yield _emit_pipeline_progress("execution", "completed", rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
-                                                            if extracted_viz:
-                                                                yield _emit_pipeline_progress("results", "completed", message="Visualization generated")
+                                                                # Emit completion events for tools based on tool result content
+                                                                if extracted_query:
+                                                                    yield _emit_pipeline_progress("sql", "completed", query=extracted_query, message="SQL query generated")
+                                                                if extracted_data:
+                                                                    yield _emit_pipeline_progress("execution", "completed", rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
+                                                                if extracted_viz:
+                                                                    yield _emit_pipeline_progress("results", "completed", message="Visualization generated")
 
-                                                            logger.debug(
-                                                                "[STREAM] Tool result parsed - id=%s, has_query=%s, has_data=%s, has_viz=%s",
-                                                                request_id, extracted_query is not None, len(
-                                                                    extracted_data) > 0, len(extracted_viz) > 0
-                                                            )
-                                                        except Exception as parse_error:
-                                                            logger.warning(
-                                                                f"Failed to parse tool result: id={request_id}, error={parse_error}")
+                                                                logger.debug(
+                                                                    "[STREAM] Tool result parsed - id=%s, has_query=%s, has_data=%s, has_viz=%s",
+                                                                    request_id, extracted_query is not None, len(
+                                                                        extracted_data) > 0, len(extracted_viz) > 0
+                                                                )
+                                                            except Exception as parse_error:
+                                                                logger.warning(
+                                                                    f"Failed to parse tool result: id={request_id}, error={parse_error}")
 
                                             # Handle all stop reasons
                                             if stop_reason == "tool_use" and tool_calls:
