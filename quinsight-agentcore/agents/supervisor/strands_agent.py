@@ -87,6 +87,7 @@ import boto3
 import os
 import logging
 import time
+import asyncio
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
 # Import retry utilities for Lambda invocations
@@ -2519,9 +2520,10 @@ async def handler(payload: Dict[str, Any], context):
 
                                 # Process streaming events
                                 tool_request_sequence = 0
-                                async for event in stream:
-                                    try:
-                                        chunk_count += 1
+                                try:
+                                    async for event in stream:
+                                        try:
+                                            chunk_count += 1
 
                                         # Convert event to JSON-serializable format with industry-standard structure
                                         converted_event = _convert_event_to_json(
@@ -3119,6 +3121,102 @@ async def handler(payload: Dict[str, Any], context):
                                             if converted_event:
                                                 yield converted_event
 
+                                    except (GeneratorExit, asyncio.CancelledError) as cancel_error:
+                                        # Client disconnected - stop processing this request
+                                        cancellation_duration = int(
+                                            (time.time() - request_start) * 1000)
+                                        logger.info(
+                                            f"Request cancelled by user: id={request_id}, "
+                                            f"error={type(cancel_error).__name__}, chunks_processed={chunk_count}, "
+                                            f"duration={cancellation_duration}ms, session_id={session_id or request_id}"
+                                        )
+
+                                        # Flush any remaining text batch before stopping
+                                        if text_batch_buffer:
+                                            try:
+                                                yield {
+                                                    "event_type": "supervisor_text_delta",
+                                                    "source": "supervisor_agent",
+                                                    "timestamp": int(time.time() * 1000),
+                                                    "data": {
+                                                        "delta": text_batch_buffer,
+                                                        "content_block_index": 0,
+                                                        "accumulated_length": len(accumulated_text),
+                                                        "batched": True,
+                                                        "batch_size": len(text_batch_buffer)
+                                                    },
+                                                    "metadata": {
+                                                        "request_id": request_id,
+                                                        "session_id": session_id or request_id
+                                                    }
+                                                }
+                                                text_batch_buffer = ""
+                                            except:
+                                                # Client already disconnected, ignore
+                                                pass
+
+                                        # Emit cancellation event (if client still connected)
+                                        try:
+                                            yield {
+                                                "event_type": "generation_cancelled",
+                                                "source": "orchestrator",
+                                                "timestamp": int(time.time() * 1000),
+                                                "data": {
+                                                    "message": "Generation stopped by user",
+                                                    "request_id": request_id
+                                                },
+                                                "metadata": {
+                                                    "request_id": request_id,
+                                                    "session_id": session_id or request_id,
+                                                    "status": "cancelled",
+                                                    "chunks_processed": chunk_count,
+                                                    "duration_ms": cancellation_duration
+                                                }
+                                            }
+                                        except:
+                                            # Client already disconnected, ignore
+                                            pass
+
+                                        # Break the loop - stops consuming more events
+                                        # This is the KEY action that stops generation
+                                        # Session remains alive - conversation history preserved
+                                        break
+
+                                    except BrokenPipeError as pipe_error:
+                                        # Connection broken (alternative cancellation signal)
+                                        cancellation_duration = int(
+                                            (time.time() - request_start) * 1000)
+                                        logger.info(
+                                            f"Connection broken: id={request_id}, "
+                                            f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
+                                        )
+
+                                        # Flush any remaining text batch
+                                        if text_batch_buffer:
+                                            try:
+                                                yield {
+                                                    "event_type": "supervisor_text_delta",
+                                                    "source": "supervisor_agent",
+                                                    "timestamp": int(time.time() * 1000),
+                                                    "data": {
+                                                        "delta": text_batch_buffer,
+                                                        "content_block_index": 0,
+                                                        "accumulated_length": len(accumulated_text),
+                                                        "batched": True,
+                                                        "batch_size": len(text_batch_buffer)
+                                                    },
+                                                    "metadata": {
+                                                        "request_id": request_id,
+                                                        "session_id": session_id or request_id
+                                                    }
+                                                }
+                                                text_batch_buffer = ""
+                                            except:
+                                                pass
+
+                                        # Break the loop
+                                        break
+
                                     except Exception as event_error:
                                         logger.error(
                                             f"Error processing streaming event: id={request_id}, error={event_error}",
@@ -3126,6 +3224,98 @@ async def handler(payload: Dict[str, Any], context):
                                         )
                                         # Continue processing other events
                                         continue
+
+                                except (GeneratorExit, asyncio.CancelledError) as stream_cancel_error:
+                                    # Stream-level cancellation (caught at async for level)
+                                    cancellation_duration = int(
+                                        (time.time() - request_start) * 1000)
+                                    logger.info(
+                                        f"Stream cancelled at loop level: id={request_id}, "
+                                        f"error={type(stream_cancel_error).__name__}, "
+                                        f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
+                                    )
+
+                                    # Flush any remaining text batch
+                                    if text_batch_buffer:
+                                        try:
+                                            yield {
+                                                "event_type": "supervisor_text_delta",
+                                                "source": "supervisor_agent",
+                                                "timestamp": int(time.time() * 1000),
+                                                "data": {
+                                                    "delta": text_batch_buffer,
+                                                    "content_block_index": 0,
+                                                    "accumulated_length": len(accumulated_text),
+                                                    "batched": True,
+                                                    "batch_size": len(text_batch_buffer)
+                                                },
+                                                "metadata": {
+                                                    "request_id": request_id,
+                                                    "session_id": session_id or request_id
+                                                }
+                                            }
+                                            text_batch_buffer = ""
+                                        except:
+                                            pass
+
+                                    # Emit cancellation event
+                                    try:
+                                        yield {
+                                            "event_type": "generation_cancelled",
+                                            "source": "orchestrator",
+                                            "timestamp": int(time.time() * 1000),
+                                            "data": {
+                                                "message": "Generation stopped by user",
+                                                "request_id": request_id
+                                            },
+                                            "metadata": {
+                                                "request_id": request_id,
+                                                "session_id": session_id or request_id,
+                                                "status": "cancelled",
+                                                "chunks_processed": chunk_count,
+                                                "duration_ms": cancellation_duration
+                                            }
+                                        }
+                                    except:
+                                        pass
+
+                                    # Session remains alive - conversation history preserved
+                                    # Exit the streaming section gracefully
+                                    # Next request with same session_id will continue conversation
+
+                                except BrokenPipeError as stream_pipe_error:
+                                    # Connection broken at stream level
+                                    cancellation_duration = int(
+                                        (time.time() - request_start) * 1000)
+                                    logger.info(
+                                        f"Connection broken at stream level: id={request_id}, "
+                                        f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
+                                    )
+
+                                    # Flush any remaining text batch
+                                    if text_batch_buffer:
+                                        try:
+                                            yield {
+                                                "event_type": "supervisor_text_delta",
+                                                "source": "supervisor_agent",
+                                                "timestamp": int(time.time() * 1000),
+                                                "data": {
+                                                    "delta": text_batch_buffer,
+                                                    "content_block_index": 0,
+                                                    "accumulated_length": len(accumulated_text),
+                                                    "batched": True,
+                                                    "batch_size": len(text_batch_buffer)
+                                                },
+                                                "metadata": {
+                                                    "request_id": request_id,
+                                                    "session_id": session_id or request_id
+                                                }
+                                            }
+                                            text_batch_buffer = ""
+                                        except:
+                                            pass
+
+                                    # Session remains alive
 
                                 # Flush any remaining text batch buffer before checking final_message
                                 if text_batch_buffer:
@@ -3540,6 +3730,43 @@ async def handler(payload: Dict[str, Any], context):
             # so we cannot update the trace here. Trace will be created when the context manager is entered for valid paths.
 
             yield result
+
+    except (GeneratorExit, asyncio.CancelledError, BrokenPipeError) as cancel_error:
+        # Request-level cancellation (client disconnected before or after stream processing)
+        cancellation_duration = int(
+            (time.time() - request_start) * 1000) if 'request_start' in locals() else 0
+        logger.info(
+            f"Request cancelled at handler level: id={request_id}, "
+            f"error={type(cancel_error).__name__}, duration={cancellation_duration}ms"
+        )
+
+        # Session remains alive - do NOT call stop_runtime_session
+        # Conversation history is preserved automatically
+        # Next request with same session_id will continue conversation
+
+        # Try to emit cancellation event (if possible)
+        try:
+            yield {
+                "event_type": "generation_cancelled",
+                "source": "orchestrator",
+                "timestamp": int(time.time() * 1000),
+                "data": {
+                    "message": "Request cancelled by user",
+                    "request_id": request_id
+                },
+                "metadata": {
+                    "request_id": request_id,
+                    "session_id": session_id if 'session_id' in locals() else request_id,
+                    "status": "cancelled",
+                    "duration_ms": cancellation_duration
+                }
+            }
+        except:
+            # Client already disconnected, ignore
+            pass
+
+        # Return gracefully - session remains alive
+        return
 
     except Exception as e:
         total_duration = time.time() - request_start
