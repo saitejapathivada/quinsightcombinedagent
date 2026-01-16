@@ -1939,7 +1939,10 @@ async def handler(payload: Dict[str, Any], context):
                                     try:
                                         chunk_count += 1
 
-                                        # Track time to first byte
+                                        # Yield raw event directly to client - all streaming events pass through
+                                        yield event
+
+                                        # Track time to first byte (for metrics/logging)
                                         if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
                                             first_byte_time = time.time()
                                             time_to_first_byte = first_byte_time - supervisor_start
@@ -1948,7 +1951,8 @@ async def handler(payload: Dict[str, Any], context):
                                                 request_id, time_to_first_byte
                                             )
 
-                                        # Handle TextStreamEvent - accumulate text deltas and yield to client
+                                        # Handle TextStreamEvent - accumulate text deltas for final response parsing
+                                        # (Custom streaming yields commented out - using raw event yield above)
                                         if isinstance(event, TextStreamEvent):
                                             delta_text = event.delta.get(
                                                 "text", "")
@@ -1959,22 +1963,22 @@ async def handler(payload: Dict[str, Any], context):
                                                     request_id, len(delta_text), len(
                                                         accumulated_text)
                                                 )
-                                                # Yield streaming event to client for real-time updates
-                                                yield {
-                                                    "type": "streaming_text",
-                                                    "delta": delta_text,
-                                                    "accumulated": accumulated_text
-                                                }
+                                                # # Custom streaming event yield - commented out (using raw event yield)
+                                                # yield {
+                                                #     "type": "streaming_text",
+                                                #     "delta": delta_text,
+                                                #     "accumulated": accumulated_text
+                                                # }
 
-                                        # Handle ModelStreamChunkEvent - yield raw chunks for observability
+                                        # Handle ModelStreamChunkEvent - log for observability
                                         elif isinstance(event, ModelStreamChunkEvent):
-                                            # Yield raw chunk for debugging/observability (optional)
                                             logger.debug(
                                                 "[STREAM] Raw chunk received - id=%s",
                                                 request_id
                                             )
 
-                                        # Handle ToolUseStreamEvent - track tool invocations and yield to client
+                                        # Handle ToolUseStreamEvent - track tool invocations for logging
+                                        # (Custom streaming yields commented out - using raw event yield above)
                                         elif isinstance(event, ToolUseStreamEvent):
                                             current_tool_use = event.current_tool_use
                                             tool_name = current_tool_use.get(
@@ -1985,12 +1989,12 @@ async def handler(payload: Dict[str, Any], context):
                                                 "[STREAM] Tool use detected - id=%s, tool_name=%s",
                                                 request_id, tool_name
                                             )
-                                            # Yield tool use event to client
-                                            yield {
-                                                "type": "streaming_tool_use",
-                                                "tool_name": tool_name,
-                                                "tool_input": tool_input
-                                            }
+                                            # # Custom streaming event yield - commented out (using raw event yield)
+                                            # yield {
+                                            #     "type": "streaming_tool_use",
+                                            #     "tool_name": tool_name,
+                                            #     "tool_input": tool_input
+                                            # }
 
                                         # Handle ModelStopReason - final event with complete message
                                         elif isinstance(event, ModelStopReason):
