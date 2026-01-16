@@ -2283,8 +2283,8 @@ async def handler(payload: Dict[str, Any], context):
                                                                 content_block["toolUse"])
                                                         elif "toolResult" in content_block:
                                                             # Parse tool result to extract structured data
-                                                        tool_result = content_block["toolResult"]
-                                                        try:
+                                                            tool_result = content_block["toolResult"]
+                                                            try:
                                                             # Tool result may be a string (JSON) or dict
                                                             if isinstance(tool_result, str):
                                                                 tool_result_data = json.loads(
