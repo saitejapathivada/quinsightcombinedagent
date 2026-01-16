@@ -814,6 +814,86 @@ def _emit_pipeline_progress(stage: str, status: str, request_id: str = None, ses
     return event
 
 
+def _clean_dict_for_json(obj: Any) -> Any:
+    """
+    Recursively clean a dict/list to remove non-JSON-serializable objects.
+
+    Filters out:
+    - Object references (anything with __dict__ that's not a known type)
+    - UUID objects (converts to string)
+    - Other non-serializable types
+
+    Returns:
+        Cleaned dict/list with only JSON-serializable values, or None if object should be filtered
+    """
+    import uuid
+
+    # Handle None
+    if obj is None:
+        return None
+
+    # Handle primitive types
+    if isinstance(obj, (str, int, float, bool)):
+        return obj
+
+    # Handle UUID - convert to string
+    if isinstance(obj, uuid.UUID):
+        return str(obj)
+
+    # Check for object references BEFORE processing dict/list
+    # This catches objects like Agent, Trace, etc. that have __dict__
+    if hasattr(obj, '__dict__'):
+        # Only process if it's a known serializable type
+        if isinstance(obj, uuid.UUID):
+            return str(obj)
+        # Skip all other objects with __dict__ (Agent, Trace, Span, etc.)
+        return None
+
+    # Handle dict - recursively clean values
+    if isinstance(obj, dict):
+        cleaned = {}
+        for key, value in obj.items():
+            # Skip keys that commonly contain object references
+            if key in ('agent', 'event_loop_cycle_trace', 'event_loop_cycle_span', 'trace', 'span', 'parent_span'):
+                continue
+
+            # Check if value is an object reference
+            if hasattr(value, '__dict__') and not isinstance(value, (dict, list, str, int, float, bool, type(None))):
+                # Check if it's a known serializable type
+                if isinstance(value, uuid.UUID):
+                    cleaned[key] = str(value)
+                else:
+                    # Skip object references (Agent, Trace, etc.)
+                    continue
+            else:
+                # Recursively clean nested structures
+                cleaned_value = _clean_dict_for_json(value)
+                if cleaned_value is not None:
+                    cleaned[key] = cleaned_value
+        return cleaned if cleaned else None
+
+    # Handle list/tuple - recursively clean items
+    if isinstance(obj, (list, tuple)):
+        cleaned = []
+        for item in obj:
+            # Check if item is an object reference
+            if hasattr(item, '__dict__') and not isinstance(item, (dict, list, str, int, float, bool, type(None))):
+                if isinstance(item, uuid.UUID):
+                    cleaned.append(str(item))
+                else:
+                    # Skip object references
+                    continue
+            else:
+                # Recursively clean nested structures
+                cleaned_item = _clean_dict_for_json(item)
+                if cleaned_item is not None:
+                    cleaned.append(cleaned_item)
+        return cleaned if cleaned else None
+
+    # Skip unknown object types
+    return None
+
+
 def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, accumulated_text_length: int = 0) -> Optional[Dict[str, Any]]:
     """
     Convert streaming events to JSON-serializable format with industry-standard structure.
@@ -849,11 +929,13 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
 
         # Handle message events from SDK
         if "message" in event:
+            # Clean message data to remove object references
+            cleaned_message = _clean_dict_for_json(event["message"])
             return {
                 "event_type": "supervisor_message",
                 "source": "supervisor_agent",
                 "timestamp": timestamp,
-                "data": event["message"],
+                "data": cleaned_message if cleaned_message is not None else {},
                 "metadata": metadata
             }
 
@@ -914,16 +996,52 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
             # Handle metadata
             if "metadata" in event_data:
                 metadata_data = event_data["metadata"]
+                # Clean metadata_data to remove object references
+                cleaned_metadata = _clean_dict_for_json(metadata_data)
                 return {
                     "event_type": "supervisor_metadata",
                     "source": "supervisor_agent",
                     "timestamp": timestamp,
-                    "data": metadata_data,
+                    "data": cleaned_metadata if cleaned_metadata is not None else {},
                     "metadata": metadata
                 }
 
-        # Pass through other dict events as-is
-        return event
+        # Clean and pass through other dict events (remove object references)
+        cleaned_event = _clean_dict_for_json(event)
+        if cleaned_event is None or (isinstance(cleaned_event, dict) and not cleaned_event):
+            # If cleaning removed everything or returned None, filter out the event
+            return None
+
+        # If the cleaned event still has useful data, return it with proper structure
+        if isinstance(cleaned_event, dict):
+            # Check if this looks like a text delta event (has 'data' and 'delta' keys)
+            if "data" in cleaned_event and "delta" in cleaned_event:
+                # This might be a text delta - extract and format properly
+                delta_text = cleaned_event.get("delta", {}).get("text", "") if isinstance(
+                    cleaned_event.get("delta"), dict) else cleaned_event.get("data", "")
+                if delta_text:
+                    return {
+                        "event_type": "supervisor_text_delta",
+                        "source": "supervisor_agent",
+                        "timestamp": timestamp,
+                        "data": {
+                            "delta": delta_text if isinstance(delta_text, str) else str(delta_text),
+                            "content_block_index": 0,
+                            "accumulated_length": accumulated_text_length + len(delta_text) if isinstance(delta_text, str) else accumulated_text_length
+                        },
+                        "metadata": metadata
+                    }
+
+            # For other dict events, wrap in standardized format
+            return {
+                "event_type": "streaming_event",
+                "source": "supervisor_agent",
+                "timestamp": timestamp,
+                "data": cleaned_event,
+                "metadata": metadata
+            }
+
+        return None
 
     # Handle AgentResult objects - extract final message and metrics
     if hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
