@@ -1024,8 +1024,20 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
                         metrics_dict["tool_execution_summary"] = tool_execution_summary
                     else:
                         # Fallback: try to convert metrics to dict
-                        metrics_dict = dict(metrics_obj) if hasattr(
-                            metrics_obj, '__dict__') else {"raw": str(metrics_obj)}
+                        if hasattr(metrics_obj, '__dict__'):
+                            # Extract only serializable fields
+                            metrics_dict = {}
+                            for key, value in metrics_obj.__dict__.items():
+                                if not key.startswith('_'):
+                                    try:
+                                        json.dumps(value)
+                                        metrics_dict[key] = value
+                                    except (TypeError, ValueError):
+                                        # Skip non-serializable values (like object references)
+                                        pass
+                        else:
+                            # Skip non-dict, non-object metrics
+                            metrics_dict = {}
                 except Exception as metrics_error:
                     logger.debug(
                         f"Failed to extract metrics from AgentResult: {metrics_error}")
@@ -1108,15 +1120,60 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
         usage = getattr(event, 'usage', None)
         metrics = getattr(event, 'metrics', None)
 
+        # Convert message to dict if it's an object
+        message_dict = None
+        if message:
+            if isinstance(message, dict):
+                message_dict = message
+            elif hasattr(message, '__dict__'):
+                message_dict = {
+                    "role": getattr(message, 'role', None),
+                    "content": getattr(message, 'content', [])
+                }
+            else:
+                message_dict = {"text": str(message) if message else None}
+
+        # Convert usage to dict if it's an object
+        usage_dict = None
+        if usage:
+            if isinstance(usage, dict):
+                usage_dict = usage
+            elif hasattr(usage, '__dict__'):
+                usage_dict = {
+                    "inputTokens": getattr(usage, 'inputTokens', 0),
+                    "outputTokens": getattr(usage, 'outputTokens', 0),
+                    "totalTokens": getattr(usage, 'totalTokens', 0)
+                }
+            else:
+                usage_dict = None  # Skip non-serializable usage objects
+
+        # Convert metrics to dict if it's an object
+        metrics_dict = None
+        if metrics:
+            if isinstance(metrics, dict):
+                metrics_dict = metrics
+            elif hasattr(metrics, '__dict__'):
+                # Extract only serializable fields
+                metrics_dict = {}
+                for key, value in metrics.__dict__.items():
+                    if not key.startswith('_'):
+                        try:
+                            json.dumps(value)
+                            metrics_dict[key] = value
+                        except (TypeError, ValueError):
+                            pass  # Skip non-serializable values
+            else:
+                metrics_dict = None  # Skip non-serializable metrics objects
+
         return {
             "event_type": "supervisor_stop_reason",
             "source": "supervisor_agent",
             "timestamp": timestamp,
             "data": {
                 "stop_reason": stop_reason,
-                "message": message,
-                "usage": usage,
-                "metrics": metrics
+                "message": message_dict,
+                "usage": usage_dict,
+                "metrics": metrics_dict
             },
             "metadata": metadata
         }
@@ -1124,16 +1181,40 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
     # Handle other objects with __dict__ attribute
     if hasattr(event, '__dict__'):
         try:
-            # Try to convert to dict
+            # Try to convert to dict, filtering out object references
             event_dict = {}
             for key, value in event.__dict__.items():
-                # Skip private attributes and non-serializable objects
+                # Skip private attributes and object references
                 if not key.startswith('_'):
-                    try:
-                        json.dumps(value)  # Test if value is JSON-serializable
+                    # Skip object references (check for memory address patterns)
+                    if isinstance(value, (str, int, float, bool, type(None))):
                         event_dict[key] = value
-                    except (TypeError, ValueError):
-                        event_dict[key] = str(value)
+                    elif isinstance(value, (list, tuple)):
+                        # Recursively clean list/tuple items
+                        cleaned_list = []
+                        for item in value:
+                            if isinstance(item, (str, int, float, bool, type(None), dict)):
+                                cleaned_list.append(item)
+                            elif isinstance(item, list):
+                                cleaned_list.append([i for i in item if isinstance(
+                                    i, (str, int, float, bool, type(None), dict))])
+                            else:
+                                # Skip object references in lists
+                                pass
+                        event_dict[key] = cleaned_list
+                    elif isinstance(value, dict):
+                        # Recursively clean dict values
+                        cleaned_dict = {}
+                        for k, v in value.items():
+                            if isinstance(v, (str, int, float, bool, type(None), dict, list)):
+                                cleaned_dict[k] = v
+                            else:
+                                # Skip object references in dicts
+                                pass
+                        event_dict[key] = cleaned_dict
+                    else:
+                        # Skip non-serializable objects (don't stringify - just skip)
+                        pass
 
             if event_dict:
                 return {
@@ -1150,18 +1231,10 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
             logger.debug(
                 f"Failed to convert object to dict: {e}, id={request_id}")
 
-    # Fallback: convert to string representation
-    logger.warning(f"Unknown event type: {type(event)}, id={request_id}")
-    return {
-        "event_type": "unknown_event",
-        "source": "supervisor_agent",
-        "timestamp": timestamp,
-        "data": {
-            "event_class": type(event).__name__,
-            "raw_data": str(event)
-        },
-        "metadata": metadata
-    }
+    # Fallback: filter out unknown events instead of stringifying them
+    logger.debug(
+        f"Unknown event type filtered: {type(event).__name__}, id={request_id}")
+    return None  # Filter out unknown events instead of stringifying
 
 
 @tool
@@ -1733,7 +1806,7 @@ async def handler(payload: Dict[str, Any], context):
         headers = getattr(context, "request_headers", None)
         if not isinstance(headers, dict):
             yield {
-                "type": "final_response",
+                "event_type": "final_response",
                 "query": None,
                 "data": [],
                 "error": "Unauthorized: AgentCore context.request_headers not available",
@@ -1804,7 +1877,7 @@ async def handler(payload: Dict[str, Any], context):
             logger.error("JWT validation failed: %s",
                          str(auth_err), exc_info=True)
             yield {
-                "type": "final_response",
+                "event_type": "final_response",
                 "query": None,
                 "data": [],
                 "error": f"Unauthorized: {str(auth_err)}",
@@ -1817,7 +1890,7 @@ async def handler(payload: Dict[str, Any], context):
         )
         if not custom_userid:
             yield {
-                "type": "final_response",
+                "event_type": "final_response",
                 "query": None,
                 "data": [],
                 "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid header is required",
@@ -1827,7 +1900,7 @@ async def handler(payload: Dict[str, Any], context):
         # Validate header against oid (security check - frontend sends oid in header)
         if str(custom_userid) != token_oid:
             yield {
-                "type": "final_response",
+                "event_type": "final_response",
                 "query": None,
                 "data": [],
                 "error": "Unauthorized: Custom-Userid does not match JWT user",
@@ -1841,7 +1914,7 @@ async def handler(payload: Dict[str, Any], context):
         )
         if not custom_role:
             yield {
-                "type": "final_response",
+                "event_type": "final_response",
                 "query": None,
                 "data": [],
                 "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role header is required",
@@ -1857,7 +1930,7 @@ async def handler(payload: Dict[str, Any], context):
         has_access, reason = _validate_role_access(user_groups, active_role)
         if not has_access:
             yield {
-                "type": "final_response",
+                "event_type": "final_response",
                 "query": None,
                 "data": [],
                 "error": f"Access Denied: {reason}",
@@ -2012,7 +2085,7 @@ async def handler(payload: Dict[str, Any], context):
                         request_id, faq_time, total_time, faq_result['error']
                     )
                     result = {
-                        "type": "final_response",
+                        "event_type": "final_response",
                         "query": None,
                         "data": [],
                         "error": faq_result["error"]
@@ -2138,7 +2211,7 @@ async def handler(payload: Dict[str, Any], context):
                                 # Build final response
                                 # Client receives: {type, query, data, visualization}
                                 result = {
-                                    "type": "final_response",
+                                    "event_type": "final_response",
                                     "query": viz_response.get("query", sql_query),
                                     "data": results,
                                     "visualization": viz_obj
@@ -2160,7 +2233,7 @@ async def handler(payload: Dict[str, Any], context):
                                 yield _emit_pipeline_progress("results", "error", error=f"Failed to parse visualization response: {str(e)}")
                                 # Fallback to basic response
                                 result = {
-                                    "type": "final_response",
+                                    "event_type": "final_response",
                                     "query": sql_query,
                                     "data": results
                                 }
@@ -2174,7 +2247,7 @@ async def handler(payload: Dict[str, Any], context):
                             yield _emit_pipeline_progress("results", "error", error=f"Visualization generation failed: {str(e)}")
                             # Fallback to basic response without visualization
                             result = {
-                                "type": "final_response",
+                                "event_type": "final_response",
                                 "query": sql_query,
                                 "data": results
                             }
@@ -2194,7 +2267,7 @@ async def handler(payload: Dict[str, Any], context):
                         yield _emit_pipeline_progress("results", "completed", message="Visualization skipped - no data or tool unavailable")
 
                         result = {
-                            "type": "final_response",
+                            "event_type": "final_response",
                             "query": sql_query,
                             "data": results
                         }
@@ -2271,7 +2344,7 @@ async def handler(payload: Dict[str, Any], context):
                                 f"Supervisor Agent not available: id={request_id}")
                             yield _emit_pipeline_progress("supervisor", "error", error="Supervisor Agent not available")
                             result = {
-                                "type": "final_response",
+                                "event_type": "final_response",
                                 "query": None,
                                 "data": [],
                                 "error": "Supervisor Agent not available"
@@ -2319,7 +2392,7 @@ async def handler(payload: Dict[str, Any], context):
                                 extracted_data = []
                                 extracted_viz = {}
                                 stream_completed_successfully = False  # Track if stream completed with end_turn
-                                
+
                                 # Text batching buffer for reducing event count
                                 text_batch_buffer = ""
                                 last_batch_time = None
@@ -2975,7 +3048,7 @@ async def handler(payload: Dict[str, Any], context):
                                         logger.warning(
                                             f"Stream ended without completion or text: id={request_id}, chunks={chunk_count}")
                                         response_text = "Stream ended unexpectedly - no response generated"
-                                        
+
                                         # Return error response
                                         result = {
                                             "event_type": "final_response",
@@ -2995,7 +3068,8 @@ async def handler(payload: Dict[str, Any], context):
                                             }
                                         }
                                         yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error="Stream ended unexpectedly")
-                                        _update_trace_output(obs, result, request_id)
+                                        _update_trace_output(
+                                            obs, result, request_id)
                                         yield result
                                         return
 
@@ -3245,7 +3319,8 @@ async def handler(payload: Dict[str, Any], context):
                                             }
                                         }
                                         yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent completed with text response")
-                                    _update_trace_output(obs, result, request_id)
+                                    _update_trace_output(
+                                        obs, result, request_id)
                                     yield result
                                     return
 
@@ -3333,7 +3408,7 @@ async def handler(payload: Dict[str, Any], context):
             logger.error(
                 f"Request validation failed: id={request_id}, reason=missing_parameters")
             result = {
-                "type": "final_response",
+                "event_type": "final_response",
                 "query": None,
                 "data": [],
                 "error": "Either question_id or question must be provided"
@@ -3357,10 +3432,20 @@ async def handler(payload: Dict[str, Any], context):
         yield _emit_pipeline_progress("execution", "error", error=f"Supervisor agent error: {str(e)}")
 
         result = {
-            "type": "final_response",
-            "query": None,
-            "data": [],
-            "error": f"Supervisor agent error: {str(e)}"
+            "event_type": "final_response",
+            "source": "orchestrator",
+            "timestamp": int(time.time() * 1000),
+            "data": {
+                "query": None,
+                "data": [],
+                "error": f"Supervisor agent error: {str(e)}"
+            },
+            "metadata": {
+                "request_id": request_id,
+                "session_id": session_id or request_id if 'session_id' in locals() else None,
+                "total_duration_ms": int((time.time() - request_start) * 1000) if 'request_start' in locals() else 0,
+                "status": "error"
+            }
         }
 
         # Note: Exception case occurs before Langfuse context manager is entered or outside it,
