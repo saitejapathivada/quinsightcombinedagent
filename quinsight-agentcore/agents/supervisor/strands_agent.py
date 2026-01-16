@@ -779,6 +779,175 @@ def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]
     return event
 
 
+def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Convert streaming events to JSON-serializable format.
+
+    Handles:
+    - AgentResult objects (extract final message, metrics, stop_reason)
+    - TextStreamEvent, ModelStreamChunkEvent, ToolUseStreamEvent, ModelStopReason
+    - Dict events (pass through or filter internal events)
+    - Other Python objects (convert to dict if possible)
+
+    Args:
+        event: Event object from Strands SDK stream
+        request_id: Request ID for logging
+
+    Returns:
+        JSON-serializable dict or None (if event should be filtered)
+    """
+    # Handle dict events - pass through (filter internal debug events)
+    if isinstance(event, dict):
+        # Filter internal debug events (optional - can be removed if client needs them)
+        internal_event_keys = {"init_event_loop", "start", "start_event_loop"}
+        if any(key in event for key in internal_event_keys) and len(event) == 1:
+            # Skip internal events like {"init_event_loop": true}
+            return None
+
+        # Pass through other dict events (like {"message": {...}}, {"event": {...}})
+        return event
+
+    # Handle AgentResult objects - extract final message and metrics
+    if hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
+        # This is likely an AgentResult object
+        try:
+            result_dict = {
+                "type": "agent_result",
+                "stop_reason": getattr(event, 'stop_reason', None),
+            }
+
+            # Extract message
+            message = getattr(event, 'message', None)
+            if message:
+                if isinstance(message, dict):
+                    result_dict["message"] = message
+                elif hasattr(message, '__dict__'):
+                    # Convert message object to dict
+                    result_dict["message"] = {
+                        "role": getattr(message, 'role', None),
+                        "content": getattr(message, 'content', [])
+                    }
+                else:
+                    result_dict["message"] = str(message)
+
+            # Extract metrics
+            metrics = getattr(event, 'metrics', None)
+            if metrics:
+                try:
+                    # Try to extract metrics as dict
+                    if hasattr(metrics, 'accumulated_usage'):
+                        usage = getattr(metrics, 'accumulated_usage', {})
+                        result_dict["metrics"] = {
+                            "input_tokens": getattr(usage, 'inputTokens', usage.get('inputTokens', 0)) if hasattr(usage, 'inputTokens') else usage.get('inputTokens', 0),
+                            "output_tokens": getattr(usage, 'outputTokens', usage.get('outputTokens', 0)) if hasattr(usage, 'outputTokens') else usage.get('outputTokens', 0),
+                            "total_tokens": getattr(usage, 'totalTokens', usage.get('totalTokens', 0)) if hasattr(usage, 'totalTokens') else usage.get('totalTokens', 0),
+                        }
+
+                        # Extract tool metrics if available
+                        if hasattr(metrics, 'tool_metrics'):
+                            tool_metrics = getattr(metrics, 'tool_metrics', {})
+                            if tool_metrics:
+                                result_dict["metrics"]["tool_metrics"] = {}
+                                for tool_name, tool_metric in tool_metrics.items():
+                                    if hasattr(tool_metric, '__dict__'):
+                                        result_dict["metrics"]["tool_metrics"][tool_name] = {
+                                            "call_count": getattr(tool_metric, 'call_count', 0),
+                                            "success_count": getattr(tool_metric, 'success_count', 0),
+                                            "error_count": getattr(tool_metric, 'error_count', 0),
+                                            "total_time": getattr(tool_metric, 'total_time', 0)
+                                        }
+                    else:
+                        # Fallback: try to convert metrics to dict
+                        result_dict["metrics"] = dict(metrics) if hasattr(
+                            metrics, '__dict__') else str(metrics)
+                except Exception as metrics_error:
+                    logger.debug(
+                        f"Failed to extract metrics from AgentResult: {metrics_error}")
+                    result_dict["metrics"] = {}
+
+            return result_dict
+        except Exception as e:
+            logger.warning(
+                f"Failed to convert AgentResult to dict: {e}, id={request_id}")
+            return None
+
+    # Handle TextStreamEvent
+    if isinstance(event, TextStreamEvent):
+        delta = getattr(event, 'delta', {})
+        content_block_index = getattr(event, 'content_block_index', 0)
+        return {
+            "type": "streaming_text",
+            "delta": delta.get("text", "") if isinstance(delta, dict) else str(delta),
+            "content_block_index": content_block_index
+        }
+
+    # Handle ModelStreamChunkEvent
+    if isinstance(event, ModelStreamChunkEvent):
+        # ModelStreamChunkEvent is typically for internal use, but we can log it
+        logger.debug(
+            f"[STREAM] ModelStreamChunkEvent received - id={request_id}")
+        return None  # Filter out - not needed by client
+
+    # Handle ToolUseStreamEvent
+    if isinstance(event, ToolUseStreamEvent):
+        current_tool_use = getattr(event, 'current_tool_use', {})
+        if isinstance(current_tool_use, dict):
+            return {
+                "type": "tool_use",
+                "tool_use_id": current_tool_use.get("toolUseId", ""),
+                "tool_name": current_tool_use.get("name", ""),
+                "input": current_tool_use.get("input", {})
+            }
+        return {
+            "type": "tool_use",
+            "tool_use_id": getattr(current_tool_use, 'toolUseId', ''),
+            "tool_name": getattr(current_tool_use, 'name', ''),
+            "input": getattr(current_tool_use, 'input', {})
+        }
+
+    # Handle ModelStopReason
+    if isinstance(event, ModelStopReason):
+        return {
+            "type": "model_stop_reason",
+            "stop_reason": getattr(event, 'stop_reason', None),
+            "message": getattr(event, 'message', None),
+            "usage": getattr(event, 'usage', None),
+            "metrics": getattr(event, 'metrics', None)
+        }
+
+    # Handle other objects with __dict__ attribute
+    if hasattr(event, '__dict__'):
+        try:
+            # Try to convert to dict
+            event_dict = {}
+            for key, value in event.__dict__.items():
+                # Skip private attributes and non-serializable objects
+                if not key.startswith('_'):
+                    try:
+                        json.dumps(value)  # Test if value is JSON-serializable
+                        event_dict[key] = value
+                    except (TypeError, ValueError):
+                        event_dict[key] = str(value)
+
+            if event_dict:
+                return {
+                    "type": "streaming_event",
+                    "event_type": type(event).__name__,
+                    "data": event_dict
+                }
+        except Exception as e:
+            logger.debug(
+                f"Failed to convert object to dict: {e}, id={request_id}")
+
+    # Fallback: convert to string representation
+    logger.warning(f"Unknown event type: {type(event)}, id={request_id}")
+    return {
+        "type": "unknown_event",
+        "event_type": type(event).__name__,
+        "data": str(event)
+    }
+
+
 @tool
 def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_unit: Optional[str] = None) -> Dict[str, Any]:
     """
@@ -1939,8 +2108,9 @@ async def handler(payload: Dict[str, Any], context):
                                     try:
                                         chunk_count += 1
 
-                                        # Yield raw event directly to client - all streaming events pass through
-                                        yield event
+                                        # Convert event to JSON-serializable format
+                                        converted_event = _convert_event_to_json(
+                                            event, request_id)
 
                                         # Track time to first byte (for metrics/logging)
                                         if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
@@ -1951,11 +2121,65 @@ async def handler(payload: Dict[str, Any], context):
                                                 request_id, time_to_first_byte
                                             )
 
-                                        # Handle TextStreamEvent - accumulate text deltas for final response parsing
-                                        # (Custom streaming yields commented out - using raw event yield above)
-                                        if isinstance(event, TextStreamEvent):
-                                            delta_text = event.delta.get(
-                                                "text", "")
+                                        # Handle AgentResult objects - extract final message
+                                        if hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
+                                            # This is an AgentResult - extract final_message
+                                            final_message = getattr(
+                                                event, 'message', None)
+                                            usage_metrics = getattr(
+                                                event, 'metrics', None)
+                                            stop_reason = getattr(
+                                                event, 'stop_reason', None)
+
+                                            # Extract usage metrics
+                                            if usage_metrics and hasattr(usage_metrics, 'accumulated_usage'):
+                                                accumulated_usage = getattr(
+                                                    usage_metrics, 'accumulated_usage', {})
+                                                if hasattr(accumulated_usage, 'inputTokens'):
+                                                    usage_metrics = {
+                                                        "inputTokens": getattr(accumulated_usage, 'inputTokens', 0),
+                                                        "outputTokens": getattr(accumulated_usage, 'outputTokens', 0),
+                                                        "totalTokens": getattr(accumulated_usage, 'totalTokens', 0)
+                                                    }
+
+                                            logger.info(
+                                                "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
+                                                request_id, stop_reason, chunk_count
+                                            )
+
+                                            # Extract text from final message
+                                            if final_message:
+                                                if isinstance(final_message, dict):
+                                                    content = final_message.get(
+                                                        "content", [])
+                                                elif hasattr(final_message, 'content'):
+                                                    content = getattr(
+                                                        final_message, 'content', [])
+                                                else:
+                                                    content = []
+
+                                                for content_block in content:
+                                                    if isinstance(content_block, dict) and "text" in content_block:
+                                                        text_content = content_block["text"]
+                                                        if text_content:
+                                                            accumulated_text += text_content
+
+                                            # Yield converted AgentResult event
+                                            if converted_event:
+                                                yield converted_event
+
+                                            # Break if end_turn, continue if tool_use
+                                            if stop_reason == "end_turn":
+                                                break
+                                            elif stop_reason == "tool_use":
+                                                continue
+                                            else:
+                                                break
+
+                                        # Handle TextStreamEvent - accumulate text deltas
+                                        elif isinstance(event, TextStreamEvent):
+                                            delta_text = event.delta.get("text", "") if isinstance(
+                                                event.delta, dict) else ""
                                             if delta_text:
                                                 accumulated_text += delta_text
                                                 logger.debug(
@@ -1963,12 +2187,10 @@ async def handler(payload: Dict[str, Any], context):
                                                     request_id, len(delta_text), len(
                                                         accumulated_text)
                                                 )
-                                                # # Custom streaming event yield - commented out (using raw event yield)
-                                                # yield {
-                                                #     "type": "streaming_text",
-                                                #     "delta": delta_text,
-                                                #     "accumulated": accumulated_text
-                                                # }
+
+                                            # Yield converted event
+                                            if converted_event:
+                                                yield converted_event
 
                                         # Handle ModelStreamChunkEvent - log for observability
                                         elif isinstance(event, ModelStreamChunkEvent):
@@ -1976,25 +2198,38 @@ async def handler(payload: Dict[str, Any], context):
                                                 "[STREAM] Raw chunk received - id=%s",
                                                 request_id
                                             )
+                                            # Don't yield ModelStreamChunkEvent (filtered in converter)
 
-                                        # Handle ToolUseStreamEvent - track tool invocations for logging
-                                        # (Custom streaming yields commented out - using raw event yield above)
+                                        # Handle ToolUseStreamEvent - track tool invocations
                                         elif isinstance(event, ToolUseStreamEvent):
                                             current_tool_use = event.current_tool_use
-                                            tool_name = current_tool_use.get(
-                                                "name", "")
-                                            tool_input = current_tool_use.get(
-                                                "input", {})
+                                            tool_name = current_tool_use.get("name", "") if isinstance(
+                                                current_tool_use, dict) else getattr(current_tool_use, 'name', '')
                                             logger.info(
                                                 "[STREAM] Tool use detected - id=%s, tool_name=%s",
                                                 request_id, tool_name
                                             )
-                                            # # Custom streaming event yield - commented out (using raw event yield)
-                                            # yield {
-                                            #     "type": "streaming_tool_use",
-                                            #     "tool_name": tool_name,
-                                            #     "tool_input": tool_input
-                                            # }
+
+                                            # Yield converted event
+                                            if converted_event:
+                                                yield converted_event
+
+                                        # Handle dict events that might contain final message
+                                        elif isinstance(event, dict):
+                                            # Check if this is a message event
+                                            if "message" in event:
+                                                message_data = event["message"]
+                                                if isinstance(message_data, dict) and "content" in message_data:
+                                                    # Extract text from message content
+                                                    for content_block in message_data.get("content", []):
+                                                        if isinstance(content_block, dict) and "text" in content_block:
+                                                            text_content = content_block["text"]
+                                                            if text_content:
+                                                                accumulated_text += text_content
+
+                                            # Yield converted event (if not filtered)
+                                            if converted_event:
+                                                yield converted_event
 
                                         # Handle ModelStopReason - final event with complete message
                                         elif isinstance(event, ModelStopReason):
@@ -2007,6 +2242,10 @@ async def handler(payload: Dict[str, Any], context):
                                                 "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
                                                 request_id, stop_reason, chunk_count
                                             )
+
+                                            # Yield converted event
+                                            if converted_event:
+                                                yield converted_event
 
                                             # NULL CHECK: Ensure final_message exists
                                             if not final_message:
@@ -2024,17 +2263,26 @@ async def handler(payload: Dict[str, Any], context):
                                             tool_calls = []
 
                                             # Extract complete content from final message
-                                            if final_message.content:
-                                                for content_block in final_message.content:
-                                                    if "text" in content_block:
-                                                        text_content = content_block["text"]
-                                                        if text_content:
-                                                            accumulated_text += text_content
-                                                    elif "toolUse" in content_block:
-                                                        tool_calls.append(
-                                                            content_block["toolUse"])
-                                                    elif "toolResult" in content_block:
-                                                        # Parse tool result to extract structured data
+                                            content = None
+                                            if isinstance(final_message, dict):
+                                                content = final_message.get(
+                                                    "content", [])
+                                            elif hasattr(final_message, 'content'):
+                                                content = getattr(
+                                                    final_message, 'content', [])
+
+                                            if content:
+                                                for content_block in content:
+                                                    if isinstance(content_block, dict):
+                                                        if "text" in content_block:
+                                                            text_content = content_block["text"]
+                                                            if text_content:
+                                                                accumulated_text += text_content
+                                                        elif "toolUse" in content_block:
+                                                            tool_calls.append(
+                                                                content_block["toolUse"])
+                                                        elif "toolResult" in content_block:
+                                                            # Parse tool result to extract structured data
                                                         tool_result = content_block["toolResult"]
                                                         try:
                                                             # Tool result may be a string (JSON) or dict
@@ -2142,6 +2390,12 @@ async def handler(payload: Dict[str, Any], context):
                                                 logger.warning(
                                                     f"Unknown stop reason: {stop_reason}, id={request_id}")
                                                 break
+
+                                        # Fallback: Handle any other event types
+                                        else:
+                                            # Yield converted event if available (handles unknown types)
+                                            if converted_event:
+                                                yield converted_event
 
                                     except Exception as event_error:
                                         logger.error(
