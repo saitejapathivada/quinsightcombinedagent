@@ -122,7 +122,11 @@ async function addBedrockHeaders(
 }
 
 // Helper function to read Server-Sent Events (SSE) stream
-async function readSSEStream(response: Response, onProgress?: PipelineProgressCallback): Promise<QueryResponse> {
+async function readSSEStream(
+  response: Response, 
+  onProgress?: PipelineProgressCallback, 
+  onSupervisorStream?: SupervisorStreamCallback
+): Promise<QueryResponse> {
   // Check if body exists and is readable
   if (!response.body) {
     throw new Error('Response body is null or undefined');
@@ -135,6 +139,13 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
   let accumulatedData = '';
   let allLines: string[] = [];
   let hasReceivedData = false;
+  let hasReceivedSupervisorMessages = false;
+  let supervisorStreamComplete = false;
+  
+  // Accumulate results from tool execution events
+  let toolResultQuery: string | null = null;
+  let toolResultData: any[] | null = null;
+  let toolResultVisualization: any | null = null;
   
   try {
     let readAttempts = 0;
@@ -219,6 +230,123 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
                 }
                 // Continue reading stream
                 continue;
+              } else if (parsed.event_type === 'streaming_event') {
+                // Handle streaming events (tool usage)
+                console.log('Streaming event received:', parsed.data);
+                
+                // Extract tool name from streaming event
+                let toolName = null;
+                if (parsed.data?.current_tool_use?.name) {
+                  toolName = parsed.data.current_tool_use.name;
+                } else if (parsed.data?.event?.contentBlockStart?.start?.toolUse?.name) {
+                  toolName = parsed.data.event.contentBlockStart.start.toolUse.name;
+                }
+                
+                // Map tool names to stages and create synthetic progress events
+                if (toolName && onProgress) {
+                  const stageMapping: Record<string, { stage: PipelineProgressEvent['stage'], message: string }> = {
+                    'metadata_agent_tool': { stage: 'metadata', message: 'Analyzing metadata and schema' },
+                    'query_exec_agent_tool': { stage: 'sql', message: 'Generating and executing SQL query' },
+                    'visualization_agent_tool': { stage: 'results', message: 'Creating visualization' }
+                  };
+                  
+                  const stageInfo = stageMapping[toolName];
+                  if (stageInfo) {
+                    // Create synthetic progress event
+                    const syntheticProgress: PipelineProgressEvent = {
+                      type: 'pipeline_progress',
+                      stage: stageInfo.stage,
+                      status: 'in_progress',
+                      message: stageInfo.message
+                    };
+                    console.log('Generated synthetic progress event:', syntheticProgress);
+                    onProgress(syntheticProgress);
+                  }
+                }
+                
+                // Also pass to supervisor stream handler if present
+                if (onSupervisorStream) {
+                  onSupervisorStream(parsed as SupervisorStreamEvent);
+                }
+                // Continue reading stream
+                continue;
+              } else if (parsed.event_type === 'tool_execution_result') {
+                // Handle tool execution result events
+                console.log('Tool execution result received:', parsed.tool_name, parsed.data?.status);
+                
+                const toolEvent = parsed as ToolExecutionResultEvent;
+                
+                // Extract query from query_exec_agent_tool
+                if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.query) {
+                  toolResultQuery = toolEvent.data.result.query;
+                  console.log('Extracted SQL query:', toolResultQuery.substring(0, 100));
+                  
+                  // Create synthetic progress event for SQL completion
+                  if (onProgress) {
+                    onProgress({
+                      type: 'pipeline_progress',
+                      stage: 'sql',
+                      status: 'completed',
+                      message: 'SQL query generated',
+                      query: toolResultQuery
+                    });
+                  }
+                }
+                
+                // Extract data from query_exec_agent_tool
+                if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.data) {
+                  toolResultData = toolEvent.data.result.data;
+                  console.log('Extracted data rows:', toolResultData?.length || 0);
+                  
+                  // Create synthetic progress event for execution completion
+                  if (onProgress) {
+                    onProgress({
+                      type: 'pipeline_progress',
+                      stage: 'execution',
+                      status: 'completed',
+                      message: `Query executed, returned ${toolResultData?.length || 0} rows`,
+                      rows: toolResultData?.length || 0
+                    });
+                  }
+                }
+                
+                // Extract visualization from visualization_agent_tool
+                if (toolEvent.tool_name === 'visualization_agent_tool' && toolEvent.data?.result?.visualization) {
+                  toolResultVisualization = toolEvent.data.result.visualization;
+                  console.log('Extracted visualization:', toolResultVisualization?.type || toolResultVisualization?.chart_type);
+                  
+                  // Create synthetic progress event for results completion
+                  if (onProgress) {
+                    onProgress({
+                      type: 'pipeline_progress',
+                      stage: 'results',
+                      status: 'completed',
+                      message: 'Visualization generated successfully'
+                    });
+                  }
+                }
+                
+                // Pass to supervisor stream handler if present
+                if (onSupervisorStream) {
+                  onSupervisorStream(parsed as SupervisorStreamEvent);
+                }
+                // Continue reading stream
+                continue;
+              } else if (parsed.event_type && parsed.event_type.startsWith('supervisor_')) {
+                // Handle supervisor streaming events
+                console.log('Supervisor stream event:', parsed.event_type);
+                hasReceivedSupervisorMessages = true;
+                
+                // Check if this is a completion event (either stop or final message)
+                if (parsed.event_type === 'supervisor_message_stop' || parsed.event_type === 'supervisor_message') {
+                  supervisorStreamComplete = true;
+                }
+                
+                if (onSupervisorStream) {
+                  onSupervisorStream(parsed as SupervisorStreamEvent);
+                }
+                // Continue reading stream
+                continue;
               } else if (parsed.type === 'final_response') {
                 // Handle final response event
                 console.log('Final response event received:', {
@@ -237,8 +365,9 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
                 const transformed = transformBedrockResponse(bedrockResponse);
                 console.log('Transformed Response:', transformed);
                 return transformed;
-              } else if (parsed.query !== undefined || parsed.data !== undefined) {
-                // Legacy format (backward compatibility)
+              } else if (parsed.query !== undefined && Array.isArray(parsed.data)) {
+                // Legacy format (backward compatibility) - must have query string AND data array
+                // This prevents false positives from pipeline_progress events which have event_type and data fields
                 console.log('Legacy Bedrock response format detected');
                 const transformed = transformBedrockResponse(parsed);
                 console.log('Transformed Response:', transformed);
@@ -266,6 +395,120 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
                 onProgress(parsed as PipelineProgressEvent);
               }
               continue;
+            } else if (parsed.event_type === 'streaming_event') {
+              // Handle streaming events (tool usage) - no data prefix
+              console.log('Streaming event received (no data prefix):', parsed.data);
+              
+              // Extract tool name from streaming event
+              let toolName = null;
+              if (parsed.data?.current_tool_use?.name) {
+                toolName = parsed.data.current_tool_use.name;
+              } else if (parsed.data?.event?.contentBlockStart?.start?.toolUse?.name) {
+                toolName = parsed.data.event.contentBlockStart.start.toolUse.name;
+              }
+              
+              // Map tool names to stages and create synthetic progress events
+              if (toolName && onProgress) {
+                const stageMapping: Record<string, { stage: PipelineProgressEvent['stage'], message: string }> = {
+                  'metadata_agent_tool': { stage: 'metadata', message: 'Analyzing metadata and schema' },
+                  'query_exec_agent_tool': { stage: 'sql', message: 'Generating and executing SQL query' },
+                  'visualization_agent_tool': { stage: 'results', message: 'Creating visualization' }
+                };
+                
+                const stageInfo = stageMapping[toolName];
+                if (stageInfo) {
+                  // Create synthetic progress event
+                  const syntheticProgress: PipelineProgressEvent = {
+                    type: 'pipeline_progress',
+                    stage: stageInfo.stage,
+                    status: 'in_progress',
+                    message: stageInfo.message
+                  };
+                  console.log('Generated synthetic progress event (no data prefix):', syntheticProgress);
+                  onProgress(syntheticProgress);
+                }
+              }
+              
+              // Also pass to supervisor stream handler if present
+              if (onSupervisorStream) {
+                onSupervisorStream(parsed as SupervisorStreamEvent);
+              }
+              continue;
+            } else if (parsed.event_type === 'tool_execution_result') {
+              // Handle tool execution result events (no data prefix)
+              console.log('Tool execution result received (no data prefix):', parsed.tool_name, parsed.data?.status);
+              
+              const toolEvent = parsed as ToolExecutionResultEvent;
+              
+              // Extract query from query_exec_agent_tool
+              if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.query) {
+                toolResultQuery = toolEvent.data.result.query;
+                console.log('Extracted SQL query (no data prefix):', toolResultQuery.substring(0, 100));
+                
+                // Create synthetic progress event for SQL completion
+                if (onProgress) {
+                  onProgress({
+                    type: 'pipeline_progress',
+                    stage: 'sql',
+                    status: 'completed',
+                    message: 'SQL query generated',
+                    query: toolResultQuery
+                  });
+                }
+              }
+              
+              // Extract data from query_exec_agent_tool
+              if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.data) {
+                toolResultData = toolEvent.data.result.data;
+                console.log('Extracted data rows (no data prefix):', toolResultData?.length || 0);
+                
+                // Create synthetic progress event for execution completion
+                if (onProgress) {
+                  onProgress({
+                    type: 'pipeline_progress',
+                    stage: 'execution',
+                    status: 'completed',
+                    message: `Query executed, returned ${toolResultData?.length || 0} rows`,
+                    rows: toolResultData?.length || 0
+                  });
+                }
+              }
+              
+              // Extract visualization from visualization_agent_tool
+              if (toolEvent.tool_name === 'visualization_agent_tool' && toolEvent.data?.result?.visualization) {
+                toolResultVisualization = toolEvent.data.result.visualization;
+                console.log('Extracted visualization (no data prefix):', toolResultVisualization?.type || toolResultVisualization?.chart_type);
+                
+                // Create synthetic progress event for results completion
+                if (onProgress) {
+                  onProgress({
+                    type: 'pipeline_progress',
+                    stage: 'results',
+                    status: 'completed',
+                    message: 'Visualization generated successfully'
+                  });
+                }
+              }
+              
+              // Pass to supervisor stream handler if present
+              if (onSupervisorStream) {
+                onSupervisorStream(parsed as SupervisorStreamEvent);
+              }
+              continue;
+            } else if (parsed.event_type && parsed.event_type.startsWith('supervisor_')) {
+              // Handle supervisor streaming events (no data prefix)
+              console.log('Supervisor stream event (no data prefix):', parsed.event_type);
+              hasReceivedSupervisorMessages = true;
+              
+              // Check if this is a completion event (either stop or final message)
+              if (parsed.event_type === 'supervisor_message_stop' || parsed.event_type === 'supervisor_message') {
+                supervisorStreamComplete = true;
+              }
+              
+              if (onSupervisorStream) {
+                onSupervisorStream(parsed as SupervisorStreamEvent);
+              }
+              continue;
             } else if (parsed.type === 'final_response') {
               console.log('Final response event (no data prefix) received');
               const bedrockResponse: BedrockAgentCoreResponse = {
@@ -275,8 +518,8 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
                 visualization: parsed.visualization,
               };
               return transformBedrockResponse(bedrockResponse);
-            } else if (parsed.query !== undefined || parsed.data !== undefined) {
-              // Legacy format
+            } else if (parsed.query !== undefined && Array.isArray(parsed.data)) {
+              // Legacy format (backward compatibility) - must have query string AND data array
               return transformBedrockResponse(parsed);
             }
             
@@ -341,8 +584,8 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
             visualization: parsed.visualization,
           };
           return transformBedrockResponse(bedrockResponse);
-        } else if (parsed.query !== undefined || parsed.data !== undefined) {
-          // Legacy format
+        } else if (parsed.query !== undefined && Array.isArray(parsed.data)) {
+          // Legacy format (backward compatibility) - must have query string AND data array
           return transformBedrockResponse(parsed);
         }
       } catch (e) {
@@ -367,12 +610,42 @@ async function readSSEStream(response: Response, onProgress?: PipelineProgressCa
           hasQuery: !!parsed.query,
           hasData: !!parsed.data,
         });
-        if (parsed.query !== undefined || parsed.data !== undefined) {
+        if (parsed.query !== undefined && Array.isArray(parsed.data)) {
+          // Legacy format (backward compatibility) - must have query string AND data array
           return transformBedrockResponse(parsed);
         }
       } catch (e) {
         console.error('Failed to parse extracted JSON:', e);
       }
+    }
+    
+    // Check if we received supervisor streaming messages
+    // If so, this is a valid conversational response (may include query/data/visualization from tool results)
+    if (hasReceivedSupervisorMessages && supervisorStreamComplete) {
+      console.log('Supervisor stream completed successfully', {
+        hasQuery: !!toolResultQuery,
+        hasData: !!toolResultData,
+        hasVisualization: !!toolResultVisualization
+      });
+      
+      // Build response from accumulated tool results
+      return {
+        success: true,
+        data: {
+          sqlQuery: toolResultQuery || '',
+          tableData: toolResultData || [],
+          insights: toolResultVisualization?.insights || []
+        },
+        visualization: toolResultVisualization ? {
+          status: 'success',
+          visualization: toolResultVisualization
+        } : undefined,
+        metadata: {
+          executionTime: 0,
+          rowCount: toolResultData?.length || 0
+        },
+        agent_metrics_combined: undefined
+      };
     }
     
     throw new Error(`SSE stream completed but no valid JSON response found. Received ${allLines.length} lines, accumulated ${accumulatedData.length} chars. Preview: ${allText.substring(0, 500)}`);
@@ -482,13 +755,142 @@ export function generateTraceId(): string {
 // Pipeline Progress Event Type
 export interface PipelineProgressEvent {
   type: "pipeline_progress";
-  stage: "router" | "guardrails" | "metadata" | "sql" | "execution" | "results";
+  stage: "router" | "guardrails" | "supervisor" | "metadata" | "sql" | "execution" | "results";
   status: "pending" | "in_progress" | "completed" | "error" | "skipped";
   message: string;
   query?: string;        // Present for "sql" stage when completed
   rows?: number;         // Present for "execution" stage when completed
   error?: string;        // Present when status is "error"
 }
+
+// Supervisor streaming event types
+export interface SupervisorMessageStartEvent {
+  event_type: "supervisor_message_start";
+  source: string;
+  timestamp: number;
+  data: {
+    role: string;
+    content_block_count: number;
+  };
+  metadata: {
+    request_id: string;
+    session_id: string;
+  };
+}
+
+export interface SupervisorTextDeltaEvent {
+  event_type: "supervisor_text_delta";
+  source: string;
+  timestamp: number;
+  data: {
+    delta: string;
+    content_block_index: number;
+    accumulated_length: number;
+    batched?: boolean;
+    batch_size?: number;
+  };
+  metadata: {
+    request_id: string;
+    session_id: string;
+  };
+}
+
+export interface SupervisorMessageStopEvent {
+  event_type: "supervisor_message_stop";
+  source: string;
+  timestamp: number;
+  data: {
+    stop_reason: string;
+    total_length: number;
+  };
+  metadata: {
+    request_id: string;
+    session_id: string;
+  };
+}
+
+export interface SupervisorMessageEvent {
+  event_type: "supervisor_message";
+  source: string;
+  timestamp: number;
+  data: {
+    role: string;
+    content: Array<{ text: string }>;
+  };
+  metadata: {
+    request_id: string;
+    session_id: string;
+  };
+}
+
+export interface StreamingEvent {
+  event_type: "streaming_event";
+  source: string;
+  timestamp: number;
+  data: {
+    type?: string;
+    delta?: any;
+    current_tool_use?: {
+      toolUseId: string;
+      name: string;
+      input: string;
+    };
+    event?: {
+      contentBlockStart?: {
+        start?: {
+          toolUse?: {
+            toolUseId: string;
+            name: string;
+            type: string;
+          };
+        };
+        contentBlockIndex?: number;
+      };
+    };
+    event_loop_cycle_id?: string;
+  };
+  metadata: {
+    request_id: string;
+    session_id: string;
+  };
+}
+
+export interface ToolExecutionResultEvent {
+  event_type: "tool_execution_result";
+  source: "tool";
+  tool_name: "query_exec_agent_tool" | "visualization_agent_tool" | "metadata_agent_tool";
+  timestamp: number;
+  data: {
+    execution_id?: string;
+    status?: "success" | "error";
+    result: {
+      query?: string;
+      data?: any[];
+      data_row_count?: number;
+      visualization?: {
+        chart_type?: string;
+        config?: any;
+        kpis?: any[];
+        insights?: string[];
+        type?: string;
+        title?: string;
+        chart_data?: any;
+      };
+    };
+  };
+  metadata?: {
+    request_id: string;
+    session_id: string;
+  };
+}
+
+export type SupervisorStreamEvent = 
+  | SupervisorMessageStartEvent 
+  | SupervisorTextDeltaEvent 
+  | SupervisorMessageStopEvent 
+  | SupervisorMessageEvent
+  | StreamingEvent
+  | ToolExecutionResultEvent;
 
 // Agent Metrics Combined Type
 export interface AgentMetricsCombined {
@@ -616,12 +1018,14 @@ export interface FinalResponseEvent {
 
 // Progress callback type
 export type PipelineProgressCallback = (progress: PipelineProgressEvent) => void;
+export type SupervisorStreamCallback = (event: SupervisorStreamEvent) => void;
 
 // Types for API requests and responses
 export interface QueryRequest {
   query: string;
   sessionId?: string;
   onProgress?: PipelineProgressCallback;
+  onSupervisorStream?: SupervisorStreamCallback;
 }
 
 export interface QueryResponse {
@@ -895,7 +1299,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
         try {
           // Add a small delay to allow stream to initialize (some backends need this)
           await new Promise(resolve => setTimeout(resolve, 100));
-          return await readSSEStream(response, request.onProgress);
+          return await readSSEStream(response, request.onProgress, request.onSupervisorStream);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
           const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -1375,6 +1779,12 @@ export async function getRecentQueries(): Promise<RecentQuery[]> {
  */
 export async function saveRecentQueryToBackend(questionText: string): Promise<SaveRecentQueryResponse | null> {
   try {
+    // Validate questionText
+    if (!questionText || questionText.trim() === '') {
+      console.warn('Cannot save recent query: question text is empty');
+      return null;
+    }
+    
     const headers = await getAuthHeaders();
     
     // Get active role name for query parameter
@@ -1750,7 +2160,7 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
  * @param sessionId - Optional session ID to use (if not provided, will generate one)
  * @param retryCount - Internal retry counter for empty SSE stream handling
  */
-export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0, onProgress?: PipelineProgressCallback): Promise<QueryResponse> {
+export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0, onProgress?: PipelineProgressCallback, onSupervisorStream?: SupervisorStreamCallback): Promise<QueryResponse> {
   // Use provided sessionId or generate a new one (for backward compatibility)
   const currentSessionId = sessionId || generateSessionId();
   
@@ -1844,7 +2254,7 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
         const responseClone = response.clone();
         
         try {
-          return await readSSEStream(response, onProgress);
+          return await readSSEStream(response, onProgress, onSupervisorStream);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
           const responseHeaders = Object.fromEntries(response.headers.entries());

@@ -298,7 +298,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
   }
 
   // Check if we have data
-  const hasData = apiData.tableData && apiData.tableData.length > 0;
+  const hasData = apiData.tableData && Array.isArray(apiData.tableData) && apiData.tableData.length > 0 && apiData.tableData[0];
 
   // Extract axis labels from config (supports both new and old formats)
   const getXAxisLabel = () => {
@@ -1816,6 +1816,11 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     }
 
     // Default bar chart for other data types
+    // Safety check: ensure tableData exists and has at least one element
+    if (!tableData || !Array.isArray(tableData) || tableData.length === 0 || !tableData[0]) {
+      return <div className="text-slate-400 text-center py-8">No data available to visualize</div>;
+    }
+
     const firstDataKey = Object.keys(tableData[0]).find(key => 
       typeof tableData[0][key] === 'number' && key !== 'volume'
     );
@@ -2049,7 +2054,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         </div>
 
         <TabsContent value="data" className="p-6">
-          {hasData ? (
+          {hasData && data.tableData[0] ? (
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>

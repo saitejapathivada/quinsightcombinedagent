@@ -43,6 +43,10 @@ import {
   type PipelineProgressCallback,
   type SavedQuery,
   type RecentQuery,
+  type SupervisorStreamEvent,
+  type SupervisorTextDeltaEvent,
+  type SupervisorMessageEvent,
+  type ToolExecutionResultEvent,
 } from "./services/api";
 import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
 import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
@@ -57,7 +61,7 @@ const logoImage = '/vite.svg'; // Placeholder - replace with your logo
 type AppState = 'empty' | 'tracing' | 'running' | 'results';
 type ViewMode = 'dashboard' | 'conversation';
 
-type ConversationMessageType = 'user' | 'assistant-pipeline' | 'assistant-query' | 'assistant-data' | 'assistant-visualization' | 'assistant-insights';
+type ConversationMessageType = 'user' | 'assistant-streaming' | 'assistant-pipeline' | 'assistant-query' | 'assistant-data' | 'assistant-visualization' | 'assistant-insights';
 
 interface ConversationMessage {
   id: string;
@@ -65,14 +69,15 @@ interface ConversationMessage {
   content: string;
   data?: any; // For storing data, visualization, and insights content
   timestamp: Date;
+  isStreaming?: boolean; // For streaming messages that are still being updated
 }
 
 const executionSteps: ExecutionStep[] = [
   { id: 'router', label: 'Router', status: 'pending' },
   { id: 'guardrails', label: 'Guardrails', status: 'pending' },
+  { id: 'supervisor', label: 'Supervisor', status: 'pending' },
   { id: 'metadata', label: 'Metadata', status: 'pending' },
   { id: 'sql', label: 'SQL', status: 'pending' },
-  { id: 'execution', label: 'Execution', status: 'pending' },
   { id: 'results', label: 'Results', status: 'pending' },
 ];
 
@@ -423,6 +428,10 @@ export default function App() {
   const [conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
   const [conversationSessionKey, setConversationSessionKey] = useState(0);
   const [savedConversations, setSavedConversations] = useState<{id: string, title: string, messages: ConversationMessage[], timestamp: Date}[]>([]);
+  
+  // Use refs for streaming to avoid closure issues
+  const streamingMessageIdRef = useRef<string | null>(null);
+  const accumulatedStreamTextRef = useRef<string>('');
   
   // Use refs to track intervals for proper cleanup
   const stepIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -940,70 +949,192 @@ export default function App() {
     }
   };
 
-  const processConversationQuery = async (queryText: string) => {
-    setIsProcessingConversation(true);
-    setCurrentQuery(queryText);
+  // Handle supervisor streaming events
+  const handleSupervisorStream = (event: SupervisorStreamEvent) => {
+    console.log('Handling supervisor stream event:', event.event_type);
     
-    // Clear any existing timers
-    clearConversationTimers();
-    
-    // Reset steps for conversation
-    resetConversationSteps();
-    
-    // Force SessionTracing reset by changing key
-    setConversationSessionKey(prev => prev + 1);
-    
-    // Add user message
-    addConversationMessage('user', queryText);
-    
-    // Add pipeline progress message
-    addConversationMessage('assistant-pipeline', 'Processing Pipeline', { 
-      steps: conversationSteps,
-      query: queryText
-    });
-    
-    // Simulate processing delay before starting pipeline
-    await new Promise(resolve => setTimeout(resolve, 100));
-    
-    // Start execution steps pipeline for conversation
-    let currentStepIndex = 0;
-    
-    conversationStepIntervalRef.current = setInterval(() => {
-      if (currentStepIndex >= executionSteps.length) {
-        clearConversationTimers();
-        return;
-      }
-
-      setConversationSteps(prevSteps => {
-        const newSteps = [...prevSteps];
-        if (currentStepIndex < newSteps.length) {
-          newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'running' };
-        }
-        return newSteps;
-      });
-
-      const stepTimeout = setTimeout(() => {
-        setConversationSteps(prevSteps => {
-          const newSteps = [...prevSteps];
-          if (currentStepIndex < newSteps.length) {
-            newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'completed' };
-          }
-          return newSteps;
-        });
-
-        currentStepIndex++;
-        
-        if (currentStepIndex >= executionSteps.length) {
-          clearConversationTimers();
-          const resultsTimeout = setTimeout(() => {
-            handleConversationPipelineComplete();
-          }, 250);
-          conversationStepTimeoutRefs.current.add(resultsTimeout);
-        }
-      }, 150); // Faster execution for conversation mode
+    if (event.event_type === 'supervisor_message_start') {
+      // Start a new streaming message
+      const messageId = `msg-${Date.now()}-${Math.random()}`;
+      streamingMessageIdRef.current = messageId;
+      accumulatedStreamTextRef.current = '';
       
-      conversationStepTimeoutRefs.current.add(stepTimeout);
-    }, 200); // Faster interval for conversation mode
+      console.log('Starting new streaming message:', messageId);
+      
+      const message: ConversationMessage = {
+        id: messageId,
+        type: 'assistant-streaming',
+        content: '',
+        timestamp: new Date(),
+        isStreaming: true
+      };
+      
+      setConversation(prev => [...prev, message]);
+    } else if (event.event_type === 'supervisor_text_delta') {
+      // Accumulate text from delta events
+      const deltaEvent = event as SupervisorTextDeltaEvent;
+      const delta = deltaEvent.data.delta;
+      
+      // Update accumulated text in ref
+      accumulatedStreamTextRef.current += delta;
+      
+      console.log('Delta received:', {
+        delta: delta.substring(0, 50),
+        totalLength: accumulatedStreamTextRef.current.length,
+        messageId: streamingMessageIdRef.current
+      });
+      
+      // Update the streaming message with accumulated text
+      const currentMessageId = streamingMessageIdRef.current;
+      const currentText = accumulatedStreamTextRef.current;
+      
+      if (currentMessageId) {
+        setConversation(prev => 
+          prev.map(msg => 
+            msg.id === currentMessageId 
+              ? { ...msg, content: currentText }
+              : msg
+          )
+        );
+      }
+    } else if (event.event_type === 'supervisor_message_stop') {
+      // Finalize the streaming message
+      const currentMessageId = streamingMessageIdRef.current;
+      
+      console.log('Stopping streaming message:', currentMessageId);
+      
+      if (currentMessageId) {
+        setConversation(prev => 
+          prev.map(msg => 
+            msg.id === currentMessageId 
+              ? { ...msg, isStreaming: false }
+              : msg
+          )
+        );
+      }
+    } else if (event.event_type === 'supervisor_message') {
+      // Final complete message - use the clean text from this event
+      const messageEvent = event as SupervisorMessageEvent;
+      const finalText = messageEvent.data.content[0]?.text || '';
+      const currentMessageId = streamingMessageIdRef.current;
+      
+      console.log('Received final supervisor message:', {
+        messageId: currentMessageId,
+        textLength: finalText.length,
+        text: finalText.substring(0, 100)
+      });
+      
+      if (currentMessageId) {
+        // Update with clean final text and mark as complete
+        setConversation(prev => 
+          prev.map(msg => 
+            msg.id === currentMessageId 
+              ? { ...msg, content: finalText, isStreaming: false }
+              : msg
+          )
+        );
+        streamingMessageIdRef.current = null;
+        accumulatedStreamTextRef.current = '';
+      }
+    } else if (event.event_type === 'tool_execution_result') {
+      // Handle tool execution results - add query, data, visualization to conversation
+      const toolEvent = event as ToolExecutionResultEvent;
+      
+      console.log('Tool execution result in conversation:', toolEvent.tool_name);
+      
+      // Add SQL query message
+      if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.query) {
+        addConversationMessage('assistant-query', 'Query', { sql: toolEvent.data.result.query });
+      }
+      
+      // Add data message
+      if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.data) {
+        addConversationMessage('assistant-data', 'Data', { 
+          tableData: toolEvent.data.result.data,
+          convertedData: toolEvent.data.result.data
+        });
+      }
+      
+      // Add visualization message
+      if (toolEvent.tool_name === 'visualization_agent_tool' && toolEvent.data?.result?.visualization) {
+        const viz = toolEvent.data.result.visualization;
+        addConversationMessage('assistant-visualization', 'Visualization', {
+          description: viz.title || 'Data visualization',
+          type: viz.type || viz.chart_type,
+          chartData: viz.chart_data,
+          config: viz.config
+        });
+      }
+      
+      // Add insights message if available
+      if (toolEvent.tool_name === 'visualization_agent_tool' && toolEvent.data?.result?.visualization?.insights) {
+        addConversationMessage('assistant-insights', 'Insights', {
+          insights: toolEvent.data.result.visualization.insights
+        });
+      }
+    }
+  };
+
+  const processConversationQuery = async (queryText: string) => {
+    try {
+      setIsProcessingConversation(true);
+      setCurrentQuery(queryText);
+      setApiError(null);
+      
+      // Clear any existing timers
+      clearConversationTimers();
+      
+      // Add user message
+      addConversationMessage('user', queryText);
+      
+      // Ensure we have a session ID
+      let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
+      if (!currentSessionId) {
+        try {
+          const sessionResponse = await createSession();
+          currentSessionId = sessionResponse.sessionId;
+          setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
+        } catch (error) {
+          console.error('Failed to create session, generating local session ID:', error);
+          currentSessionId = generateSessionId();
+          setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
+        }
+      } else if (currentSessionId !== sessionId) {
+        setSessionId(currentSessionId);
+      }
+      
+      // Call API with supervisor stream handler and progress callback
+      const response = await apiExecuteQuery({ 
+        query: queryText, 
+        sessionId: currentSessionId,
+        onProgress: handlePipelineProgress,  // Track pipeline stages in conversation mode
+        onSupervisorStream: handleSupervisorStream
+      });
+      
+      // If we get a response with data, we can optionally display it
+      // For now, just mark as complete
+      setIsProcessingConversation(false);
+      
+      // Save to recent queries
+      try {
+        await saveRecentQueryToBackend(queryText);
+        const updatedRecent = await getRecentQueries();
+        setRecentQueries(updatedRecent);
+      } catch (error) {
+        console.error('Failed to save recent query:', error);
+      }
+      
+    } catch (error) {
+      console.error('Error processing conversation query:', error);
+      const errorMessage = handleApiError(error);
+      setApiError(errorMessage);
+      setIsProcessingConversation(false);
+      
+      // Add error message to conversation
+      addConversationMessage('assistant-streaming', errorMessage);
+    }
   };
 
   const saveConversation = () => {
@@ -1132,91 +1263,65 @@ export default function App() {
   const handleFaqClick = async (questionId: string, questionText: string) => {
     // Check if we're in conversation mode
     if (viewMode === 'conversation') {
-      // Handle FAQ in conversation mode
-      setIsProcessingConversation(true);
-      setCurrentQuery(questionText);
-      
-      // Clear any existing timers
-      clearConversationTimers();
-      
-      // Reset steps for conversation
-      resetConversationSteps();
-      
-      // Force SessionTracing reset by changing key
-      setConversationSessionKey(prev => prev + 1);
-      
-      // Add user message
-      addConversationMessage('user', questionText);
-      
-      // Add pipeline progress message
-      addConversationMessage('assistant-pipeline', 'Processing Pipeline', { 
-        steps: conversationSteps,
-        query: questionText
-      });
-      
-      // Create or get session ID - ensure we have one before making query
-      // Check sessionStorage first, then state, then create new one
-      let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
-      if (!currentSessionId) {
-        try {
-          const sessionResponse = await createSession();
-          currentSessionId = sessionResponse.sessionId;
-          setSessionId(currentSessionId);
-          sessionStorage.setItem('quinsight-session-id', currentSessionId);
-        } catch (error) {
-          console.error('Failed to create session, generating local session ID:', error);
-          currentSessionId = generateSessionId();
-          setSessionId(currentSessionId);
-          sessionStorage.setItem('quinsight-session-id', currentSessionId);
-        }
-      } else if (currentSessionId !== sessionId) {
-        // If we got it from sessionStorage but state is different, update state
-        setSessionId(currentSessionId);
-      }
-      
-      // Simulate processing delay before starting pipeline
-      await new Promise(resolve => setTimeout(resolve, 100));
-      
-      // Start execution steps pipeline for conversation
-      let currentStepIndex = 0;
-      
-      conversationStepIntervalRef.current = setInterval(() => {
-        if (currentStepIndex >= executionSteps.length) {
-          clearConversationTimers();
-          return;
-        }
-
-        setConversationSteps(prevSteps => {
-          const newSteps = [...prevSteps];
-          if (currentStepIndex < newSteps.length) {
-            newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'running' };
-          }
-          return newSteps;
-        });
-
-        const stepTimeout = setTimeout(() => {
-          setConversationSteps(prevSteps => {
-            const newSteps = [...prevSteps];
-            if (currentStepIndex < newSteps.length) {
-              newSteps[currentStepIndex] = { ...newSteps[currentStepIndex], status: 'completed' };
-            }
-            return newSteps;
-          });
-
-          currentStepIndex++;
-          
-          if (currentStepIndex >= executionSteps.length) {
-            clearConversationTimers();
-            const resultsTimeout = setTimeout(() => {
-              // Call FAQ API endpoint
-              handleFaqConversationComplete(questionId, questionText);
-            }, 250);
-            conversationStepTimeoutRefs.current.add(resultsTimeout);
-          }
-        }, 150);
+      // Handle FAQ in conversation mode with streaming
+      try {
+        setIsProcessingConversation(true);
+        setCurrentQuery(questionText);
+        setApiError(null);
         
-        conversationStepTimeoutRefs.current.add(stepTimeout);
-      }, 200);
+        // Clear any existing timers
+        clearConversationTimers();
+        
+        // Add user message
+        addConversationMessage('user', questionText);
+        
+        // Create or get session ID
+        let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
+        if (!currentSessionId) {
+          try {
+            const sessionResponse = await createSession();
+            currentSessionId = sessionResponse.sessionId;
+            setSessionId(currentSessionId);
+            sessionStorage.setItem('quinsight-session-id', currentSessionId);
+          } catch (error) {
+            console.error('Failed to create session, generating local session ID:', error);
+            currentSessionId = generateSessionId();
+            setSessionId(currentSessionId);
+            sessionStorage.setItem('quinsight-session-id', currentSessionId);
+          }
+        } else if (currentSessionId !== sessionId) {
+          setSessionId(currentSessionId);
+        }
+        
+        // Call FAQ API with supervisor stream handler and progress callback
+        const response = await executeFaqById(
+          questionId, 
+          currentSessionId, 
+          0, 
+          handlePipelineProgress, // onProgress callback to track stages
+          handleSupervisorStream // onSupervisorStream callback
+        );
+        
+        setIsProcessingConversation(false);
+        
+        // Save to recent queries
+        try {
+          await saveRecentQueryToBackend(questionText);
+          const updatedRecent = await getRecentQueries();
+          setRecentQueries(updatedRecent);
+        } catch (error) {
+          console.error('Failed to save recent query:', error);
+        }
+        
+      } catch (error) {
+        console.error('Error processing FAQ in conversation mode:', error);
+        const errorMessage = handleApiError(error);
+        setApiError(errorMessage);
+        setIsProcessingConversation(false);
+        
+        // Add error message to conversation
+        addConversationMessage('assistant-streaming', errorMessage);
+      }
       
       return;
     }
@@ -1565,6 +1670,24 @@ export default function App() {
               </div>
             )}
 
+            {message.type === 'assistant-streaming' && (
+              <div>
+                <div className="prose prose-sm max-w-none">
+                  {message.content ? (
+                    <p className="whitespace-pre-wrap">{message.content}</p>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                      <span className="text-sm text-muted-foreground">Thinking...</span>
+                    </div>
+                  )}
+                  {message.isStreaming && message.content && (
+                    <span className="inline-block w-2 h-4 bg-primary animate-pulse ml-1"></span>
+                  )}
+                </div>
+              </div>
+            )}
+
             {message.type === 'assistant-pipeline' && (
               <div>
                 <h4 className="font-medium mb-3 text-primary">⚡ Query Execution Pipeline</h4>
@@ -1842,6 +1965,7 @@ export default function App() {
               query={currentQuery}
               onLogsComplete={() => {}}
               shouldStop={!isProcessingConversation}
+              logs={sessionLogs}
             />
           </div>
           
