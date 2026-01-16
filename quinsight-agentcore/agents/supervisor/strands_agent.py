@@ -2525,108 +2525,108 @@ async def handler(payload: Dict[str, Any], context):
                                         try:
                                             chunk_count += 1
 
-                                        # Convert event to JSON-serializable format with industry-standard structure
-                                        converted_event = _convert_event_to_json(
-                                            event, request_id, session_id, len(accumulated_text))
+                                            # Convert event to JSON-serializable format with industry-standard structure
+                                            converted_event = _convert_event_to_json(
+                                                event, request_id, session_id, len(accumulated_text))
 
-                                        # Track time to first byte (for metrics/logging)
-                                        if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
-                                            first_byte_time = time.time()
-                                            time_to_first_byte = first_byte_time - supervisor_start
-                                            logger.info(
-                                                "[PERF] Supervisor Agent time to first byte - id=%s, ttfbb=%.3fs",
-                                                request_id, time_to_first_byte
-                                            )
-
-                                        # Handle AgentResult objects - extract final message
-                                        if hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
-                                            # This is an AgentResult - extract final_message
-                                            final_message = getattr(
-                                                event, 'message', None)
-                                            usage_metrics = getattr(
-                                                event, 'metrics', None)
-                                            stop_reason = getattr(
-                                                event, 'stop_reason', None)
-
-                                            # Extract usage metrics
-                                            if usage_metrics and hasattr(usage_metrics, 'accumulated_usage'):
-                                                accumulated_usage = getattr(
-                                                    usage_metrics, 'accumulated_usage', {})
-                                                if hasattr(accumulated_usage, 'inputTokens'):
-                                                    usage_metrics = {
-                                                        "inputTokens": getattr(accumulated_usage, 'inputTokens', 0),
-                                                        "outputTokens": getattr(accumulated_usage, 'outputTokens', 0),
-                                                        "totalTokens": getattr(accumulated_usage, 'totalTokens', 0)
-                                                    }
-
-                                            logger.info(
-                                                "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
-                                                request_id, stop_reason, chunk_count
-                                            )
-
-                                            # Extract text from final message
-                                            if final_message:
-                                                if isinstance(final_message, dict):
-                                                    content = final_message.get(
-                                                        "content", [])
-                                                elif hasattr(final_message, 'content'):
-                                                    content = getattr(
-                                                        final_message, 'content', [])
-                                                else:
-                                                    content = []
-
-                                                for content_block in content:
-                                                    if isinstance(content_block, dict) and "text" in content_block:
-                                                        text_content = content_block["text"]
-                                                        if text_content:
-                                                            accumulated_text += text_content
-
-                                            # Yield converted AgentResult event
-                                            if converted_event:
-                                                yield converted_event
-
-                                            # Flush any remaining text batch before breaking
-                                            if text_batch_buffer:
-                                                yield {
-                                                    "event_type": "supervisor_text_delta",
-                                                    "source": "supervisor_agent",
-                                                    "timestamp": int(time.time() * 1000),
-                                                    "data": {
-                                                        "delta": text_batch_buffer,
-                                                        "content_block_index": 0,
-                                                        "accumulated_length": len(accumulated_text),
-                                                        "batched": True,
-                                                        "batch_size": len(text_batch_buffer)
-                                                    },
-                                                    "metadata": {
-                                                        "request_id": request_id,
-                                                        "session_id": session_id or request_id
-                                                    }
-                                                }
-                                                text_batch_buffer = ""
-
-                                            # Break if end_turn, continue if tool_use
-                                            if stop_reason == "end_turn":
-                                                stream_completed_successfully = True  # Mark as successful completion
-                                                break
-                                            elif stop_reason == "tool_use":
-                                                continue
-                                            else:
-                                                break
-
-                                        # Handle TextStreamEvent - accumulate text deltas with batching
-                                        elif isinstance(event, TextStreamEvent):
-                                            delta_text = event.delta.get("text", "") if isinstance(
-                                                event.delta, dict) else ""
-                                            if delta_text:
-                                                accumulated_text += delta_text
-                                                text_batch_buffer += delta_text
-
-                                                logger.debug(
-                                                    "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
-                                                    request_id, len(delta_text), len(
-                                                        accumulated_text), len(text_batch_buffer)
+                                            # Track time to first byte (for metrics/logging)
+                                            if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
+                                                first_byte_time = time.time()
+                                                time_to_first_byte = first_byte_time - supervisor_start
+                                                logger.info(
+                                                    "[PERF] Supervisor Agent time to first byte - id=%s, ttfbb=%.3fs",
+                                                    request_id, time_to_first_byte
                                                 )
+
+                                            # Handle AgentResult objects - extract final message
+                                            if hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
+                                                # This is an AgentResult - extract final_message
+                                                final_message = getattr(
+                                                    event, 'message', None)
+                                                usage_metrics = getattr(
+                                                    event, 'metrics', None)
+                                                stop_reason = getattr(
+                                                    event, 'stop_reason', None)
+
+                                                # Extract usage metrics
+                                                if usage_metrics and hasattr(usage_metrics, 'accumulated_usage'):
+                                                    accumulated_usage = getattr(
+                                                        usage_metrics, 'accumulated_usage', {})
+                                                    if hasattr(accumulated_usage, 'inputTokens'):
+                                                        usage_metrics = {
+                                                            "inputTokens": getattr(accumulated_usage, 'inputTokens', 0),
+                                                            "outputTokens": getattr(accumulated_usage, 'outputTokens', 0),
+                                                            "totalTokens": getattr(accumulated_usage, 'totalTokens', 0)
+                                                        }
+
+                                                logger.info(
+                                                    "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
+                                                    request_id, stop_reason, chunk_count
+                                                )
+
+                                                # Extract text from final message
+                                                if final_message:
+                                                    if isinstance(final_message, dict):
+                                                        content = final_message.get(
+                                                            "content", [])
+                                                    elif hasattr(final_message, 'content'):
+                                                        content = getattr(
+                                                            final_message, 'content', [])
+                                                    else:
+                                                        content = []
+
+                                                    for content_block in content:
+                                                        if isinstance(content_block, dict) and "text" in content_block:
+                                                            text_content = content_block["text"]
+                                                            if text_content:
+                                                                accumulated_text += text_content
+
+                                                # Yield converted AgentResult event
+                                                if converted_event:
+                                                    yield converted_event
+
+                                                # Flush any remaining text batch before breaking
+                                                if text_batch_buffer:
+                                                    yield {
+                                                        "event_type": "supervisor_text_delta",
+                                                        "source": "supervisor_agent",
+                                                        "timestamp": int(time.time() * 1000),
+                                                        "data": {
+                                                            "delta": text_batch_buffer,
+                                                            "content_block_index": 0,
+                                                            "accumulated_length": len(accumulated_text),
+                                                            "batched": True,
+                                                            "batch_size": len(text_batch_buffer)
+                                                        },
+                                                        "metadata": {
+                                                            "request_id": request_id,
+                                                            "session_id": session_id or request_id
+                                                        }
+                                                    }
+                                                    text_batch_buffer = ""
+
+                                                # Break if end_turn, continue if tool_use
+                                                if stop_reason == "end_turn":
+                                                    stream_completed_successfully = True  # Mark as successful completion
+                                                    break
+                                                elif stop_reason == "tool_use":
+                                                    continue
+                                                else:
+                                                    break
+
+                                            # Handle TextStreamEvent - accumulate text deltas with batching
+                                            elif isinstance(event, TextStreamEvent):
+                                                delta_text = event.delta.get("text", "") if isinstance(
+                                                    event.delta, dict) else ""
+                                                if delta_text:
+                                                    accumulated_text += delta_text
+                                                    text_batch_buffer += delta_text
+
+                                                    logger.debug(
+                                                        "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
+                                                        request_id, len(delta_text), len(
+                                                            accumulated_text), len(text_batch_buffer)
+                                                    )
 
                                                 # Check if we should flush the batch
                                                 current_time = time.time()
@@ -2680,64 +2680,64 @@ async def handler(payload: Dict[str, Any], context):
 
                                             # Don't yield the individual converted event - we're batching instead
 
-                                        # Handle ModelStreamChunkEvent - log for observability
-                                        elif isinstance(event, ModelStreamChunkEvent):
-                                            logger.debug(
-                                                "[STREAM] Raw chunk received - id=%s",
-                                                request_id
-                                            )
-                                            # Don't yield ModelStreamChunkEvent (filtered in converter)
+                                            # Handle ModelStreamChunkEvent - log for observability
+                                            elif isinstance(event, ModelStreamChunkEvent):
+                                                logger.debug(
+                                                    "[STREAM] Raw chunk received - id=%s",
+                                                    request_id
+                                                )
+                                                # Don't yield ModelStreamChunkEvent (filtered in converter)
 
-                                        # Handle ToolUseStreamEvent - track tool invocations
-                                        elif isinstance(event, ToolUseStreamEvent):
-                                            current_tool_use = event.current_tool_use
-                                            tool_name = current_tool_use.get("name", "") if isinstance(
-                                                current_tool_use, dict) else getattr(current_tool_use, 'name', '')
-                                            tool_use_id = current_tool_use.get("toolUseId", "") if isinstance(
-                                                current_tool_use, dict) else getattr(current_tool_use, 'toolUseId', '')
+                                            # Handle ToolUseStreamEvent - track tool invocations
+                                            elif isinstance(event, ToolUseStreamEvent):
+                                                current_tool_use = event.current_tool_use
+                                                tool_name = current_tool_use.get("name", "") if isinstance(
+                                                    current_tool_use, dict) else getattr(current_tool_use, 'name', '')
+                                                tool_use_id = current_tool_use.get("toolUseId", "") if isinstance(
+                                                    current_tool_use, dict) else getattr(current_tool_use, 'toolUseId', '')
 
-                                            tool_request_sequence += 1
-                                            logger.info(
-                                                "[STREAM] Tool use detected - id=%s, tool_name=%s, sequence=%d",
-                                                request_id, tool_name, tool_request_sequence
-                                            )
+                                                tool_request_sequence += 1
+                                                logger.info(
+                                                    "[STREAM] Tool use detected - id=%s, tool_name=%s, sequence=%d",
+                                                    request_id, tool_name, tool_request_sequence
+                                                )
 
-                                            # Update converted event with request sequence
-                                            if converted_event and isinstance(converted_event, dict):
-                                                if "data" in converted_event:
-                                                    converted_event["data"]["request_sequence"] = tool_request_sequence
+                                                # Update converted event with request sequence
+                                                if converted_event and isinstance(converted_event, dict):
+                                                    if "data" in converted_event:
+                                                        converted_event["data"]["request_sequence"] = tool_request_sequence
 
-                                            # Yield converted supervisor tool request event
-                                            if converted_event:
-                                                yield converted_event
+                                                # Yield converted supervisor tool request event
+                                                if converted_event:
+                                                    yield converted_event
 
-                                            # Emit tool execution start event
-                                            yield {
-                                                "event_type": "tool_execution_start",
-                                                "source": "tool",
-                                                "tool_name": tool_name,
-                                                "timestamp": int(time.time() * 1000),
-                                                "data": {
-                                                    "tool_use_id": tool_use_id,
-                                                    "execution_id": f"exec_{tool_use_id}",
-                                                    "input": current_tool_use.get("input", {}) if isinstance(current_tool_use, dict) else getattr(current_tool_use, 'input', {})
-                                                },
-                                                "metadata": {
-                                                    "request_id": request_id,
-                                                    "session_id": session_id or request_id,
-                                                    "parent_tool_use_id": tool_use_id
+                                                # Emit tool execution start event
+                                                yield {
+                                                    "event_type": "tool_execution_start",
+                                                    "source": "tool",
+                                                    "tool_name": tool_name,
+                                                    "timestamp": int(time.time() * 1000),
+                                                    "data": {
+                                                        "tool_use_id": tool_use_id,
+                                                        "execution_id": f"exec_{tool_use_id}",
+                                                        "input": current_tool_use.get("input", {}) if isinstance(current_tool_use, dict) else getattr(current_tool_use, 'input', {})
+                                                    },
+                                                    "metadata": {
+                                                        "request_id": request_id,
+                                                        "session_id": session_id or request_id,
+                                                        "parent_tool_use_id": tool_use_id
+                                                    }
                                                 }
-                                            }
 
-                                        # Handle dict events that might contain final message or text deltas
-                                        elif isinstance(event, dict):
-                                            # Check if converted event is a text delta that needs batching
-                                            if converted_event and converted_event.get("event_type") == "supervisor_text_delta":
-                                                delta_text = converted_event.get(
-                                                    "data", {}).get("delta", "")
-                                                if delta_text:
-                                                    accumulated_text += delta_text
-                                                    text_batch_buffer += delta_text
+                                            # Handle dict events that might contain final message or text deltas
+                                            elif isinstance(event, dict):
+                                                # Check if converted event is a text delta that needs batching
+                                                if converted_event and converted_event.get("event_type") == "supervisor_text_delta":
+                                                    delta_text = converted_event.get(
+                                                        "data", {}).get("delta", "")
+                                                    if delta_text:
+                                                        accumulated_text += delta_text
+                                                        text_batch_buffer += delta_text
 
                                                     # Check if we should flush the batch (same logic as TextStreamEvent)
                                                     current_time = time.time()
@@ -2775,189 +2775,366 @@ async def handler(payload: Dict[str, Any], context):
                                                         last_batch_time = current_time
 
                                                     # Don't yield the individual converted event - we're batching
-                                            else:
-                                                # Check if this is a message event (for text extraction)
-                                                if "message" in event:
-                                                    message_data = event["message"]
-                                                    if isinstance(message_data, dict) and "content" in message_data:
-                                                        # Extract text from message content
-                                                        for content_block in message_data.get("content", []):
-                                                            if isinstance(content_block, dict) and "text" in content_block:
+                                                else:
+                                                    # Check if this is a message event (for text extraction)
+                                                    if "message" in event:
+                                                        message_data = event["message"]
+                                                        if isinstance(message_data, dict) and "content" in message_data:
+                                                            # Extract text from message content
+                                                            for content_block in message_data.get("content", []):
+                                                                if isinstance(content_block, dict) and "text" in content_block:
+                                                                    text_content = content_block["text"]
+                                                                    if text_content:
+                                                                        accumulated_text += text_content
+
+                                                    # Yield converted event (if not filtered and not a text delta)
+                                                    if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
+                                                        yield converted_event
+
+                                            # Handle ModelStopReason - final event with complete message
+                                            elif isinstance(event, ModelStopReason):
+                                                final_message = event.message
+                                                usage_metrics = event.usage
+                                                stream_metrics = event.metrics
+                                                stop_reason = event.stop_reason
+
+                                                logger.info(
+                                                    "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
+                                                    request_id, stop_reason, chunk_count
+                                                )
+
+                                                # Yield converted event
+                                                if converted_event:
+                                                    yield converted_event
+
+                                                # NULL CHECK: Ensure final_message exists
+                                                if not final_message:
+                                                    logger.error(
+                                                        f"ModelStopReason received but final_message is None: id={request_id}, stop_reason={stop_reason}")
+                                                    # Handle error case based on stop_reason
+                                                    if stop_reason == "end_turn":
+                                                        break
+                                                    elif stop_reason == "tool_use":
+                                                        continue
+                                                    else:
+                                                        break
+
+                                                # Clear tool_calls for this iteration (prevent accumulation)
+                                                tool_calls = []
+
+                                                # Extract complete content from final message
+                                                content = None
+                                                if isinstance(final_message, dict):
+                                                    content = final_message.get(
+                                                        "content", [])
+                                                elif hasattr(final_message, 'content'):
+                                                    content = getattr(
+                                                        final_message, 'content', [])
+
+                                                if content:
+                                                    for content_block in content:
+                                                        if isinstance(content_block, dict):
+                                                            if "text" in content_block:
                                                                 text_content = content_block["text"]
                                                                 if text_content:
                                                                     accumulated_text += text_content
+                                                            elif "toolUse" in content_block:
+                                                                tool_calls.append(
+                                                                    content_block["toolUse"])
+                                                            elif "toolResult" in content_block:
+                                                                # Parse tool result to extract structured data
+                                                                tool_result = content_block["toolResult"]
+                                                                try:
+                                                                    # Tool result may be a string (JSON) or dict
+                                                                    if isinstance(tool_result, str):
+                                                                        tool_result_data = json.loads(
+                                                                            tool_result)
+                                                                    else:
+                                                                        tool_result_data = tool_result
 
-                                                # Yield converted event (if not filtered and not a text delta)
-                                                if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
+                                                                    # Extract query, data, visualization from tool results
+                                                                    if "query" in tool_result_data:
+                                                                        extracted_query = tool_result_data.get(
+                                                                            "query")
+                                                                    if "data" in tool_result_data:
+                                                                        extracted_data = tool_result_data.get(
+                                                                            "data", [])
+                                                                    if "visualization" in tool_result_data:
+                                                                        extracted_viz = tool_result_data.get(
+                                                                            "visualization", {})
+
+                                                                    # Determine which tool this result belongs to based on content
+                                                                    tool_name = None
+                                                                    if extracted_query and not extracted_data:
+                                                                        tool_name = "query_exec_agent_tool"
+                                                                    elif extracted_data and not extracted_viz:
+                                                                        tool_name = "query_exec_agent_tool"
+                                                                    elif extracted_viz:
+                                                                        tool_name = "visualization_agent_tool"
+                                                                    elif "grounding" in tool_result_data or "tables" in tool_result_data:
+                                                                        tool_name = "metadata_agent_tool"
+
+                                                                    # Emit tool execution result event
+                                                                    if tool_name:
+                                                                        yield {
+                                                                            "event_type": "tool_execution_result",
+                                                                            "source": "tool",
+                                                                            "tool_name": tool_name,
+                                                                            "timestamp": int(time.time() * 1000),
+                                                                            "data": {
+                                                                                "execution_id": f"exec_{request_id}_{tool_name}",
+                                                                                "status": "success",
+                                                                                "result": {
+                                                                                    "query": extracted_query,
+                                                                                    # Limit for event size
+                                                                                    "data": extracted_data[:10] if extracted_data else [],
+                                                                                    "data_row_count": len(extracted_data) if extracted_data else 0,
+                                                                                    "visualization": extracted_viz if extracted_viz else None
+                                                                                },
+                                                                                "performance": {
+                                                                                    "execution_time_ms": 0  # Will be populated from tool metrics if available
+                                                                                }
+                                                                            },
+                                                                            "metadata": {
+                                                                                "request_id": request_id,
+                                                                                "session_id": session_id or request_id
+                                                                            }
+                                                                        }
+
+                                                                    # Emit completion events for tools based on tool result content
+                                                                    if extracted_query:
+                                                                        yield _emit_pipeline_progress("sql", "completed", request_id=request_id, session_id=session_id, query=extracted_query, message="SQL query generated")
+                                                                    if extracted_data:
+                                                                        yield _emit_pipeline_progress("execution", "completed", request_id=request_id, session_id=session_id, rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
+                                                                    if extracted_viz:
+                                                                        yield _emit_pipeline_progress("results", "completed", request_id=request_id, session_id=session_id, message="Visualization generated")
+
+                                                                    logger.debug(
+                                                                        "[STREAM] Tool result parsed - id=%s, has_query=%s, has_data=%s, has_viz=%s",
+                                                                        request_id, extracted_query is not None, len(
+                                                                            extracted_data) > 0, len(extracted_viz) > 0
+                                                                    )
+                                                                except Exception as parse_error:
+                                                                    logger.warning(
+                                                                        f"Failed to parse tool result: id={request_id}, error={parse_error}")
+
+                                                # Handle all stop reasons
+                                                if stop_reason == "tool_use" and tool_calls:
+                                                    logger.info(
+                                                        "[STREAM] Tools requested by Supervisor - id=%s, tool_count=%d",
+                                                        request_id, len(
+                                                            tool_calls)
+                                                    )
+
+                                                    # Emit pipeline progress for each tool call
+                                                    for tool_call in tool_calls:
+                                                        tool_name = tool_call.get(
+                                                            "name", "")
+
+                                                        # Emit progress based on tool name
+                                                        if tool_name == "metadata_agent_tool":
+                                                            yield _emit_pipeline_progress("metadata", "in_progress", request_id=request_id, session_id=session_id, message="Discovering relevant tables and columns")
+                                                            logger.info(
+                                                                "[STREAM] Metadata agent tool requested - id=%s",
+                                                                request_id
+                                                            )
+                                                        elif tool_name == "query_exec_agent_tool":
+                                                            yield _emit_pipeline_progress("sql", "in_progress", request_id=request_id, session_id=session_id, message="Generating SQL query")
+                                                            logger.info(
+                                                                "[STREAM] QueryExec agent tool requested - id=%s",
+                                                                request_id
+                                                            )
+                                                        elif tool_name == "visualization_agent_tool":
+                                                            yield _emit_pipeline_progress("results", "in_progress", request_id=request_id, session_id=session_id, message="Generating visualization")
+                                                            logger.info(
+                                                                "[STREAM] Visualization agent tool requested - id=%s",
+                                                                request_id
+                                                            )
+
+                                                    # Clear tool_calls after processing (for next iteration)
+                                                    tool_calls = []
+                                                    # Continue streaming - Strands SDK will execute tools and continue
+                                                    continue
+
+                                                elif stop_reason == "end_turn":
+                                                    # Normal completion - flush any remaining text batch
+                                                    if text_batch_buffer:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(time.time() * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
+                                                        }
+                                                        text_batch_buffer = ""
+                                                    break
+                                                elif stop_reason == "max_tokens":
+                                                    # Token limit reached - flush batch and break
+                                                    if text_batch_buffer:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(time.time() * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
+                                                        }
+                                                        text_batch_buffer = ""
+                                                    logger.warning(
+                                                        f"Max tokens reached: id={request_id}")
+                                                    break
+                                                elif stop_reason == "content_filtered":
+                                                    # Content was filtered - flush batch and break
+                                                    if text_batch_buffer:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(time.time() * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
+                                                        }
+                                                        text_batch_buffer = ""
+                                                    logger.warning(
+                                                        f"Content filtered: id={request_id}")
+                                                    break
+                                                elif stop_reason == "guardrail_intervened":
+                                                    # Guardrail intervened - flush batch and break
+                                                    if text_batch_buffer:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(time.time() * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
+                                                        }
+                                                        text_batch_buffer = ""
+                                                    logger.warning(
+                                                        f"Guardrail intervened: id={request_id}")
+                                                    break
+                                                elif stop_reason == "interrupt":
+                                                    # Interrupted - flush batch and break
+                                                    if text_batch_buffer:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(time.time() * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
+                                                        }
+                                                        text_batch_buffer = ""
+                                                    logger.info(
+                                                        f"Stream interrupted: id={request_id}")
+                                                    break
+                                                elif stop_reason == "stop_sequence":
+                                                    # Stop sequence encountered - flush batch and break
+                                                    if text_batch_buffer:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(time.time() * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
+                                                        }
+                                                        text_batch_buffer = ""
+                                                    logger.info(
+                                                        f"Stop sequence encountered: id={request_id}")
+                                                    break
+                                                else:
+                                                    # Unknown stop reason - flush batch and break
+                                                    if text_batch_buffer:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(time.time() * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
+                                                        }
+                                                        text_batch_buffer = ""
+                                                    logger.warning(
+                                                        f"Unknown stop reason: {stop_reason}, id={request_id}")
+                                                    break
+
+                                            # Fallback: Handle any other event types
+                                            else:
+                                                # Yield converted event if available (handles unknown types)
+                                                if converted_event:
                                                     yield converted_event
 
-                                        # Handle ModelStopReason - final event with complete message
-                                        elif isinstance(event, ModelStopReason):
-                                            final_message = event.message
-                                            usage_metrics = event.usage
-                                            stream_metrics = event.metrics
-                                            stop_reason = event.stop_reason
-
+                                        except (GeneratorExit, asyncio.CancelledError) as cancel_error:
+                                            # Client disconnected - stop processing this request
+                                            cancellation_duration = int(
+                                                (time.time() - request_start) * 1000)
                                             logger.info(
-                                                "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
-                                                request_id, stop_reason, chunk_count
+                                                f"Request cancelled by user: id={request_id}, "
+                                                f"error={type(cancel_error).__name__}, chunks_processed={chunk_count}, "
+                                                f"duration={cancellation_duration}ms, session_id={session_id or request_id}"
                                             )
 
-                                            # Yield converted event
-                                            if converted_event:
-                                                yield converted_event
-
-                                            # NULL CHECK: Ensure final_message exists
-                                            if not final_message:
-                                                logger.error(
-                                                    f"ModelStopReason received but final_message is None: id={request_id}, stop_reason={stop_reason}")
-                                                # Handle error case based on stop_reason
-                                                if stop_reason == "end_turn":
-                                                    break
-                                                elif stop_reason == "tool_use":
-                                                    continue
-                                                else:
-                                                    break
-
-                                            # Clear tool_calls for this iteration (prevent accumulation)
-                                            tool_calls = []
-
-                                            # Extract complete content from final message
-                                            content = None
-                                            if isinstance(final_message, dict):
-                                                content = final_message.get(
-                                                    "content", [])
-                                            elif hasattr(final_message, 'content'):
-                                                content = getattr(
-                                                    final_message, 'content', [])
-
-                                            if content:
-                                                for content_block in content:
-                                                    if isinstance(content_block, dict):
-                                                        if "text" in content_block:
-                                                            text_content = content_block["text"]
-                                                            if text_content:
-                                                                accumulated_text += text_content
-                                                        elif "toolUse" in content_block:
-                                                            tool_calls.append(
-                                                                content_block["toolUse"])
-                                                        elif "toolResult" in content_block:
-                                                            # Parse tool result to extract structured data
-                                                            tool_result = content_block["toolResult"]
-                                                            try:
-                                                                # Tool result may be a string (JSON) or dict
-                                                                if isinstance(tool_result, str):
-                                                                    tool_result_data = json.loads(
-                                                                        tool_result)
-                                                                else:
-                                                                    tool_result_data = tool_result
-
-                                                                # Extract query, data, visualization from tool results
-                                                                if "query" in tool_result_data:
-                                                                    extracted_query = tool_result_data.get(
-                                                                        "query")
-                                                                if "data" in tool_result_data:
-                                                                    extracted_data = tool_result_data.get(
-                                                                        "data", [])
-                                                                if "visualization" in tool_result_data:
-                                                                    extracted_viz = tool_result_data.get(
-                                                                        "visualization", {})
-
-                                                                # Determine which tool this result belongs to based on content
-                                                                tool_name = None
-                                                                if extracted_query and not extracted_data:
-                                                                    tool_name = "query_exec_agent_tool"
-                                                                elif extracted_data and not extracted_viz:
-                                                                    tool_name = "query_exec_agent_tool"
-                                                                elif extracted_viz:
-                                                                    tool_name = "visualization_agent_tool"
-                                                                elif "grounding" in tool_result_data or "tables" in tool_result_data:
-                                                                    tool_name = "metadata_agent_tool"
-
-                                                                # Emit tool execution result event
-                                                                if tool_name:
-                                                                    yield {
-                                                                        "event_type": "tool_execution_result",
-                                                                        "source": "tool",
-                                                                        "tool_name": tool_name,
-                                                                        "timestamp": int(time.time() * 1000),
-                                                                        "data": {
-                                                                            "execution_id": f"exec_{request_id}_{tool_name}",
-                                                                            "status": "success",
-                                                                            "result": {
-                                                                                "query": extracted_query,
-                                                                                # Limit for event size
-                                                                                "data": extracted_data[:10] if extracted_data else [],
-                                                                                "data_row_count": len(extracted_data) if extracted_data else 0,
-                                                                                "visualization": extracted_viz if extracted_viz else None
-                                                                            },
-                                                                            "performance": {
-                                                                                "execution_time_ms": 0  # Will be populated from tool metrics if available
-                                                                            }
-                                                                        },
-                                                                        "metadata": {
-                                                                            "request_id": request_id,
-                                                                            "session_id": session_id or request_id
-                                                                        }
-                                                                    }
-
-                                                                # Emit completion events for tools based on tool result content
-                                                                if extracted_query:
-                                                                    yield _emit_pipeline_progress("sql", "completed", request_id=request_id, session_id=session_id, query=extracted_query, message="SQL query generated")
-                                                                if extracted_data:
-                                                                    yield _emit_pipeline_progress("execution", "completed", request_id=request_id, session_id=session_id, rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
-                                                                if extracted_viz:
-                                                                    yield _emit_pipeline_progress("results", "completed", request_id=request_id, session_id=session_id, message="Visualization generated")
-
-                                                                logger.debug(
-                                                                    "[STREAM] Tool result parsed - id=%s, has_query=%s, has_data=%s, has_viz=%s",
-                                                                    request_id, extracted_query is not None, len(
-                                                                        extracted_data) > 0, len(extracted_viz) > 0
-                                                                )
-                                                            except Exception as parse_error:
-                                                                logger.warning(
-                                                                    f"Failed to parse tool result: id={request_id}, error={parse_error}")
-
-                                            # Handle all stop reasons
-                                            if stop_reason == "tool_use" and tool_calls:
-                                                logger.info(
-                                                    "[STREAM] Tools requested by Supervisor - id=%s, tool_count=%d",
-                                                    request_id, len(tool_calls)
-                                                )
-
-                                                # Emit pipeline progress for each tool call
-                                                for tool_call in tool_calls:
-                                                    tool_name = tool_call.get(
-                                                        "name", "")
-
-                                                    # Emit progress based on tool name
-                                                    if tool_name == "metadata_agent_tool":
-                                                        yield _emit_pipeline_progress("metadata", "in_progress", request_id=request_id, session_id=session_id, message="Discovering relevant tables and columns")
-                                                        logger.info(
-                                                            "[STREAM] Metadata agent tool requested - id=%s",
-                                                            request_id
-                                                        )
-                                                    elif tool_name == "query_exec_agent_tool":
-                                                        yield _emit_pipeline_progress("sql", "in_progress", request_id=request_id, session_id=session_id, message="Generating SQL query")
-                                                        logger.info(
-                                                            "[STREAM] QueryExec agent tool requested - id=%s",
-                                                            request_id
-                                                        )
-                                                    elif tool_name == "visualization_agent_tool":
-                                                        yield _emit_pipeline_progress("results", "in_progress", request_id=request_id, session_id=session_id, message="Generating visualization")
-                                                        logger.info(
-                                                            "[STREAM] Visualization agent tool requested - id=%s",
-                                                            request_id
-                                                        )
-
-                                                # Clear tool_calls after processing (for next iteration)
-                                                tool_calls = []
-                                                # Continue streaming - Strands SDK will execute tools and continue
-                                                continue
-
-                                            elif stop_reason == "end_turn":
-                                                # Normal completion - flush any remaining text batch
-                                                if text_batch_buffer:
+                                            # Flush any remaining text batch before stopping
+                                            if text_batch_buffer:
+                                                try:
                                                     yield {
                                                         "event_type": "supervisor_text_delta",
                                                         "source": "supervisor_agent",
@@ -2975,255 +3152,79 @@ async def handler(payload: Dict[str, Any], context):
                                                         }
                                                     }
                                                     text_batch_buffer = ""
-                                                break
-                                            elif stop_reason == "max_tokens":
-                                                # Token limit reached - flush batch and break
-                                                if text_batch_buffer:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                logger.warning(
-                                                    f"Max tokens reached: id={request_id}")
-                                                break
-                                            elif stop_reason == "content_filtered":
-                                                # Content was filtered - flush batch and break
-                                                if text_batch_buffer:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                logger.warning(
-                                                    f"Content filtered: id={request_id}")
-                                                break
-                                            elif stop_reason == "guardrail_intervened":
-                                                # Guardrail intervened - flush batch and break
-                                                if text_batch_buffer:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                logger.warning(
-                                                    f"Guardrail intervened: id={request_id}")
-                                                break
-                                            elif stop_reason == "interrupt":
-                                                # Interrupted - flush batch and break
-                                                if text_batch_buffer:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                logger.info(
-                                                    f"Stream interrupted: id={request_id}")
-                                                break
-                                            elif stop_reason == "stop_sequence":
-                                                # Stop sequence encountered - flush batch and break
-                                                if text_batch_buffer:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                logger.info(
-                                                    f"Stop sequence encountered: id={request_id}")
-                                                break
-                                            else:
-                                                # Unknown stop reason - flush batch and break
-                                                if text_batch_buffer:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                logger.warning(
-                                                    f"Unknown stop reason: {stop_reason}, id={request_id}")
-                                                break
+                                                except:
+                                                    # Client already disconnected, ignore
+                                                    pass
 
-                                        # Fallback: Handle any other event types
-                                        else:
-                                            # Yield converted event if available (handles unknown types)
-                                            if converted_event:
-                                                yield converted_event
-
-                                    except (GeneratorExit, asyncio.CancelledError) as cancel_error:
-                                        # Client disconnected - stop processing this request
-                                        cancellation_duration = int(
-                                            (time.time() - request_start) * 1000)
-                                        logger.info(
-                                            f"Request cancelled by user: id={request_id}, "
-                                            f"error={type(cancel_error).__name__}, chunks_processed={chunk_count}, "
-                                            f"duration={cancellation_duration}ms, session_id={session_id or request_id}"
-                                        )
-
-                                        # Flush any remaining text batch before stopping
-                                        if text_batch_buffer:
+                                            # Emit cancellation event (if client still connected)
                                             try:
                                                 yield {
-                                                    "event_type": "supervisor_text_delta",
-                                                    "source": "supervisor_agent",
+                                                    "event_type": "generation_cancelled",
+                                                    "source": "orchestrator",
                                                     "timestamp": int(time.time() * 1000),
                                                     "data": {
-                                                        "delta": text_batch_buffer,
-                                                        "content_block_index": 0,
-                                                        "accumulated_length": len(accumulated_text),
-                                                        "batched": True,
-                                                        "batch_size": len(text_batch_buffer)
+                                                        "message": "Generation stopped by user",
+                                                        "request_id": request_id
                                                     },
                                                     "metadata": {
                                                         "request_id": request_id,
-                                                        "session_id": session_id or request_id
+                                                        "session_id": session_id or request_id,
+                                                        "status": "cancelled",
+                                                        "chunks_processed": chunk_count,
+                                                        "duration_ms": cancellation_duration
                                                     }
                                                 }
-                                                text_batch_buffer = ""
                                             except:
                                                 # Client already disconnected, ignore
                                                 pass
 
-                                        # Emit cancellation event (if client still connected)
-                                        try:
-                                            yield {
-                                                "event_type": "generation_cancelled",
-                                                "source": "orchestrator",
-                                                "timestamp": int(time.time() * 1000),
-                                                "data": {
-                                                    "message": "Generation stopped by user",
-                                                    "request_id": request_id
-                                                },
-                                                "metadata": {
-                                                    "request_id": request_id,
-                                                    "session_id": session_id or request_id,
-                                                    "status": "cancelled",
-                                                    "chunks_processed": chunk_count,
-                                                    "duration_ms": cancellation_duration
-                                                }
-                                            }
-                                        except:
-                                            # Client already disconnected, ignore
-                                            pass
+                                            # Break the loop - stops consuming more events
+                                            # This is the KEY action that stops generation
+                                            # Session remains alive - conversation history preserved
+                                            break
 
-                                        # Break the loop - stops consuming more events
-                                        # This is the KEY action that stops generation
-                                        # Session remains alive - conversation history preserved
-                                        break
+                                        except BrokenPipeError as pipe_error:
+                                            # Connection broken (alternative cancellation signal)
+                                            cancellation_duration = int(
+                                                (time.time() - request_start) * 1000)
+                                            logger.info(
+                                                f"Connection broken: id={request_id}, "
+                                                f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
+                                            )
 
-                                    except BrokenPipeError as pipe_error:
-                                        # Connection broken (alternative cancellation signal)
-                                        cancellation_duration = int(
-                                            (time.time() - request_start) * 1000)
-                                        logger.info(
-                                            f"Connection broken: id={request_id}, "
-                                            f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
-                                        )
-
-                                        # Flush any remaining text batch
-                                        if text_batch_buffer:
-                                            try:
-                                                yield {
-                                                    "event_type": "supervisor_text_delta",
-                                                    "source": "supervisor_agent",
-                                                    "timestamp": int(time.time() * 1000),
-                                                    "data": {
-                                                        "delta": text_batch_buffer,
-                                                        "content_block_index": 0,
-                                                        "accumulated_length": len(accumulated_text),
-                                                        "batched": True,
-                                                        "batch_size": len(text_batch_buffer)
-                                                    },
-                                                    "metadata": {
-                                                        "request_id": request_id,
-                                                        "session_id": session_id or request_id
+                                            # Flush any remaining text batch
+                                            if text_batch_buffer:
+                                                try:
+                                                    yield {
+                                                        "event_type": "supervisor_text_delta",
+                                                        "source": "supervisor_agent",
+                                                        "timestamp": int(time.time() * 1000),
+                                                        "data": {
+                                                            "delta": text_batch_buffer,
+                                                            "content_block_index": 0,
+                                                            "accumulated_length": len(accumulated_text),
+                                                            "batched": True,
+                                                            "batch_size": len(text_batch_buffer)
+                                                        },
+                                                        "metadata": {
+                                                            "request_id": request_id,
+                                                            "session_id": session_id or request_id
+                                                        }
                                                     }
-                                                }
-                                                text_batch_buffer = ""
-                                            except:
-                                                pass
+                                                    text_batch_buffer = ""
+                                                except:
+                                                    pass
 
-                                        # Break the loop
-                                        break
+                                            # Break the loop
+                                            break
 
-                                    except Exception as event_error:
-                                        logger.error(
-                                            f"Error processing streaming event: id={request_id}, error={event_error}",
-                                            exc_info=True
-                                        )
-                                        # Continue processing other events
-                                        continue
+                                        except Exception as event_error:
+                                            logger.error(
+                                                f"Error processing streaming event: id={request_id}, error={event_error}",
+                                                exc_info=True
+                                            )
+                                            # Continue processing other events
+                                            continue
 
                                 except (GeneratorExit, asyncio.CancelledError) as stream_cancel_error:
                                     # Stream-level cancellation (caught at async for level)
