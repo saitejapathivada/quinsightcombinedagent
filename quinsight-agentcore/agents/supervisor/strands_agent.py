@@ -1047,13 +1047,11 @@ logger.info(f"BedrockModel initialized successfully with model_id: {model_id}")
 # and maintain context across multi-turn conversations
 try:
     conversation_manager = SummarizingConversationManager(
-        window_size=50,                    # Keep last 50 messages before summarizing
         summary_ratio=0.3,                 # Summarize ~30% of older messages
-        preserve_recent_messages=10,      # Always keep last 10 messages verbatim
-        should_truncate_results=True       # Truncate large tool results if needed
+        preserve_recent_messages=10       # Always keep last 10 messages verbatim
     )
     logger.info(
-        "SummarizingConversationManager initialized successfully with window_size=50, summary_ratio=0.3")
+        "SummarizingConversationManager initialized successfully with summary_ratio=0.3, preserve_recent_messages=10")
 except Exception as e:
     logger.warning(
         f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default conversation manager.")
@@ -1528,29 +1526,8 @@ async def handler(payload: Dict[str, Any], context):
             yield result
             return
 
-        # Handle general greetings - return friendly response without triggering non-FAQ path
-        if question and _is_general_greeting(question):
-            logger.info(
-                f"General greeting detected: id={request_id}, question='{question}'")
-            yield _emit_pipeline_progress("guardrails", "completed", message="General greeting detected - returning friendly response")
-
-            # Return friendly greeting response
-            result = {
-                "type": "final_response",
-                "query": None,
-                "data": [],
-                "message": "Hello! I'm here to help you with data analytics questions. You can ask me about revenue, inquiries, vendors, publishers, or any other data insights. How can I assist you today?"
-            }
-            total_duration = time.time() - request_start
-            logger.info(
-                f"Request completed: id={request_id}, path=greeting, duration={total_duration:.2f}s")
-
-            # Note: Greeting responses occur before the Langfuse context manager is entered,
-            # so we cannot update the trace here. Trace will be created when the context manager is entered for other paths.
-
-            yield result
-            return
-
+        # All requests (including greetings) now go through Supervisor Agent
+        # Removed greeting path - Supervisor Agent handles all Non-FAQ requests
         yield _emit_pipeline_progress("guardrails", "skipped", message="Guardrails validation skipped - not yet implemented")
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
@@ -1953,117 +1930,246 @@ async def handler(payload: Dict[str, Any], context):
                                 first_byte_time = None
                                 chunk_count = 0
                                 agent_metrics_collected = {}
+                                extracted_query = None
+                                extracted_data = []
+                                extracted_viz = {}
 
                                 # Process streaming events
                                 async for event in stream:
-                                    chunk_count += 1
+                                    try:
+                                        chunk_count += 1
 
-                                    # Track time to first byte
-                                    if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
-                                        first_byte_time = time.time()
-                                        time_to_first_byte = first_byte_time - supervisor_start
-                                        logger.info(
-                                            "[PERF] Supervisor Agent time to first byte - id=%s, ttfbb=%.3fs",
-                                            request_id, time_to_first_byte
-                                        )
-
-                                    # Handle TextStreamEvent - accumulate text deltas
-                                    if isinstance(event, TextStreamEvent):
-                                        delta_text = event.delta.get(
-                                            "text", "")
-                                        if delta_text:
-                                            accumulated_text += delta_text
-                                            logger.debug(
-                                                "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d",
-                                                request_id, len(delta_text), len(
-                                                    accumulated_text)
+                                        # Track time to first byte
+                                        if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
+                                            first_byte_time = time.time()
+                                            time_to_first_byte = first_byte_time - supervisor_start
+                                            logger.info(
+                                                "[PERF] Supervisor Agent time to first byte - id=%s, ttfbb=%.3fs",
+                                                request_id, time_to_first_byte
                                             )
 
-                                    # Handle ToolUseStreamEvent - track tool invocations
-                                    elif isinstance(event, ToolUseStreamEvent):
-                                        current_tool_use = event.current_tool_use
-                                        tool_name = current_tool_use.get(
-                                            "name", "")
-                                        logger.info(
-                                            "[STREAM] Tool use detected - id=%s, tool_name=%s",
-                                            request_id, tool_name
-                                        )
-                                        # Tool execution will be handled after ModelStopReason with stop_reason="tool_use"
-
-                                    # Handle ModelStopReason - final event with complete message
-                                    elif isinstance(event, ModelStopReason):
-                                        final_message = event.message
-                                        usage_metrics = event.usage
-                                        stream_metrics = event.metrics
-                                        stop_reason = event.stop_reason
-
-                                        logger.info(
-                                            "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
-                                            request_id, stop_reason, chunk_count
-                                        )
-
-                                        # Extract complete content from final message
-                                        for content_block in final_message.content:
-                                            if "text" in content_block:
-                                                text_content = content_block["text"]
-                                                if text_content:
-                                                    accumulated_text += text_content
-                                            elif "toolUse" in content_block:
-                                                tool_calls.append(
-                                                    content_block["toolUse"])
-                                            elif "toolResult" in content_block:
-                                                # Tool result from previous tool execution
-                                                # Extract tool result to potentially parse and emit completion events
-                                                tool_result = content_block["toolResult"]
-                                                # Note: Tool results are automatically handled by Strands SDK
-                                                # We can parse them here if needed for pipeline progress
+                                        # Handle TextStreamEvent - accumulate text deltas and yield to client
+                                        if isinstance(event, TextStreamEvent):
+                                            delta_text = event.delta.get(
+                                                "text", "")
+                                            if delta_text:
+                                                accumulated_text += delta_text
                                                 logger.debug(
-                                                    "[STREAM] Tool result received - id=%s",
-                                                    request_id
+                                                    "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d",
+                                                    request_id, len(delta_text), len(
+                                                        accumulated_text)
+                                                )
+                                                # Yield streaming event to client for real-time updates
+                                                yield {
+                                                    "type": "streaming_text",
+                                                    "delta": delta_text,
+                                                    "accumulated": accumulated_text
+                                                }
+
+                                        # Handle ModelStreamChunkEvent - yield raw chunks for observability
+                                        elif isinstance(event, ModelStreamChunkEvent):
+                                            # Yield raw chunk for debugging/observability (optional)
+                                            logger.debug(
+                                                "[STREAM] Raw chunk received - id=%s",
+                                                request_id
+                                            )
+
+                                        # Handle ToolUseStreamEvent - track tool invocations and yield to client
+                                        elif isinstance(event, ToolUseStreamEvent):
+                                            current_tool_use = event.current_tool_use
+                                            tool_name = current_tool_use.get(
+                                                "name", "")
+                                            tool_input = current_tool_use.get(
+                                                "input", {})
+                                            logger.info(
+                                                "[STREAM] Tool use detected - id=%s, tool_name=%s",
+                                                request_id, tool_name
+                                            )
+                                            # Yield tool use event to client
+                                            yield {
+                                                "type": "streaming_tool_use",
+                                                "tool_name": tool_name,
+                                                "tool_input": tool_input
+                                            }
+
+                                        # Handle ModelStopReason - final event with complete message
+                                        elif isinstance(event, ModelStopReason):
+                                            final_message = event.message
+                                            usage_metrics = event.usage
+                                            stream_metrics = event.metrics
+                                            stop_reason = event.stop_reason
+
+                                            logger.info(
+                                                "[PERF] Supervisor Agent streaming complete - id=%s, stop_reason=%s, chunks=%d",
+                                                request_id, stop_reason, chunk_count
+                                            )
+
+                                            # NULL CHECK: Ensure final_message exists
+                                            if not final_message:
+                                                logger.error(
+                                                    f"ModelStopReason received but final_message is None: id={request_id}, stop_reason={stop_reason}")
+                                                # Handle error case based on stop_reason
+                                                if stop_reason == "end_turn":
+                                                    break
+                                                elif stop_reason == "tool_use":
+                                                    continue
+                                                else:
+                                                    break
+
+                                            # Clear tool_calls for this iteration (prevent accumulation)
+                                            tool_calls = []
+
+                                            # Extract complete content from final message
+                                            if final_message.content:
+                                                for content_block in final_message.content:
+                                                    if "text" in content_block:
+                                                        text_content = content_block["text"]
+                                                        if text_content:
+                                                            accumulated_text += text_content
+                                                    elif "toolUse" in content_block:
+                                                        tool_calls.append(
+                                                            content_block["toolUse"])
+                                                    elif "toolResult" in content_block:
+                                                        # Parse tool result to extract structured data
+                                                        tool_result = content_block["toolResult"]
+                                                        try:
+                                                            # Tool result may be a string (JSON) or dict
+                                                            if isinstance(tool_result, str):
+                                                                tool_result_data = json.loads(
+                                                                    tool_result)
+                                                            else:
+                                                                tool_result_data = tool_result
+
+                                                            # Extract query, data, visualization from tool results
+                                                            if "query" in tool_result_data:
+                                                                extracted_query = tool_result_data.get(
+                                                                    "query")
+                                                            if "data" in tool_result_data:
+                                                                extracted_data = tool_result_data.get(
+                                                                    "data", [])
+                                                            if "visualization" in tool_result_data:
+                                                                extracted_viz = tool_result_data.get(
+                                                                    "visualization", {})
+
+                                                            # Emit completion events for tools based on tool result content
+                                                            if extracted_query:
+                                                                yield _emit_pipeline_progress("sql", "completed", query=extracted_query, message="SQL query generated")
+                                                            if extracted_data:
+                                                                yield _emit_pipeline_progress("execution", "completed", rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
+                                                            if extracted_viz:
+                                                                yield _emit_pipeline_progress("results", "completed", message="Visualization generated")
+
+                                                            logger.debug(
+                                                                "[STREAM] Tool result parsed - id=%s, has_query=%s, has_data=%s, has_viz=%s",
+                                                                request_id, extracted_query is not None, len(
+                                                                    extracted_data) > 0, len(extracted_viz) > 0
+                                                            )
+                                                        except Exception as parse_error:
+                                                            logger.warning(
+                                                                f"Failed to parse tool result: id={request_id}, error={parse_error}")
+
+                                            # Handle all stop reasons
+                                            if stop_reason == "tool_use" and tool_calls:
+                                                logger.info(
+                                                    "[STREAM] Tools requested by Supervisor - id=%s, tool_count=%d",
+                                                    request_id, len(tool_calls)
                                                 )
 
-                                        # If stop_reason is "tool_use", emit pipeline progress for tool execution
-                                        # Note: Strands SDK automatically executes tools registered with the agent
-                                        # We emit progress events to track tool execution stages
-                                        if stop_reason == "tool_use" and tool_calls:
-                                            logger.info(
-                                                "[STREAM] Tools requested by Supervisor - id=%s, tool_count=%d",
-                                                request_id, len(tool_calls)
-                                            )
+                                                # Emit pipeline progress for each tool call
+                                                for tool_call in tool_calls:
+                                                    tool_name = tool_call.get(
+                                                        "name", "")
 
-                                            # Emit pipeline progress for each tool call
-                                            # Strands SDK will execute tools automatically, but we track progress
-                                            for tool_call in tool_calls:
-                                                tool_name = tool_call.get(
-                                                    "name", "")
+                                                    # Emit progress based on tool name
+                                                    if tool_name == "metadata_agent_tool":
+                                                        yield _emit_pipeline_progress("metadata", "in_progress", message="Discovering relevant tables and columns")
+                                                        logger.info(
+                                                            "[STREAM] Metadata agent tool requested - id=%s",
+                                                            request_id
+                                                        )
+                                                    elif tool_name == "query_exec_agent_tool":
+                                                        yield _emit_pipeline_progress("sql", "in_progress", message="Generating SQL query")
+                                                        logger.info(
+                                                            "[STREAM] QueryExec agent tool requested - id=%s",
+                                                            request_id
+                                                        )
+                                                    elif tool_name == "visualization_agent_tool":
+                                                        yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
+                                                        logger.info(
+                                                            "[STREAM] Visualization agent tool requested - id=%s",
+                                                            request_id
+                                                        )
 
-                                                # Emit progress based on tool name
-                                                if tool_name == "metadata_agent_tool":
-                                                    yield _emit_pipeline_progress("metadata", "in_progress", message="Discovering relevant tables and columns")
-                                                    logger.info(
-                                                        "[STREAM] Metadata agent tool requested - id=%s",
-                                                        request_id
-                                                    )
-                                                elif tool_name == "query_exec_agent_tool":
-                                                    yield _emit_pipeline_progress("sql", "in_progress", message="Generating SQL query")
-                                                    logger.info(
-                                                        "[STREAM] QueryExec agent tool requested - id=%s",
-                                                        request_id
-                                                    )
-                                                elif tool_name == "visualization_agent_tool":
-                                                    yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
-                                                    logger.info(
-                                                        "[STREAM] Visualization agent tool requested - id=%s",
-                                                        request_id
-                                                    )
+                                                # Clear tool_calls after processing (for next iteration)
+                                                tool_calls = []
+                                                # Continue streaming - Strands SDK will execute tools and continue
+                                                continue
 
-                                            # Continue streaming - Strands SDK will execute tools and continue
-                                            # Tool results will appear in subsequent streaming events
-                                            continue
+                                            elif stop_reason == "end_turn":
+                                                # Normal completion
+                                                break
+                                            elif stop_reason == "max_tokens":
+                                                # Token limit reached - break and return partial response
+                                                logger.warning(
+                                                    f"Max tokens reached: id={request_id}")
+                                                break
+                                            elif stop_reason == "content_filtered":
+                                                # Content was filtered - break and return error
+                                                logger.warning(
+                                                    f"Content filtered: id={request_id}")
+                                                break
+                                            elif stop_reason == "guardrail_intervened":
+                                                # Guardrail intervened - break and return error
+                                                logger.warning(
+                                                    f"Guardrail intervened: id={request_id}")
+                                                break
+                                            elif stop_reason == "interrupt":
+                                                # Interrupted - break and return partial response
+                                                logger.info(
+                                                    f"Stream interrupted: id={request_id}")
+                                                break
+                                            elif stop_reason == "stop_sequence":
+                                                # Stop sequence encountered - break
+                                                logger.info(
+                                                    f"Stop sequence encountered: id={request_id}")
+                                                break
+                                            else:
+                                                # Unknown stop reason - log and break
+                                                logger.warning(
+                                                    f"Unknown stop reason: {stop_reason}, id={request_id}")
+                                                break
 
-                                        # If stop_reason is "end_turn", we have the final response
-                                        if stop_reason == "end_turn":
-                                            break
+                                    except Exception as event_error:
+                                        logger.error(
+                                            f"Error processing streaming event: id={request_id}, error={event_error}",
+                                            exc_info=True
+                                        )
+                                        # Continue processing other events
+                                        continue
+
+                                # Handle stream exhaustion - check if we got a final_message
+                                if final_message is None:
+                                    logger.warning(
+                                        f"Stream ended without ModelStopReason: id={request_id}, chunks={chunk_count}")
+                                    # Use accumulated_text if available
+                                    if accumulated_text:
+                                        response_text = accumulated_text.strip()
+                                    else:
+                                        response_text = "Stream ended unexpectedly - no response generated"
+
+                                    # Return error response
+                                    result = {
+                                        "type": "final_response",
+                                        "query": None,
+                                        "data": [],
+                                        "error": "Stream ended without completion",
+                                        "message": response_text
+                                    }
+                                    yield _emit_pipeline_progress("supervisor", "error", error="Stream ended unexpectedly")
+                                    _update_trace_output(
+                                        obs, result, request_id)
+                                    yield result
+                                    return
 
                                 supervisor_duration = time.time() - supervisor_start
 
@@ -2095,20 +2201,40 @@ async def handler(payload: Dict[str, Any], context):
                                     len(accumulated_text)
                                 )
 
-                                # Parse Supervisor Agent response from accumulated text
-                                # The Supervisor Agent LLM orchestrates tools and returns a response
-                                # We need to extract the final structured response
+                                # Parse Supervisor Agent response from multiple sources
+                                # Try: 1) accumulated_text from streaming, 2) final_message.content, 3) tool results
                                 try:
+                                    # Primary source: accumulated_text from streaming
                                     response_text = accumulated_text.strip()
 
+                                    # Fallback 1: If empty, try extracting from final_message
+                                    if not response_text and final_message and final_message.content:
+                                        for content_block in final_message.content:
+                                            if "text" in content_block:
+                                                text_content = content_block["text"]
+                                                if text_content:
+                                                    response_text += text_content
+                                        response_text = response_text.strip()
+
+                                    # Fallback 2: If still empty, use tool results or conversational response
+                                    if not response_text:
+                                        if extracted_query or extracted_data or extracted_viz:
+                                            # We have tool results but no text - construct response from tool results
+                                            response_text = "Supervisor Agent completed with tool results"
+                                        else:
+                                            # No text and no tool results - use default message
+                                            response_text = "Supervisor Agent completed successfully"
+
                                     # Try to parse as JSON first (if Supervisor returns structured JSON)
+                                    supervisor_result = None
                                     try:
                                         supervisor_result = json.loads(
                                             response_text)
                                     except json.JSONDecodeError:
-                                        # If not JSON, try to extract JSON from text using regex
+                                        # If not JSON, try to extract JSON from text using improved regex
+                                        # Enhanced regex to handle nested JSON structures
                                         json_match = re.search(
-                                            r'\{[^{}]*"query"[^{}]*\}', response_text, re.DOTALL)
+                                            r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*"query"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response_text, re.DOTALL)
                                         if json_match:
                                             try:
                                                 supervisor_result = json.loads(
@@ -2170,16 +2296,16 @@ async def handler(payload: Dict[str, Any], context):
                                             # Supervisor returned text response - try to extract JSON from text
                                             # Look for JSON blocks in the response
                                             json_match = re.search(
-                                                r'\{[^{}]*"query"[^{}]*\}', response_text, re.DOTALL)
+                                                r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*"query"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response_text, re.DOTALL)
                                             if json_match:
                                                 try:
                                                     parsed_json = json.loads(
                                                         json_match.group())
                                                     result = {
                                                         "type": "final_response",
-                                                        "query": parsed_json.get("query"),
-                                                        "data": parsed_json.get("data", []),
-                                                        "visualization": parsed_json.get("visualization", {})
+                                                        "query": parsed_json.get("query") or extracted_query,
+                                                        "data": parsed_json.get("data", []) or extracted_data,
+                                                        "visualization": parsed_json.get("visualization", {}) or extracted_viz
                                                     }
                                                     yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent orchestration completed")
                                                     _update_trace_output(
@@ -2191,14 +2317,31 @@ async def handler(payload: Dict[str, Any], context):
                                                         f"Failed to parse JSON from text: id={request_id}, error={parse_error}"
                                                     )
 
-                                    # If we can't parse structured response, return Supervisor's text response
+                                    # If we can't parse structured response, check if we have tool results
+                                    # Use tool results if available, otherwise return text response
+                                    if extracted_query or extracted_data or extracted_viz:
+                                        # We have tool results - construct response from them
+                                        result = {
+                                            "type": "final_response",
+                                            "query": extracted_query,
+                                            "data": extracted_data,
+                                            "visualization": extracted_viz
+                                        }
+                                        yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent completed with tool results")
+                                        _update_trace_output(
+                                            obs, result, request_id)
+                                        yield result
+                                        return
+
+                                    # Final fallback: return Supervisor's text response
                                     # This handles cases where Supervisor returns conversational response
                                     logger.warning(
                                         f"Supervisor Agent returned unstructured response: id={request_id}, response_length={len(response_text)}")
                                     result = {
                                         "type": "final_response",
-                                        "query": None,
-                                        "data": [],
+                                        "query": extracted_query,  # Include tool results if available
+                                        "data": extracted_data,
+                                        "visualization": extracted_viz,
                                         "message": response_text[:500] if response_text else "Supervisor Agent completed but response format not recognized",
                                         "raw_response": response_text[:1000] if response_text else None
                                     }
