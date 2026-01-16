@@ -744,44 +744,79 @@ def _is_general_greeting(question: str) -> bool:
     return False
 
 
-def _emit_pipeline_progress(stage: str, status: str, **kwargs) -> Dict[str, Any]:
+def _emit_pipeline_progress(stage: str, status: str, request_id: str = None, session_id: str = None, stage_sequence: int = None, total_stages: int = 6, **kwargs) -> Dict[str, Any]:
     """
-    Creates standardized pipeline progress events for streaming responses.
+    Creates standardized pipeline progress events for streaming responses with industry-standard format.
 
     Args:
-        stage: Pipeline stage name (router, guardrails, metadata, sql, execution, results)
-        status: Stage status (pending, in_progress, completed, error)
+        stage: Pipeline stage name (router, guardrails, metadata, sql, execution, results, supervisor)
+        status: Stage status (pending, in_progress, completed, error, skipped)
+        request_id: Request ID for metadata
+        session_id: Session ID for metadata
+        stage_sequence: Sequence number of this stage (1-based)
+        total_stages: Total number of stages in pipeline
         **kwargs: Optional fields to include:
             - message: Human-readable message
             - query: Generated SQL query (for sql stage)
             - rows: Number of rows returned (for execution stage)
             - error: Error message (for error status)
+            - result: Result data for completed stages
 
     Returns:
-        Dictionary with pipeline progress event structure
+        Dictionary with industry-standard pipeline progress event structure
     """
-    event = {
-        "type": "pipeline_progress",
-        "stage": stage,
-        "status": status
+    timestamp = int(time.time() * 1000)
+
+    # Stage sequence mapping
+    stage_sequences = {
+        "router": 1,
+        "guardrails": 2,
+        "metadata": 3,
+        "sql": 4,
+        "execution": 5,
+        "results": 6,
+        "supervisor": 0  # Supervisor is not part of the main sequence
     }
 
-    # Add optional fields
+    if stage_sequence is None:
+        stage_sequence = stage_sequences.get(stage, 0)
+
+    event = {
+        "event_type": "pipeline_progress",
+        "source": "orchestrator",
+        "timestamp": timestamp,
+        "data": {
+            "stage": stage,
+            "status": status,
+            "stage_sequence": stage_sequence,
+            "total_stages": total_stages
+        },
+        "metadata": {
+            "request_id": request_id or "unknown",
+            "session_id": session_id or request_id or "unknown"
+        }
+    }
+
+    # Add optional fields to data
     if "message" in kwargs:
-        event["message"] = kwargs["message"]
+        event["data"]["message"] = kwargs["message"]
     if "query" in kwargs:
-        event["query"] = kwargs["query"]
+        event["data"]["result"] = {"query": kwargs["query"]}
     if "rows" in kwargs:
-        event["rows"] = kwargs["rows"]
+        if "result" not in event["data"]:
+            event["data"]["result"] = {}
+        event["data"]["result"]["rows"] = kwargs["rows"]
     if "error" in kwargs:
-        event["error"] = kwargs["error"]
+        event["data"]["error"] = kwargs["error"]
+    if "result" in kwargs:
+        event["data"]["result"] = kwargs["result"]
 
     return event
 
 
-def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, Any]]:
+def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, accumulated_text_length: int = 0) -> Optional[Dict[str, Any]]:
     """
-    Convert streaming events to JSON-serializable format.
+    Convert streaming events to JSON-serializable format with industry-standard structure.
 
     Handles:
     - AgentResult objects (extract final message, metrics, stop_reason)
@@ -792,10 +827,18 @@ def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, An
     Args:
         event: Event object from Strands SDK stream
         request_id: Request ID for logging
+        session_id: Session ID for tracking
+        accumulated_text_length: Current length of accumulated text
 
     Returns:
-        JSON-serializable dict or None (if event should be filtered)
+        JSON-serializable dict with industry-standard format or None (if event should be filtered)
     """
+    timestamp = int(time.time() * 1000)  # Milliseconds since epoch
+    metadata = {
+        "request_id": request_id,
+        "session_id": session_id or request_id
+    }
+
     # Handle dict events - pass through (filter internal debug events)
     if isinstance(event, dict):
         # Filter internal debug events (optional - can be removed if client needs them)
@@ -804,68 +847,205 @@ def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, An
             # Skip internal events like {"init_event_loop": true}
             return None
 
-        # Pass through other dict events (like {"message": {...}}, {"event": {...}})
+        # Handle message events from SDK
+        if "message" in event:
+            return {
+                "event_type": "supervisor_message",
+                "source": "supervisor_agent",
+                "timestamp": timestamp,
+                "data": event["message"],
+                "metadata": metadata
+            }
+
+        # Handle event wrapper from SDK
+        if "event" in event:
+            event_data = event["event"]
+            # Handle messageStart
+            if "messageStart" in event_data:
+                return {
+                    "event_type": "supervisor_message_start",
+                    "source": "supervisor_agent",
+                    "timestamp": timestamp,
+                    "data": {
+                        "role": event_data["messageStart"].get("role", "assistant"),
+                        "content_block_count": 1
+                    },
+                    "metadata": metadata
+                }
+            # Handle contentBlockDelta
+            if "contentBlockDelta" in event_data:
+                delta_data = event_data["contentBlockDelta"]
+                delta_text = delta_data.get("delta", {}).get(
+                    "text", "") if isinstance(delta_data.get("delta"), dict) else ""
+                return {
+                    "event_type": "supervisor_text_delta",
+                    "source": "supervisor_agent",
+                    "timestamp": timestamp,
+                    "data": {
+                        "delta": delta_text,
+                        "content_block_index": delta_data.get("contentBlockIndex", 0),
+                        "accumulated_length": accumulated_text_length + len(delta_text)
+                    },
+                    "metadata": metadata
+                }
+            # Handle contentBlockStop
+            if "contentBlockStop" in event_data:
+                return {
+                    "event_type": "supervisor_content_block_stop",
+                    "source": "supervisor_agent",
+                    "timestamp": timestamp,
+                    "data": {
+                        "content_block_index": event_data["contentBlockStop"].get("contentBlockIndex", 0)
+                    },
+                    "metadata": metadata
+                }
+            # Handle messageStop
+            if "messageStop" in event_data:
+                return {
+                    "event_type": "supervisor_message_stop",
+                    "source": "supervisor_agent",
+                    "timestamp": timestamp,
+                    "data": {
+                        "stop_reason": event_data["messageStop"].get("stopReason", "end_turn"),
+                        "total_length": accumulated_text_length
+                    },
+                    "metadata": metadata
+                }
+            # Handle metadata
+            if "metadata" in event_data:
+                metadata_data = event_data["metadata"]
+                return {
+                    "event_type": "supervisor_metadata",
+                    "source": "supervisor_agent",
+                    "timestamp": timestamp,
+                    "data": metadata_data,
+                    "metadata": metadata
+                }
+
+        # Pass through other dict events as-is
         return event
 
     # Handle AgentResult objects - extract final message and metrics
     if hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
         # This is likely an AgentResult object
         try:
-            result_dict = {
-                "type": "agent_result",
-                "stop_reason": getattr(event, 'stop_reason', None),
-            }
+            stop_reason = getattr(event, 'stop_reason', None)
 
             # Extract message
             message = getattr(event, 'message', None)
+            message_dict = None
             if message:
                 if isinstance(message, dict):
-                    result_dict["message"] = message
+                    message_dict = message
                 elif hasattr(message, '__dict__'):
                     # Convert message object to dict
-                    result_dict["message"] = {
+                    message_dict = {
                         "role": getattr(message, 'role', None),
                         "content": getattr(message, 'content', [])
                     }
                 else:
-                    result_dict["message"] = str(message)
+                    message_dict = {"text": str(message)}
 
             # Extract metrics
-            metrics = getattr(event, 'metrics', None)
-            if metrics:
+            metrics_obj = getattr(event, 'metrics', None)
+            metrics_dict = {}
+            tool_execution_summary = {
+                "total_tools_called": 0,
+                "successful_tools": 0,
+                "failed_tools": 0,
+                "tools": {}
+            }
+
+            if metrics_obj:
                 try:
-                    # Try to extract metrics as dict
-                    if hasattr(metrics, 'accumulated_usage'):
-                        usage = getattr(metrics, 'accumulated_usage', {})
-                        result_dict["metrics"] = {
-                            "input_tokens": getattr(usage, 'inputTokens', usage.get('inputTokens', 0)) if hasattr(usage, 'inputTokens') else usage.get('inputTokens', 0),
-                            "output_tokens": getattr(usage, 'outputTokens', usage.get('outputTokens', 0)) if hasattr(usage, 'outputTokens') else usage.get('outputTokens', 0),
-                            "total_tokens": getattr(usage, 'totalTokens', usage.get('totalTokens', 0)) if hasattr(usage, 'totalTokens') else usage.get('totalTokens', 0),
+                    # Extract token usage
+                    if hasattr(metrics_obj, 'accumulated_usage'):
+                        usage = getattr(metrics_obj, 'accumulated_usage', {})
+                        input_tokens = getattr(usage, 'inputTokens', usage.get('inputTokens', 0)) if hasattr(
+                            usage, 'inputTokens') else usage.get('inputTokens', 0)
+                        output_tokens = getattr(usage, 'outputTokens', usage.get('outputTokens', 0)) if hasattr(
+                            usage, 'outputTokens') else usage.get('outputTokens', 0)
+                        total_tokens = getattr(usage, 'totalTokens', usage.get('totalTokens', 0)) if hasattr(
+                            usage, 'totalTokens') else usage.get('totalTokens', 0)
+
+                        metrics_dict["token_usage"] = {
+                            "input_tokens": input_tokens,
+                            "output_tokens": output_tokens,
+                            "total_tokens": total_tokens
                         }
 
+                        # Extract performance metrics
+                        if hasattr(metrics_obj, 'accumulated_metrics'):
+                            acc_metrics = getattr(
+                                metrics_obj, 'accumulated_metrics', {})
+                            latency_ms = acc_metrics.get('latencyMs', 0) if isinstance(
+                                acc_metrics, dict) else getattr(acc_metrics, 'latencyMs', 0)
+
+                            cycle_count = getattr(
+                                metrics_obj, 'cycle_count', 0)
+                            cycle_durations = getattr(
+                                metrics_obj, 'cycle_durations', [])
+
+                            metrics_dict["performance"] = {
+                                "total_duration_ms": latency_ms,
+                                "latency_ms": latency_ms,
+                                "cycle_count": cycle_count,
+                                "cycle_durations": cycle_durations if isinstance(cycle_durations, list) else []
+                            }
+
                         # Extract tool metrics if available
-                        if hasattr(metrics, 'tool_metrics'):
-                            tool_metrics = getattr(metrics, 'tool_metrics', {})
+                        if hasattr(metrics_obj, 'tool_metrics'):
+                            tool_metrics = getattr(
+                                metrics_obj, 'tool_metrics', {})
                             if tool_metrics:
-                                result_dict["metrics"]["tool_metrics"] = {}
                                 for tool_name, tool_metric in tool_metrics.items():
                                     if hasattr(tool_metric, '__dict__'):
-                                        result_dict["metrics"]["tool_metrics"][tool_name] = {
-                                            "call_count": getattr(tool_metric, 'call_count', 0),
-                                            "success_count": getattr(tool_metric, 'success_count', 0),
-                                            "error_count": getattr(tool_metric, 'error_count', 0),
-                                            "total_time": getattr(tool_metric, 'total_time', 0)
+                                        call_count = getattr(
+                                            tool_metric, 'call_count', 0)
+                                        success_count = getattr(
+                                            tool_metric, 'success_count', 0)
+                                        error_count = getattr(
+                                            tool_metric, 'error_count', 0)
+                                        total_time = getattr(
+                                            tool_metric, 'total_time', 0)
+
+                                        tool_execution_summary["total_tools_called"] += call_count
+                                        tool_execution_summary["successful_tools"] += success_count
+                                        tool_execution_summary["failed_tools"] += error_count
+
+                                        tool_execution_summary["tools"][tool_name] = {
+                                            "call_count": call_count,
+                                            "success_count": success_count,
+                                            "error_count": error_count,
+                                            "total_time_ms": total_time * 1000 if total_time else 0,
+                                            "status": "success" if success_count > 0 and error_count == 0 else "error" if error_count > 0 else "unknown"
                                         }
+
+                        metrics_dict["tool_execution_summary"] = tool_execution_summary
                     else:
                         # Fallback: try to convert metrics to dict
-                        result_dict["metrics"] = dict(metrics) if hasattr(
-                            metrics, '__dict__') else str(metrics)
+                        metrics_dict = dict(metrics_obj) if hasattr(
+                            metrics_obj, '__dict__') else {"raw": str(metrics_obj)}
                 except Exception as metrics_error:
                     logger.debug(
                         f"Failed to extract metrics from AgentResult: {metrics_error}")
-                    result_dict["metrics"] = {}
+                    metrics_dict = {}
 
-            return result_dict
+            # Build AgentResult event
+            return {
+                "event_type": "agent_result",
+                "source": "supervisor_agent",
+                "timestamp": timestamp,
+                "data": {
+                    "stop_reason": stop_reason,
+                    "message": message_dict,
+                    "metrics": metrics_dict
+                },
+                "metadata": {
+                    **metadata,
+                    "completion_status": "success" if stop_reason == "end_turn" else "interrupted"
+                }
+            }
         except Exception as e:
             logger.warning(
                 f"Failed to convert AgentResult to dict: {e}, id={request_id}")
@@ -875,10 +1055,18 @@ def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, An
     if isinstance(event, TextStreamEvent):
         delta = getattr(event, 'delta', {})
         content_block_index = getattr(event, 'content_block_index', 0)
+        delta_text = delta.get("text", "") if isinstance(
+            delta, dict) else str(delta)
         return {
-            "type": "streaming_text",
-            "delta": delta.get("text", "") if isinstance(delta, dict) else str(delta),
-            "content_block_index": content_block_index
+            "event_type": "supervisor_text_delta",
+            "source": "supervisor_agent",
+            "timestamp": timestamp,
+            "data": {
+                "delta": delta_text,
+                "content_block_index": content_block_index,
+                "accumulated_length": accumulated_text_length + len(delta_text)
+            },
+            "metadata": metadata
         }
 
     # Handle ModelStreamChunkEvent
@@ -892,27 +1080,45 @@ def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, An
     if isinstance(event, ToolUseStreamEvent):
         current_tool_use = getattr(event, 'current_tool_use', {})
         if isinstance(current_tool_use, dict):
-            return {
-                "type": "tool_use",
-                "tool_use_id": current_tool_use.get("toolUseId", ""),
-                "tool_name": current_tool_use.get("name", ""),
-                "input": current_tool_use.get("input", {})
-            }
+            tool_use_id = current_tool_use.get("toolUseId", "")
+            tool_name = current_tool_use.get("name", "")
+            tool_input = current_tool_use.get("input", {})
+        else:
+            tool_use_id = getattr(current_tool_use, 'toolUseId', '')
+            tool_name = getattr(current_tool_use, 'name', '')
+            tool_input = getattr(current_tool_use, 'input', {})
+
         return {
-            "type": "tool_use",
-            "tool_use_id": getattr(current_tool_use, 'toolUseId', ''),
-            "tool_name": getattr(current_tool_use, 'name', ''),
-            "input": getattr(current_tool_use, 'input', {})
+            "event_type": "supervisor_tool_request",
+            "source": "supervisor_agent",
+            "timestamp": timestamp,
+            "data": {
+                "tool_use_id": tool_use_id,
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+                "request_sequence": 1  # Will be updated by caller if needed
+            },
+            "metadata": metadata
         }
 
     # Handle ModelStopReason
     if isinstance(event, ModelStopReason):
+        stop_reason = getattr(event, 'stop_reason', None)
+        message = getattr(event, 'message', None)
+        usage = getattr(event, 'usage', None)
+        metrics = getattr(event, 'metrics', None)
+
         return {
-            "type": "model_stop_reason",
-            "stop_reason": getattr(event, 'stop_reason', None),
-            "message": getattr(event, 'message', None),
-            "usage": getattr(event, 'usage', None),
-            "metrics": getattr(event, 'metrics', None)
+            "event_type": "supervisor_stop_reason",
+            "source": "supervisor_agent",
+            "timestamp": timestamp,
+            "data": {
+                "stop_reason": stop_reason,
+                "message": message,
+                "usage": usage,
+                "metrics": metrics
+            },
+            "metadata": metadata
         }
 
     # Handle other objects with __dict__ attribute
@@ -931,9 +1137,14 @@ def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, An
 
             if event_dict:
                 return {
-                    "type": "streaming_event",
-                    "event_type": type(event).__name__,
-                    "data": event_dict
+                    "event_type": "streaming_event",
+                    "source": "supervisor_agent",
+                    "timestamp": timestamp,
+                    "data": {
+                        "event_class": type(event).__name__,
+                        "event_data": event_dict
+                    },
+                    "metadata": metadata
                 }
         except Exception as e:
             logger.debug(
@@ -942,9 +1153,14 @@ def _convert_event_to_json(event: Any, request_id: str) -> Optional[Dict[str, An
     # Fallback: convert to string representation
     logger.warning(f"Unknown event type: {type(event)}, id={request_id}")
     return {
-        "type": "unknown_event",
-        "event_type": type(event).__name__,
-        "data": str(event)
+        "event_type": "unknown_event",
+        "source": "supervisor_agent",
+        "timestamp": timestamp,
+        "data": {
+            "event_class": type(event).__name__,
+            "raw_data": str(event)
+        },
+        "metadata": metadata
     }
 
 
@@ -1697,7 +1913,7 @@ async def handler(payload: Dict[str, Any], context):
 
         # All requests (including greetings) now go through Supervisor Agent
         # Removed greeting path - Supervisor Agent handles all Non-FAQ requests
-        yield _emit_pipeline_progress("guardrails", "skipped", message="Guardrails validation skipped - not yet implemented")
+        yield _emit_pipeline_progress("guardrails", "skipped", request_id=request_id, session_id=session_id, message="Guardrails validation skipped - not yet implemented")
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
         if question_id:
@@ -2104,13 +2320,14 @@ async def handler(payload: Dict[str, Any], context):
                                 extracted_viz = {}
 
                                 # Process streaming events
+                                tool_request_sequence = 0
                                 async for event in stream:
                                     try:
                                         chunk_count += 1
 
-                                        # Convert event to JSON-serializable format
+                                        # Convert event to JSON-serializable format with industry-standard structure
                                         converted_event = _convert_event_to_json(
-                                            event, request_id)
+                                            event, request_id, session_id, len(accumulated_text))
 
                                         # Track time to first byte (for metrics/logging)
                                         if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
@@ -2205,14 +2422,41 @@ async def handler(payload: Dict[str, Any], context):
                                             current_tool_use = event.current_tool_use
                                             tool_name = current_tool_use.get("name", "") if isinstance(
                                                 current_tool_use, dict) else getattr(current_tool_use, 'name', '')
+                                            tool_use_id = current_tool_use.get("toolUseId", "") if isinstance(
+                                                current_tool_use, dict) else getattr(current_tool_use, 'toolUseId', '')
+
+                                            tool_request_sequence += 1
                                             logger.info(
-                                                "[STREAM] Tool use detected - id=%s, tool_name=%s",
-                                                request_id, tool_name
+                                                "[STREAM] Tool use detected - id=%s, tool_name=%s, sequence=%d",
+                                                request_id, tool_name, tool_request_sequence
                                             )
 
-                                            # Yield converted event
+                                            # Update converted event with request sequence
+                                            if converted_event and isinstance(converted_event, dict):
+                                                if "data" in converted_event:
+                                                    converted_event["data"]["request_sequence"] = tool_request_sequence
+
+                                            # Yield converted supervisor tool request event
                                             if converted_event:
                                                 yield converted_event
+
+                                            # Emit tool execution start event
+                                            yield {
+                                                "event_type": "tool_execution_start",
+                                                "source": "tool",
+                                                "tool_name": tool_name,
+                                                "timestamp": int(time.time() * 1000),
+                                                "data": {
+                                                    "tool_use_id": tool_use_id,
+                                                    "execution_id": f"exec_{tool_use_id}",
+                                                    "input": current_tool_use.get("input", {}) if isinstance(current_tool_use, dict) else getattr(current_tool_use, 'input', {})
+                                                },
+                                                "metadata": {
+                                                    "request_id": request_id,
+                                                    "session_id": session_id or request_id,
+                                                    "parent_tool_use_id": tool_use_id
+                                                }
+                                            }
 
                                         # Handle dict events that might contain final message
                                         elif isinstance(event, dict):
@@ -2303,13 +2547,51 @@ async def handler(payload: Dict[str, Any], context):
                                                                     extracted_viz = tool_result_data.get(
                                                                         "visualization", {})
 
+                                                                # Determine which tool this result belongs to based on content
+                                                                tool_name = None
+                                                                if extracted_query and not extracted_data:
+                                                                    tool_name = "query_exec_agent_tool"
+                                                                elif extracted_data and not extracted_viz:
+                                                                    tool_name = "query_exec_agent_tool"
+                                                                elif extracted_viz:
+                                                                    tool_name = "visualization_agent_tool"
+                                                                elif "grounding" in tool_result_data or "tables" in tool_result_data:
+                                                                    tool_name = "metadata_agent_tool"
+
+                                                                # Emit tool execution result event
+                                                                if tool_name:
+                                                                    yield {
+                                                                        "event_type": "tool_execution_result",
+                                                                        "source": "tool",
+                                                                        "tool_name": tool_name,
+                                                                        "timestamp": int(time.time() * 1000),
+                                                                        "data": {
+                                                                            "execution_id": f"exec_{request_id}_{tool_name}",
+                                                                            "status": "success",
+                                                                            "result": {
+                                                                                "query": extracted_query,
+                                                                                # Limit for event size
+                                                                                "data": extracted_data[:10] if extracted_data else [],
+                                                                                "data_row_count": len(extracted_data) if extracted_data else 0,
+                                                                                "visualization": extracted_viz if extracted_viz else None
+                                                                            },
+                                                                            "performance": {
+                                                                                "execution_time_ms": 0  # Will be populated from tool metrics if available
+                                                                            }
+                                                                        },
+                                                                        "metadata": {
+                                                                            "request_id": request_id,
+                                                                            "session_id": session_id or request_id
+                                                                        }
+                                                                    }
+
                                                                 # Emit completion events for tools based on tool result content
                                                                 if extracted_query:
-                                                                    yield _emit_pipeline_progress("sql", "completed", query=extracted_query, message="SQL query generated")
+                                                                    yield _emit_pipeline_progress("sql", "completed", request_id=request_id, session_id=session_id, query=extracted_query, message="SQL query generated")
                                                                 if extracted_data:
-                                                                    yield _emit_pipeline_progress("execution", "completed", rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
+                                                                    yield _emit_pipeline_progress("execution", "completed", request_id=request_id, session_id=session_id, rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
                                                                 if extracted_viz:
-                                                                    yield _emit_pipeline_progress("results", "completed", message="Visualization generated")
+                                                                    yield _emit_pipeline_progress("results", "completed", request_id=request_id, session_id=session_id, message="Visualization generated")
 
                                                                 logger.debug(
                                                                     "[STREAM] Tool result parsed - id=%s, has_query=%s, has_data=%s, has_viz=%s",
@@ -2334,19 +2616,19 @@ async def handler(payload: Dict[str, Any], context):
 
                                                     # Emit progress based on tool name
                                                     if tool_name == "metadata_agent_tool":
-                                                        yield _emit_pipeline_progress("metadata", "in_progress", message="Discovering relevant tables and columns")
+                                                        yield _emit_pipeline_progress("metadata", "in_progress", request_id=request_id, session_id=session_id, message="Discovering relevant tables and columns")
                                                         logger.info(
                                                             "[STREAM] Metadata agent tool requested - id=%s",
                                                             request_id
                                                         )
                                                     elif tool_name == "query_exec_agent_tool":
-                                                        yield _emit_pipeline_progress("sql", "in_progress", message="Generating SQL query")
+                                                        yield _emit_pipeline_progress("sql", "in_progress", request_id=request_id, session_id=session_id, message="Generating SQL query")
                                                         logger.info(
                                                             "[STREAM] QueryExec agent tool requested - id=%s",
                                                             request_id
                                                         )
                                                     elif tool_name == "visualization_agent_tool":
-                                                        yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
+                                                        yield _emit_pipeline_progress("results", "in_progress", request_id=request_id, session_id=session_id, message="Generating visualization")
                                                         logger.info(
                                                             "[STREAM] Visualization agent tool requested - id=%s",
                                                             request_id
@@ -2511,36 +2793,51 @@ async def handler(payload: Dict[str, Any], context):
                                         # Check if Supervisor returned structured response
                                         if "query" in supervisor_result or "data" in supervisor_result or "visualization" in supervisor_result:
                                             # Supervisor returned structured response - use it directly
-                                            result = {
-                                                "type": "final_response",
-                                                "query": supervisor_result.get("query"),
-                                                "data": supervisor_result.get("data", []),
-                                                "visualization": supervisor_result.get("visualization", {})
-                                            }
+                                            total_duration = time.time() - request_start
 
-                                            # Stage: Supervisor - Completed successfully
-                                            yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent orchestration completed successfully")
-
-                                            # Extract agent metrics if present
+                                            # Build agent metrics
+                                            agent_metrics_dict = {}
                                             if "_agent_metrics" in supervisor_result:
                                                 agent_metrics_collected = supervisor_result.get(
                                                     "_agent_metrics", {})
-                                                result["agent_metrics"] = agent_metrics_collected
+                                                agent_metrics_dict = agent_metrics_collected
                                                 if agent_metrics_collected:
-                                                    result["agent_metrics_combined"] = _combine_agent_metrics(
+                                                    agent_metrics_dict["combined"] = _combine_agent_metrics(
                                                         agent_metrics_collected)
 
                                             # Add usage metrics from streaming
                                             if usage_metrics:
-                                                if "agent_metrics" not in result:
-                                                    result["agent_metrics"] = {}
-                                                result["agent_metrics"]["supervisor"] = {
+                                                if "supervisor" not in agent_metrics_dict:
+                                                    agent_metrics_dict["supervisor"] = {
+                                                    }
+                                                agent_metrics_dict["supervisor"].update({
                                                     "input_tokens": usage_metrics.get("inputTokens", 0),
                                                     "output_tokens": usage_metrics.get("outputTokens", 0),
                                                     "total_tokens": usage_metrics.get("totalTokens", 0)
-                                                }
+                                                })
 
-                                            total_duration = time.time() - request_start
+                                            # Create final response with industry-standard format
+                                            result = {
+                                                "event_type": "final_response",
+                                                "source": "orchestrator",
+                                                "timestamp": int(time.time() * 1000),
+                                                "data": {
+                                                    "query": supervisor_result.get("query") or extracted_query,
+                                                    "data": supervisor_result.get("data", []) or extracted_data,
+                                                    "visualization": supervisor_result.get("visualization", {}) or extracted_viz,
+                                                    "agent_metrics": agent_metrics_dict
+                                                },
+                                                "metadata": {
+                                                    "request_id": request_id,
+                                                    "session_id": session_id or request_id,
+                                                    "total_duration_ms": int(total_duration * 1000),
+                                                    "status": "success"
+                                                }
+                                            }
+
+                                            # Stage: Supervisor - Completed successfully
+                                            yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent orchestration completed successfully")
+
                                             logger.info(
                                                 "[PERF] Non-FAQ path complete - id=%s, supervisor_time=%.3fs, total_time=%.3fs",
                                                 request_id, supervisor_duration, total_duration
@@ -2559,13 +2856,24 @@ async def handler(payload: Dict[str, Any], context):
                                                 try:
                                                     parsed_json = json.loads(
                                                         json_match.group())
+                                                    total_duration = time.time() - request_start
                                                     result = {
-                                                        "type": "final_response",
-                                                        "query": parsed_json.get("query") or extracted_query,
-                                                        "data": parsed_json.get("data", []) or extracted_data,
-                                                        "visualization": parsed_json.get("visualization", {}) or extracted_viz
+                                                        "event_type": "final_response",
+                                                        "source": "orchestrator",
+                                                        "timestamp": int(time.time() * 1000),
+                                                        "data": {
+                                                            "query": parsed_json.get("query") or extracted_query,
+                                                            "data": parsed_json.get("data", []) or extracted_data,
+                                                            "visualization": parsed_json.get("visualization", {}) or extracted_viz
+                                                        },
+                                                        "metadata": {
+                                                            "request_id": request_id,
+                                                            "session_id": session_id or request_id,
+                                                            "total_duration_ms": int(total_duration * 1000),
+                                                            "status": "success"
+                                                        }
                                                     }
-                                                    yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent orchestration completed")
+                                                    yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent orchestration completed")
                                                     _update_trace_output(
                                                         obs, result, request_id)
                                                     yield result
@@ -2577,15 +2885,27 @@ async def handler(payload: Dict[str, Any], context):
 
                                     # If we can't parse structured response, check if we have tool results
                                     # Use tool results if available, otherwise return text response
+                                    total_duration = time.time() - request_start
+
                                     if extracted_query or extracted_data or extracted_viz:
                                         # We have tool results - construct response from them
                                         result = {
-                                            "type": "final_response",
-                                            "query": extracted_query,
-                                            "data": extracted_data,
-                                            "visualization": extracted_viz
+                                            "event_type": "final_response",
+                                            "source": "orchestrator",
+                                            "timestamp": int(time.time() * 1000),
+                                            "data": {
+                                                "query": extracted_query,
+                                                "data": extracted_data,
+                                                "visualization": extracted_viz
+                                            },
+                                            "metadata": {
+                                                "request_id": request_id,
+                                                "session_id": session_id or request_id,
+                                                "total_duration_ms": int(total_duration * 1000),
+                                                "status": "success"
+                                            }
                                         }
-                                        yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent completed with tool results")
+                                        yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent completed with tool results")
                                         _update_trace_output(
                                             obs, result, request_id)
                                         yield result
@@ -2596,14 +2916,24 @@ async def handler(payload: Dict[str, Any], context):
                                     logger.warning(
                                         f"Supervisor Agent returned unstructured response: id={request_id}, response_length={len(response_text)}")
                                     result = {
-                                        "type": "final_response",
-                                        "query": extracted_query,  # Include tool results if available
-                                        "data": extracted_data,
-                                        "visualization": extracted_viz,
-                                        "message": response_text[:500] if response_text else "Supervisor Agent completed but response format not recognized",
-                                        "raw_response": response_text[:1000] if response_text else None
+                                        "event_type": "final_response",
+                                        "source": "orchestrator",
+                                        "timestamp": int(time.time() * 1000),
+                                        "data": {
+                                            "query": extracted_query,  # Include tool results if available
+                                            "data": extracted_data,
+                                            "visualization": extracted_viz,
+                                            "message": response_text[:500] if response_text else "Supervisor Agent completed but response format not recognized",
+                                            "raw_response": response_text[:1000] if response_text else None
+                                        },
+                                        "metadata": {
+                                            "request_id": request_id,
+                                            "session_id": session_id or request_id,
+                                            "total_duration_ms": int(total_duration * 1000),
+                                            "status": "partial"
+                                        }
                                     }
-                                    yield _emit_pipeline_progress("supervisor", "completed", message="Supervisor Agent completed with text response")
+                                    yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent completed with text response")
                                     _update_trace_output(
                                         obs, result, request_id)
                                     yield result
@@ -2612,12 +2942,23 @@ async def handler(payload: Dict[str, Any], context):
                                 except Exception as parse_error:
                                     logger.error(
                                         f"Failed to parse Supervisor Agent response: id={request_id}, error={str(parse_error)}", exc_info=True)
-                                    yield _emit_pipeline_progress("supervisor", "error", error=f"Failed to parse Supervisor response: {str(parse_error)}")
+                                    total_duration = time.time() - request_start
+                                    yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=f"Failed to parse Supervisor response: {str(parse_error)}")
                                     result = {
-                                        "type": "final_response",
-                                        "query": None,
-                                        "data": [],
-                                        "error": f"Failed to parse Supervisor Agent response: {str(parse_error)}"
+                                        "event_type": "final_response",
+                                        "source": "orchestrator",
+                                        "timestamp": int(time.time() * 1000),
+                                        "data": {
+                                            "query": None,
+                                            "data": [],
+                                            "error": f"Failed to parse Supervisor Agent response: {str(parse_error)}"
+                                        },
+                                        "metadata": {
+                                            "request_id": request_id,
+                                            "session_id": session_id or request_id,
+                                            "total_duration_ms": int(total_duration * 1000),
+                                            "status": "error"
+                                        }
                                     }
                                     _update_trace_output(
                                         obs, result, request_id)
@@ -2627,14 +2968,25 @@ async def handler(payload: Dict[str, Any], context):
                             except Exception as supervisor_error:
                                 # Supervisor Agent invocation failed
                                 supervisor_duration = time.time() - supervisor_start
+                                total_duration = time.time() - request_start
                                 logger.error(
                                     f"Supervisor Agent invocation failed: id={request_id}, error={str(supervisor_error)}", exc_info=True)
-                                yield _emit_pipeline_progress("supervisor", "error", error=f"Supervisor Agent failed: {str(supervisor_error)}")
+                                yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=f"Supervisor Agent failed: {str(supervisor_error)}")
                                 result = {
-                                    "type": "final_response",
-                                    "query": None,
-                                    "data": [],
-                                    "error": f"Supervisor Agent invocation failed: {str(supervisor_error)}"
+                                    "event_type": "final_response",
+                                    "source": "orchestrator",
+                                    "timestamp": int(time.time() * 1000),
+                                    "data": {
+                                        "query": None,
+                                        "data": [],
+                                        "error": f"Supervisor Agent invocation failed: {str(supervisor_error)}"
+                                    },
+                                    "metadata": {
+                                        "request_id": request_id,
+                                        "session_id": session_id or request_id,
+                                        "total_duration_ms": int(total_duration * 1000),
+                                        "status": "error"
+                                    }
                                 }
                                 _update_trace_output(obs, result, request_id)
                                 yield result
@@ -2642,14 +2994,25 @@ async def handler(payload: Dict[str, Any], context):
 
                 except Exception as nonfaq_error:
                     # Catch any unexpected errors in the Non-FAQ path
+                    total_duration = time.time() - request_start
                     logger.error(
                         f"Unexpected error in Non-FAQ path: id={request_id}, error={str(nonfaq_error)}", exc_info=True)
-                    yield _emit_pipeline_progress("supervisor", "error", error=f"Unexpected error: {str(nonfaq_error)}")
+                    yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=f"Unexpected error: {str(nonfaq_error)}")
                     result = {
-                        "type": "final_response",
-                        "query": None,
-                        "data": [],
-                        "error": f"Unexpected error in Non-FAQ path: {str(nonfaq_error)}"
+                        "event_type": "final_response",
+                        "source": "orchestrator",
+                        "timestamp": int(time.time() * 1000),
+                        "data": {
+                            "query": None,
+                            "data": [],
+                            "error": f"Unexpected error in Non-FAQ path: {str(nonfaq_error)}"
+                        },
+                        "metadata": {
+                            "request_id": request_id,
+                            "session_id": session_id or request_id,
+                            "total_duration_ms": int(total_duration * 1000),
+                            "status": "error"
+                        }
                     }
                     _update_trace_output(obs, result, request_id)
                     yield result
