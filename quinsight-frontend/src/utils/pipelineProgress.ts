@@ -2,8 +2,8 @@ import { ExecutionStep } from "../components/ExecutionStepper";
 import { PipelineProgressEvent } from "../services/api";
 
 // Define step order for sequential progression
-export const STEP_ORDER: Array<'router' | 'guardrails' | 'metadata' | 'sql' | 'execution' | 'results'> = [
-  'router', 'guardrails', 'metadata', 'sql', 'execution', 'results'
+export const STEP_ORDER: Array<'router' | 'guardrails' | 'supervisor' | 'metadata' | 'sql' | 'execution' | 'results'> = [
+  'router', 'guardrails', 'supervisor', 'metadata', 'sql', 'execution', 'results'
 ];
 
 // Map backend status to frontend status
@@ -26,6 +26,7 @@ export function getCurrentStageName(stage: string): string {
   const stageNames: Record<string, string> = {
     'router': 'Router',
     'guardrails': 'Guardrails',
+    'supervisor': 'Supervisor',
     'metadata': 'Metadata',
     'sql': 'SQL',
     'execution': 'Execution',

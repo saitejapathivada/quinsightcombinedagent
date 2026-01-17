@@ -9,7 +9,7 @@ import { ConversationVisualization } from "./ConversationVisualization";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
-import { Loader2, MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose, CheckCircle, TrendingUp, TrendingDown, DollarSign, AlertTriangle, Lightbulb, Target } from "lucide-react";
+import { MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target } from "lucide-react";
 import { formatCurrency, formatNumber } from "./utils/formatters";
 import { 
   type SessionMetrics,
@@ -17,7 +17,6 @@ import {
   type SavedQuery,
   type RecentQuery,
 } from "../services/api";
-import { updateStepsSequentially } from "../utils/pipelineProgress";
 
 const executionSteps: ExecutionStep[] = [
   { id: 'router', label: 'Router', status: 'pending' },
@@ -91,7 +90,7 @@ export function ConversationView({
 }: ConversationViewProps) {
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
-  const [conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
+  const [conversationSteps] = useState<ExecutionStep[]>(executionSteps);
   const conversationEndRef = useRef<HTMLDivElement>(null);
 
   // Load sidebar collapse states from localStorage

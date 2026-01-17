@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Header } from "./components/Header";
 import { DashboardView } from "./components/DashboardView";
-import { ConversationView, type ConversationMessage } from "./components/ConversationView";
+import { ConversationView, type ConversationMessage, type ConversationMessageType } from "./components/ConversationView";
 import { Login } from "./components/Login";
 import { RoleSelection } from "./components/RoleSelection";
 import { Loader2, CheckCircle } from "lucide-react";
@@ -915,8 +915,14 @@ export default function App() {
     
     setTimeout(() => {
           // Pass full insights structure with key_findings, strategic_analysis, recommendations
-          const insightsData = response.data.insights || {};
-          const vizInsights = response.data.visualization?.insights || {};
+          const rawInsights = response.data.insights;
+          const rawVizInsights = response.data.visualization?.insights;
+          const insightsData = (typeof rawInsights === 'object' && !Array.isArray(rawInsights)) 
+            ? rawInsights as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] }
+            : {} as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] };
+          const vizInsights = (typeof rawVizInsights === 'object' && !Array.isArray(rawVizInsights))
+            ? rawVizInsights as { key_findings?: any[]; recommendations?: any[] }
+            : {} as { key_findings?: any[]; recommendations?: any[] };
           addConversationMessage('assistant-insights', 'Insights', {
             key_findings: insightsData.key_findings || vizInsights.key_findings || [],
             strategic_analysis: insightsData.strategic_analysis || [],
@@ -1248,7 +1254,7 @@ export default function App() {
       }
       
       // Call API with supervisor stream handler and progress callback
-      const response = await apiExecuteQuery({ 
+      await apiExecuteQuery({ 
         query: queryText, 
         sessionId: currentSessionId,
         onProgress: handlePipelineProgress,  // Track pipeline stages in conversation mode
@@ -1318,7 +1324,7 @@ export default function App() {
     setConversation([]);
   };
 
-  const handleLogsComplete = () => {
+  const _handleLogsComplete = () => {
     // Session tracing logs completed - pipeline updates now come from backend events via handlePipelineProgress
     // No longer need to manually animate steps here
   };
@@ -1458,7 +1464,7 @@ export default function App() {
         }
         
         // Call FAQ API with supervisor stream handler and progress callback
-        const response = await executeFaqById(
+        await executeFaqById(
           questionId, 
           currentSessionId, 
           0, 
@@ -1581,7 +1587,7 @@ export default function App() {
     await executeQuery(recentQuery.question_text);
   };
 
-  const handleFaqConversationComplete = async (questionId: string, questionText: string) => {
+  const _handleFaqConversationComplete = async (questionId: string, questionText: string) => {
     // Call FAQ API endpoint for conversation mode
     try {
       setIsLoading(true);
@@ -1684,8 +1690,14 @@ export default function App() {
         setTimeout(() => {
           try {
             // Pass full insights structure with key_findings, strategic_analysis, recommendations
-            const insightsData = response.data.insights || {};
-            const vizInsights = response.data.visualization?.insights || {};
+            const rawInsights = response.data.insights;
+            const rawVizInsights = response.data.visualization?.insights;
+            const insightsData = (typeof rawInsights === 'object' && !Array.isArray(rawInsights)) 
+              ? rawInsights as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] }
+              : {} as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] };
+            const vizInsights = (typeof rawVizInsights === 'object' && !Array.isArray(rawVizInsights))
+              ? rawVizInsights as { key_findings?: any[]; recommendations?: any[] }
+              : {} as { key_findings?: any[]; recommendations?: any[] };
             addConversationMessage('assistant-insights', 'Insights', {
               key_findings: insightsData.key_findings || vizInsights.key_findings || [],
               strategic_analysis: insightsData.strategic_analysis || [],
@@ -1823,7 +1835,7 @@ export default function App() {
     return null;
   };
 
-  const currentStatus = getCurrentStatus();
+  const _currentStatus = getCurrentStatus();
 
   // Removed renderConversationMessage - now in ConversationView component
   // Removed renderConversationView - now using ConversationView component

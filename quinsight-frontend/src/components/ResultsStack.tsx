@@ -1649,6 +1649,23 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
 
+        const CustomTooltip = ({ active, payload }: any) => {
+          if (active && payload && payload.length) {
+            const data = payload[0].payload;
+            return (
+              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
+                <p className="text-slate-200 font-medium">{data.name || dataKey || 'Data Point'}</p>
+                {payload.map((entry: any, index: number) => (
+                  <p key={index} className="text-cyan-400">
+                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
+                  </p>
+                ))}
+              </div>
+            );
+          }
+          return null;
+        };
+
         return (
           <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
@@ -1719,6 +1736,23 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
 
+        const CustomTooltip = ({ active, payload }: any) => {
+          if (active && payload && payload.length) {
+            const data = payload[0].payload;
+            return (
+              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
+                <p className="text-slate-200 font-medium">{data.name || dataKey || 'Data Point'}</p>
+                {payload.map((entry: any, index: number) => (
+                  <p key={index} className="text-cyan-400">
+                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
+                  </p>
+                ))}
+              </div>
+            );
+          }
+          return null;
+        };
+
         return (
           <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
@@ -1787,6 +1821,23 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const xAxisKey = chartData.xAxisKey || 'name';
         const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
         const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+
+        const CustomTooltip = ({ active, payload }: any) => {
+          if (active && payload && payload.length) {
+            const data = payload[0].payload;
+            return (
+              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
+                <p className="text-slate-200 font-medium">{data.name || dataKey || 'Data Point'}</p>
+                {payload.map((entry: any, index: number) => (
+                  <p key={index} className="text-cyan-400">
+                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
+                  </p>
+                ))}
+              </div>
+            );
+          }
+          return null;
+        };
 
         return (
           <div className="w-full h-96 pb-6" id="chart-container">
@@ -1858,6 +1909,23 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
         const xAxisLabel = chartData.xAxisLabel || chartData.dataKeys[0]?.name || xKey;
         const yAxisLabel = chartData.yAxisLabel || chartData.dataKeys[1]?.name || yKey;
 
+        const CustomTooltip = ({ active, payload }: any) => {
+          if (active && payload && payload.length) {
+            const data = payload[0].payload;
+            return (
+              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
+                <p className="text-slate-200 font-medium">{data.name || 'Data Point'}</p>
+                {payload.map((entry: any, index: number) => (
+                  <p key={index} className="text-cyan-400">
+                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
+                  </p>
+                ))}
+              </div>
+            );
+          }
+          return null;
+        };
+
         return (
           <div className="w-full h-96 pb-6" id="chart-container">
             <h3 className="text-lg font-semibold text-slate-200 mb-4">
@@ -1905,7 +1973,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                 <Scatter
                   name="Data"
                   data={rechartsData}
-                  fill={getColorForDataKey({ key: 'scatter' }, 0)}
+                  fill={getColorForDataKey({ key: 'scatter', name: 'Data' }, 0)}
                 />
                 {renderReferenceLines()}
               </ScatterChart>

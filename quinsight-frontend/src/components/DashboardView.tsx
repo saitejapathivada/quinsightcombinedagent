@@ -9,11 +9,9 @@ import { Card } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CheckCircle, Loader2, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose } from "lucide-react";
-import { formatCurrency, formatNumber, formatPercentage } from "./utils/formatters";
 import { 
   type QueryResponse,
   type SessionMetrics,
-  type PipelineProgressEvent,
   type PipelineProgressCallback,
   type SavedQuery,
   type RecentQuery,

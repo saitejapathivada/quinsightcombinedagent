@@ -663,6 +663,7 @@ async function readSSEStream(
         data: {
           sqlQuery: toolResultQuery || '',
           tableData: toolResultData || [],
+          summary: {},
           insights: toolResultVisualization?.insights || []
         },
         visualization: toolResultVisualization ? {
@@ -671,7 +672,7 @@ async function readSSEStream(
         } : undefined,
         metadata: {
           executionTime: 0,
-          rowCount: toolResultData?.length || 0
+          tokensUsed: 0
         },
         agent_metrics_combined: undefined
       };
@@ -2123,7 +2124,9 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   // The backend returns visualization with a nested structure:
   // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
   // v1 format: visualization.visualization contains everything
-  let visWrapper = bedrockResponse.visualization === 'not_called' ? undefined : bedrockResponse.visualization;
+  let visWrapper = bedrockResponse.visualization && bedrockResponse.visualization !== 'not_called' 
+    ? bedrockResponse.visualization 
+    : undefined;
   
   // If status is "error" but raw_response exists, try to parse it as fallback
   if (visWrapper?.status === 'error' && visWrapper?.raw_response) {
@@ -2182,8 +2185,6 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
       } : undefined,
       // Support both direct insights from response and nested insights from visualization
       insights: insightsData?.key_findings || visWrapper?.insights?.key_findings || (visData as any)?.insights?.key_findings || [],
-      strategic_analysis: insightsData?.strategic_analysis || [],
-      recommendations: insightsData?.recommendations || [],
       },
       metadata: {
         executionTime: 0,
