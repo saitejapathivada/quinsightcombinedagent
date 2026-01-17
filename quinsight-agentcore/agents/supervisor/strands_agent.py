@@ -2513,6 +2513,8 @@ async def handler(payload: Dict[str, Any], context):
                                 stream_completed_successfully = False  # Track if stream completed with end_turn
                                 # Track if we received text from deltas (to avoid double accumulation from final_message)
                                 text_received_from_deltas = False
+                                # Track clean text from supervisor_message event (preferred over accumulated_text)
+                                supervisor_message_text = None
 
                                 # Text batching buffer for reducing event count
                                 text_batch_buffer = ""
@@ -2530,6 +2532,38 @@ async def handler(payload: Dict[str, Any], context):
                                             # Convert event to JSON-serializable format with industry-standard structure
                                             converted_event = _convert_event_to_json(
                                                 event, request_id, session_id, len(accumulated_text))
+
+                                            # Track clean text from supervisor_message event (preferred source for final_response)
+                                            # This captures the clean, non-duplicated text from the SDK's message event
+                                            if converted_event and converted_event.get("event_type") == "supervisor_message":
+                                                message_data = converted_event.get("data", {})
+                                                if isinstance(message_data, dict) and "content" in message_data:
+                                                    content_blocks = message_data.get("content", [])
+                                                    clean_text_parts = []
+                                                    for block in content_blocks:
+                                                        if isinstance(block, dict) and "text" in block:
+                                                            clean_text_parts.append(block["text"])
+                                                    if clean_text_parts:
+                                                        supervisor_message_text = "\n".join(clean_text_parts)
+                                                        logger.debug(
+                                                            "[STREAM] Captured clean text from supervisor_message - id=%s, length=%d",
+                                                            request_id, len(supervisor_message_text)
+                                                        )
+                                            # Also check if event itself is a message event (direct format)
+                                            elif isinstance(event, dict) and "message" in event:
+                                                message_data = event.get("message", {})
+                                                if isinstance(message_data, dict) and "content" in message_data:
+                                                    content_blocks = message_data.get("content", [])
+                                                    clean_text_parts = []
+                                                    for block in content_blocks:
+                                                        if isinstance(block, dict) and "text" in block:
+                                                            clean_text_parts.append(block["text"])
+                                                    if clean_text_parts:
+                                                        supervisor_message_text = "\n".join(clean_text_parts)
+                                                        logger.debug(
+                                                            "[STREAM] Captured clean text from message event - id=%s, length=%d",
+                                                            request_id, len(supervisor_message_text)
+                                                        )
 
                                             # Track time to first byte (for metrics/logging)
                                             if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
@@ -2779,7 +2813,7 @@ async def handler(payload: Dict[str, Any], context):
                                                     if delta_text:
                                                         # Only accumulate if we haven't already accumulated this delta from TextStreamEvent
                                                         # TextStreamEvent and converted event might represent the same delta
-                                                        if not text_received_from_deltas or not isinstance(event, TextStreamEvent):
+                                                        if not text_received_from_deltas:
                                                             accumulated_text += delta_text
                                                             text_batch_buffer += delta_text
                                                             text_received_from_deltas = True
@@ -3463,45 +3497,72 @@ async def handler(payload: Dict[str, Any], context):
                                 )
 
                                 # Parse Supervisor Agent response from multiple sources
-                                # Try: 1) accumulated_text from streaming, 2) final_message.content, 3) tool results
+                                # Priority: 1) supervisor_message_text (clean), 2) accumulated_text (with deduplication), 3) final_message.content, 4) tool results
                                 try:
-                                    # Primary source: accumulated_text from streaming
-                                    # Deduplicate text before using it (remove duplicate substrings)
-                                    response_text = accumulated_text.strip()
+                                    # PRIMARY SOURCE: Use clean text from supervisor_message event if available (best quality)
+                                    if supervisor_message_text:
+                                        response_text = supervisor_message_text.strip()
+                                        logger.debug(
+                                            "[STREAM] Using clean text from supervisor_message - id=%s, length=%d",
+                                            request_id, len(response_text)
+                                        )
+                                    else:
+                                        # FALLBACK: Use accumulated_text from streaming (may have duplicates)
+                                        response_text = accumulated_text.strip()
 
-                                    # Deduplicate text: Remove duplicate sentences/phrases
-                                    if response_text:
-                                        # Split by newlines and sentences, remove duplicates
-                                        lines = response_text.split('\n')
-                                        seen_lines = set()
-                                        deduplicated_lines = []
-                                        for line in lines:
-                                            line_stripped = line.strip()
-                                            line_lower = line_stripped.lower()
-                                            # Only add if we haven't seen this line before (case-insensitive)
-                                            if line_stripped and line_lower not in seen_lines:
-                                                seen_lines.add(line_lower)
-                                                deduplicated_lines.append(
-                                                    line_stripped)
+                                        # Deduplicate text: Remove duplicate sentences/phrases
+                                        if response_text:
+                                            # Split by newlines and sentences, remove duplicates
+                                            lines = response_text.split('\n')
+                                            seen_lines = set()
+                                            deduplicated_lines = []
+                                            for line in lines:
+                                                line_stripped = line.strip()
+                                                line_lower = line_stripped.lower()
+                                                # Only add if we haven't seen this line before (case-insensitive)
+                                                if line_stripped and line_lower not in seen_lines:
+                                                    seen_lines.add(line_lower)
+                                                    deduplicated_lines.append(
+                                                        line_stripped)
 
-                                        # If deduplication removed content, use original (might have intentional repetition)
-                                        # Otherwise use deduplicated version
-                                        if len(deduplicated_lines) > 0:
-                                            deduplicated_text = '\n'.join(
-                                                deduplicated_lines)
-                                            # Only use deduplicated if it's significantly shorter (indicates duplicates)
-                                            if len(deduplicated_text) < len(response_text) * 0.7:
-                                                response_text = deduplicated_text
+                                            # If deduplication removed content, use original (might have intentional repetition)
+                                            # Otherwise use deduplicated version
+                                            if len(deduplicated_lines) > 0:
+                                                deduplicated_text = '\n'.join(
+                                                    deduplicated_lines)
+                                                # IMPROVED: Use deduplicated text if it's shorter (any reduction indicates duplicates)
+                                                # Lowered threshold from 0.7 to 0.95 to catch more duplicates
+                                                if len(deduplicated_text) < len(response_text) * 0.95:
+                                                    response_text = deduplicated_text
+                                                    logger.debug(
+                                                        "[STREAM] Applied deduplication to accumulated_text - id=%s, original_len=%d, dedup_len=%d",
+                                                        request_id, len(accumulated_text), len(response_text)
+                                                    )
 
                                     # Fallback 1: If empty, try extracting from final_message (only if we didn't get deltas)
                                     if not response_text and final_message and not text_received_from_deltas:
                                         if hasattr(final_message, 'content'):
+                                            clean_text_parts = []
                                             for content_block in final_message.content:
                                                 if "text" in content_block:
                                                     text_content = content_block["text"]
                                                     if text_content:
-                                                        response_text += text_content
-                                        response_text = response_text.strip()
+                                                        clean_text_parts.append(text_content)
+                                            if clean_text_parts:
+                                                response_text = "\n".join(clean_text_parts).strip()
+                                                # Also update supervisor_message_text if not already set
+                                                if not supervisor_message_text:
+                                                    supervisor_message_text = response_text
+                                        elif isinstance(final_message, dict) and "content" in final_message:
+                                            clean_text_parts = []
+                                            for content_block in final_message.get("content", []):
+                                                if isinstance(content_block, dict) and "text" in content_block:
+                                                    clean_text_parts.append(content_block["text"])
+                                            if clean_text_parts:
+                                                response_text = "\n".join(clean_text_parts).strip()
+                                                # Also update supervisor_message_text if not already set
+                                                if not supervisor_message_text:
+                                                    supervisor_message_text = response_text
 
                                     # Fallback 2: If still empty, use tool results or conversational response
                                     if not response_text:
