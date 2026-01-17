@@ -2516,11 +2516,12 @@ async def handler(payload: Dict[str, Any], context):
                                 # Track clean text from supervisor_message event (preferred over accumulated_text)
                                 supervisor_message_text = None
 
-                                # Text batching buffer for reducing event count
+                                # Text batching buffer for reducing event count (Hybrid Approach)
                                 text_batch_buffer = ""
                                 last_batch_time = None
-                                BATCH_CHAR_THRESHOLD = 100  # Send batch every 100 characters
-                                BATCH_TIME_THRESHOLD_MS = 200  # Send batch every 200ms
+                                BATCH_CHAR_THRESHOLD = 20  # Send batch every 20 characters (reduced from 100 for faster streaming)
+                                BATCH_TIME_THRESHOLD_MS = 50  # Send batch every 50ms (reduced from 200ms for faster streaming)
+                                IMMEDIATE_SEND_THRESHOLD = 10  # Send small deltas immediately (< 10 chars) for real-time streaming
                                 previous_delta = ""  # Track previous delta to detect consecutive duplicates from SDK
 
                                 # Process streaming events
@@ -2537,6 +2538,32 @@ async def handler(payload: Dict[str, Any], context):
                                             # Track clean text from supervisor_message event (preferred source for final_response)
                                             # This captures the clean, non-duplicated text from the SDK's message event
                                             if converted_event and converted_event.get("event_type") == "supervisor_message":
+                                                # Flush any remaining text batch BEFORE yielding supervisor_message
+                                                # This ensures all deltas are sent before the final message
+                                                if text_batch_buffer:
+                                                    logger.debug(
+                                                        "[STREAM] Flushing buffer before supervisor_message - id=%s, buffer_size=%d",
+                                                        request_id, len(text_batch_buffer)
+                                                    )
+                                                    yield {
+                                                        "event_type": "supervisor_text_delta",
+                                                        "source": "supervisor_agent",
+                                                        "timestamp": int(time.time() * 1000),
+                                                        "data": {
+                                                            "delta": text_batch_buffer,
+                                                            "content_block_index": 0,
+                                                            "accumulated_length": len(accumulated_text),
+                                                            "batched": True,
+                                                            "batch_size": len(text_batch_buffer)
+                                                        },
+                                                        "metadata": {
+                                                            "request_id": request_id,
+                                                            "session_id": session_id or request_id
+                                                        }
+                                                    }
+                                                    text_batch_buffer = ""
+                                                    last_batch_time = time.time()
+                                                
                                                 message_data = converted_event.get("data", {})
                                                 if isinstance(message_data, dict) and "content" in message_data:
                                                     content_blocks = message_data.get("content", [])
@@ -2697,65 +2724,100 @@ async def handler(payload: Dict[str, Any], context):
                                                     # Skip if this delta is identical to previous (SDK sends duplicates)
                                                     if deduplicated_delta != previous_delta:
                                                         accumulated_text += deduplicated_delta
-                                                        text_batch_buffer += deduplicated_delta
                                                         previous_delta = deduplicated_delta
-                                                    text_received_from_deltas = True  # Mark that we received text from deltas
+                                                        text_received_from_deltas = True  # Mark that we received text from deltas
+                                                        
+                                                        # Hybrid Approach: Send small deltas immediately for real-time streaming
+                                                        delta_length = len(deduplicated_delta)
+                                                        
+                                                        if delta_length < IMMEDIATE_SEND_THRESHOLD:
+                                                            # Small delta - send immediately for real-time streaming
+                                                            logger.debug(
+                                                                "[STREAM] Sending small delta immediately - id=%s, delta_length=%d, delta_preview=%s",
+                                                                request_id, delta_length, deduplicated_delta[:50]
+                                                            )
+                                                            yield {
+                                                                "event_type": "supervisor_text_delta",
+                                                                "source": "supervisor_agent",
+                                                                "timestamp": int(time.time() * 1000),
+                                                                "data": {
+                                                                    "delta": deduplicated_delta,
+                                                                    "content_block_index": 0,
+                                                                    "accumulated_length": len(accumulated_text),
+                                                                    "batched": False,
+                                                                    "batch_size": delta_length
+                                                                },
+                                                                "metadata": {
+                                                                    "request_id": request_id,
+                                                                    "session_id": session_id or request_id
+                                                                }
+                                                            }
+                                                            # Reset batch timer since we just sent
+                                                            last_batch_time = time.time()
+                                                        else:
+                                                            # Larger delta - add to buffer for batching
+                                                            text_batch_buffer += deduplicated_delta
+                                                            logger.debug(
+                                                                "[STREAM] Text delta added to batch buffer - id=%s, delta_length=%d, batch_buffer=%d, total_length=%d",
+                                                                request_id, delta_length, len(text_batch_buffer), len(accumulated_text)
+                                                            )
 
                                                     logger.debug(
-                                                        "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
-                                                        request_id, len(delta_text), len(
+                                                        "[STREAM] Text delta processed - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
+                                                        request_id, len(delta_text) if delta_text else 0, len(
                                                             accumulated_text), len(text_batch_buffer)
                                                     )
 
-                                                # Check if we should flush the batch
-                                                current_time = time.time()
-                                                should_flush = False
+                                                # Check if we should flush the batch (for larger deltas)
+                                                if text_batch_buffer:
+                                                    current_time = time.time()
+                                                    should_flush = False
 
-                                                # Flush if buffer exceeds character threshold
-                                                if len(text_batch_buffer) >= BATCH_CHAR_THRESHOLD:
-                                                    should_flush = True
-                                                    logger.debug(
-                                                        "[STREAM] Flushing text batch - character threshold reached: id=%s, batch_size=%d",
-                                                        request_id, len(
-                                                            text_batch_buffer)
-                                                    )
-
-                                                # Flush if time threshold exceeded
-                                                elif last_batch_time is not None:
-                                                    time_since_last_batch = (
-                                                        current_time - last_batch_time) * 1000
-                                                    if time_since_last_batch >= BATCH_TIME_THRESHOLD_MS and text_batch_buffer:
+                                                    # Flush if buffer exceeds character threshold
+                                                    if len(text_batch_buffer) >= BATCH_CHAR_THRESHOLD:
                                                         should_flush = True
                                                         logger.debug(
-                                                            "[STREAM] Flushing text batch - time threshold reached: id=%s, batch_size=%d, time_ms=%.1f",
+                                                            "[STREAM] Flushing text batch - character threshold reached: id=%s, batch_size=%d",
                                                             request_id, len(
-                                                                text_batch_buffer), time_since_last_batch
+                                                                text_batch_buffer)
                                                         )
 
-                                                # Initialize last_batch_time on first delta
-                                                if last_batch_time is None:
-                                                    last_batch_time = current_time
+                                                    # Flush if time threshold exceeded
+                                                    elif last_batch_time is not None:
+                                                        time_since_last_batch = (
+                                                            current_time - last_batch_time) * 1000
+                                                        if time_since_last_batch >= BATCH_TIME_THRESHOLD_MS:
+                                                            should_flush = True
+                                                            logger.debug(
+                                                                "[STREAM] Flushing text batch - time threshold reached: id=%s, batch_size=%d, time_ms=%.1f",
+                                                                request_id, len(
+                                                                    text_batch_buffer), time_since_last_batch
+                                                            )
 
-                                                # Flush batch if threshold reached
-                                                if should_flush:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(current_time * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
+                                                    # Initialize last_batch_time on first delta
+                                                    if last_batch_time is None:
+                                                        last_batch_time = current_time
+
+                                                    # Flush batch if threshold reached
+                                                    if should_flush:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(current_time * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
                                                         }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                    last_batch_time = current_time
+                                                        text_batch_buffer = ""
+                                                        last_batch_time = current_time
 
                                             # Don't yield the individual converted event - we're batching instead
 
@@ -2874,6 +2936,34 @@ async def handler(payload: Dict[str, Any], context):
                                                                         accumulated_text += text_content
                                                                         text_received_from_deltas = True
 
+                                                    # Flush buffer before supervisor_message_stop or supervisor_content_block_stop
+                                                    if converted_event:
+                                                        event_type = converted_event.get("event_type")
+                                                        if event_type in ("supervisor_message_stop", "supervisor_content_block_stop"):
+                                                            if text_batch_buffer:
+                                                                logger.debug(
+                                                                    "[STREAM] Flushing buffer before %s - id=%s, buffer_size=%d",
+                                                                    event_type, request_id, len(text_batch_buffer)
+                                                                )
+                                                                yield {
+                                                                    "event_type": "supervisor_text_delta",
+                                                                    "source": "supervisor_agent",
+                                                                    "timestamp": int(time.time() * 1000),
+                                                                    "data": {
+                                                                        "delta": text_batch_buffer,
+                                                                        "content_block_index": 0,
+                                                                        "accumulated_length": len(accumulated_text),
+                                                                        "batched": True,
+                                                                        "batch_size": len(text_batch_buffer)
+                                                                    },
+                                                                    "metadata": {
+                                                                        "request_id": request_id,
+                                                                        "session_id": session_id or request_id
+                                                                    }
+                                                                }
+                                                                text_batch_buffer = ""
+                                                                last_batch_time = time.time()
+                                                    
                                                     # Yield converted event (if not filtered and not a text delta)
                                                     if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
                                                         yield converted_event
