@@ -1654,7 +1654,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
             const data = payload[0].payload;
             return (
               <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name || dataKey || 'Data Point'}</p>
+                <p className="text-slate-200 font-medium">{data.name || xAxisKey || 'Data Point'}</p>
                 {payload.map((entry: any, index: number) => (
                   <p key={index} className="text-cyan-400">
                     {entry.name || entry.dataKey}: {formatNumber(entry.value)}
@@ -1741,7 +1741,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
             const data = payload[0].payload;
             return (
               <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name || dataKey || 'Data Point'}</p>
+                <p className="text-slate-200 font-medium">{data.name || xAxisKey || 'Data Point'}</p>
                 {payload.map((entry: any, index: number) => (
                   <p key={index} className="text-cyan-400">
                     {entry.name || entry.dataKey}: {formatNumber(entry.value)}
@@ -1827,7 +1827,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
             const data = payload[0].payload;
             return (
               <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name || dataKey || 'Data Point'}</p>
+                <p className="text-slate-200 font-medium">{data.name || xAxisKey || 'Data Point'}</p>
                 {payload.map((entry: any, index: number) => (
                   <p key={index} className="text-cyan-400">
                     {entry.name || entry.dataKey}: {formatNumber(entry.value)}

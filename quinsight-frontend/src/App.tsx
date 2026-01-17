@@ -51,7 +51,7 @@ import {
 } from "./utils/sessionMetrics";
 // import logoImage from 'figma:asset/e8407959466fc3dfc24991fc33f93d75f5149e73.png';
 // TODO: Replace with actual logo image
-const logoImage = '/vite.svg'; // Placeholder - replace with your logo
+// const logoImage = '/vite.svg'; // Placeholder - replace with your logo
 
 type AppState = 'empty' | 'tracing' | 'running' | 'results';
 type ViewMode = 'dashboard' | 'conversation';
@@ -121,7 +121,7 @@ export default function App() {
 
   // Pipeline steps state for dashboard and conversation modes
   const [steps, setSteps] = useState<ExecutionStep[]>(executionSteps);
-  const [conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
+  const [_conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
 
   // Initialize Azure AD and check authentication on mount
   useEffect(() => {
@@ -413,9 +413,9 @@ export default function App() {
   // Conversation mode state
   const [conversation, setConversation] = useState<ConversationMessage[]>([]);
   const [isProcessingConversation, setIsProcessingConversation] = useState(false);
-  const [conversationSessionKey, setConversationSessionKey] = useState(0);
+  const [conversationSessionKey, _setConversationSessionKey] = useState(0);
   const [savedConversations, setSavedConversations] = useState<{id: string, title: string, messages: ConversationMessage[], timestamp: Date}[]>([]);
-  const [thinkingMessages, setThinkingMessages] = useState<ConversationMessage[]>([]); // Store intermediate thinking messages
+  const [_thinkingMessages, setThinkingMessages] = useState<ConversationMessage[]>([]); // Store intermediate thinking messages
   
   // Use refs for streaming to avoid closure issues
   const streamingMessageIdRef = useRef<string | null>(null);
@@ -514,7 +514,8 @@ export default function App() {
     setSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
   };
 
-  const resetConversationSteps = () => {
+  // @ts-ignore - Unused function, kept for potential future use
+  const _resetConversationSteps = () => {
     setConversationSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
   };
 
@@ -641,11 +642,13 @@ export default function App() {
   };
 
   // Toggle sidebar functions
-  const toggleLeftSidebar = () => {
+  // @ts-ignore - Unused function, kept for potential future use
+  const _toggleLeftSidebar = () => {
     setIsLeftSidebarCollapsed(prev => !prev);
   };
 
-  const toggleRightSidebar = () => {
+  // @ts-ignore - Unused function, kept for potential future use
+  const _toggleRightSidebar = () => {
     setIsRightSidebarCollapsed(prev => !prev);
   };
 
@@ -831,7 +834,8 @@ export default function App() {
     return message;
   };
 
-  const handleConversationPipelineComplete = async () => {
+  // @ts-ignore - Unused function, kept for potential future use
+  const _handleConversationPipelineComplete = async () => {
     // Call API to get query results
     try {
       setIsLoading(true);
@@ -1324,6 +1328,7 @@ export default function App() {
     setConversation([]);
   };
 
+  // @ts-ignore - Unused function, kept for potential future use
   const _handleLogsComplete = () => {
     // Session tracing logs completed - pipeline updates now come from backend events via handlePipelineProgress
     // No longer need to manually animate steps here
@@ -1587,6 +1592,7 @@ export default function App() {
     await executeQuery(recentQuery.question_text);
   };
 
+  // @ts-ignore - Unused function, kept for potential future use
   const _handleFaqConversationComplete = async (questionId: string, questionText: string) => {
     // Call FAQ API endpoint for conversation mode
     try {
@@ -1835,6 +1841,7 @@ export default function App() {
     return null;
   };
 
+  // @ts-ignore - Unused variable, kept for potential future use
   const _currentStatus = getCurrentStatus();
 
   // Removed renderConversationMessage - now in ConversationView component

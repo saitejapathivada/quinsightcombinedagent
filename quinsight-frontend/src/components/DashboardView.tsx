@@ -77,7 +77,6 @@ export function DashboardView({
   onRecentQueryClick,
   onSaveQuery,
   onDeleteSavedQuery,
-  onPipelineProgress,
 }: DashboardViewProps) {
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);

@@ -664,12 +664,12 @@ async function readSSEStream(
           sqlQuery: toolResultQuery || '',
           tableData: toolResultData || [],
           summary: {},
+          visualization: toolResultVisualization ? {
+            status: 'success',
+            visualization: toolResultVisualization
+          } : undefined,
           insights: toolResultVisualization?.insights || []
         },
-        visualization: toolResultVisualization ? {
-          status: 'success',
-          visualization: toolResultVisualization
-        } : undefined,
         metadata: {
           executionTime: 0,
           tokensUsed: 0
@@ -2124,9 +2124,12 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   // The backend returns visualization with a nested structure:
   // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
   // v1 format: visualization.visualization contains everything
-  let visWrapper = bedrockResponse.visualization && bedrockResponse.visualization !== 'not_called' 
-    ? bedrockResponse.visualization 
-    : undefined;
+  let visWrapper: any = undefined;
+  if (bedrockResponse.visualization && 
+      typeof bedrockResponse.visualization === 'object' && 
+      bedrockResponse.visualization !== null) {
+    visWrapper = bedrockResponse.visualization;
+  }
   
   // If status is "error" but raw_response exists, try to parse it as fallback
   if (visWrapper?.status === 'error' && visWrapper?.raw_response) {

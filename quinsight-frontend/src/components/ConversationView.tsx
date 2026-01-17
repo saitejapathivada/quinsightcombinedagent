@@ -84,7 +84,6 @@ export function ConversationView({
   onFaqClick,
   onRecentQueryClick,
   onDeleteSavedQuery,
-  onPipelineProgress,
   onSaveConversation,
   onClearConversation,
 }: ConversationViewProps) {
