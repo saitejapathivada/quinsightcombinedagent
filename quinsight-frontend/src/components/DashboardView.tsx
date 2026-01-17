@@ -18,21 +18,12 @@ import {
   type SavedQuery,
   type RecentQuery,
 } from "../services/api";
-import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "../utils/pipelineProgress";
+import { getCurrentActiveStage, getCurrentStageName } from "../utils/pipelineProgress";
 
 // TODO: Replace with actual logo image
 const logoImage = '/vite.svg'; // Placeholder - replace with your logo
 
 type AppState = 'empty' | 'tracing' | 'running' | 'results';
-
-const executionSteps: ExecutionStep[] = [
-  { id: 'router', label: 'Router', status: 'pending' },
-  { id: 'guardrails', label: 'Guardrails', status: 'pending' },
-  { id: 'supervisor', label: 'Supervisor', status: 'pending' },
-  { id: 'metadata', label: 'Metadata', status: 'pending' },
-  { id: 'sql', label: 'SQL', status: 'pending' },
-  { id: 'results', label: 'Results', status: 'pending' },
-];
 
 export interface DashboardViewProps {
   // State props
@@ -51,7 +42,8 @@ export interface DashboardViewProps {
   systemMetrics: any;
   sessionMetrics: SessionMetrics;
   infrastructureSpend: any;
-  
+  steps: ExecutionStep[];  // Pipeline execution steps from parent
+
   // Handler props
   onQueryChange: (query: string) => void;
   onQuerySubmit: (queryText: string) => void;
@@ -79,6 +71,7 @@ export function DashboardView({
   systemMetrics,
   sessionMetrics,
   infrastructureSpend,
+  steps,  // Pipeline steps from parent
   onQueryChange,
   onQuerySubmit,
   onRetry,
@@ -88,7 +81,6 @@ export function DashboardView({
   onDeleteSavedQuery,
   onPipelineProgress,
 }: DashboardViewProps) {
-  const [steps, setSteps] = useState<ExecutionStep[]>(executionSteps);
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
 
@@ -114,27 +106,8 @@ export function DashboardView({
     localStorage.setItem('quinsight-right-sidebar-collapsed', JSON.stringify(isRightSidebarCollapsed));
   }, [isRightSidebarCollapsed]);
 
-  // Handle pipeline progress events
-  useEffect(() => {
-    const handleProgress = (progress: PipelineProgressEvent) => {
-      setSteps(prevSteps => updateStepsSequentially(prevSteps, progress));
-      onPipelineProgress(progress);
-    };
-
-    // This will be called from parent when pipeline progress is received
-    // For now, we'll rely on parent to call onPipelineProgress
-  }, [onPipelineProgress]);
-
-  const resetSteps = () => {
-    setSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
-  };
-
-  // Reset steps when appState changes to empty
-  useEffect(() => {
-    if (appState === 'empty') {
-      resetSteps();
-    }
-  }, [appState]);
+  // Pipeline steps are now managed by parent component (App.tsx)
+  // Steps are passed down as a prop and updated via onPipelineProgress callback
 
   const toggleLeftSidebar = () => {
     setIsLeftSidebarCollapsed(prev => !prev);

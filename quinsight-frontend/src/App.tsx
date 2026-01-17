@@ -1379,7 +1379,10 @@ export default function App() {
         setApiError(null);
         setIsAnimating(false);
         setAppState('results');
-        
+
+        // Mark all pipeline steps as completed when results arrive
+        setSteps(prevSteps => prevSteps.map(step => ({ ...step, status: 'completed' as const })));
+
         // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
         // Note: questionsAsked is tracked on frontend, not from backend
         if (response.agent_metrics_combined) {
@@ -1395,7 +1398,7 @@ export default function App() {
             questionsAsked: prev.questionsAsked + 1,
           }));
         }
-        
+
         // Save to recent queries after successful completion (only for regular queries, not FAQ)
         try {
           // Save to backend first (awaited to ensure completion)
@@ -1410,8 +1413,6 @@ export default function App() {
           const updatedRecentQueries = await getRecentQueries();
           setRecentQueries(updatedRecentQueries);
         }
-        
-        // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
         throw new Error(response.error || 'Failed to execute query');
       }
@@ -1538,7 +1539,10 @@ export default function App() {
         setApiError(null);
         setIsAnimating(false);
         setAppState('results');
-        
+
+        // Mark all pipeline steps as completed when results arrive
+        setSteps(prevSteps => prevSteps.map(step => ({ ...step, status: 'completed' as const })));
+
         // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
         // Note: questionsAsked is tracked on frontend, not from backend
         if (response.agent_metrics_combined) {
@@ -1554,11 +1558,8 @@ export default function App() {
             questionsAsked: prev.questionsAsked + 1,
           }));
         }
-        
+
         // FAQ queries are NOT saved to recent queries (backend handles this)
-        // No need to call saveRecentQuery here
-        
-        // Backend sends all completion events via pipeline progress - no manual step updates needed
       } else {
         throw new Error(response.error || 'Failed to execute FAQ query');
       }
@@ -1885,6 +1886,7 @@ export default function App() {
           systemMetrics={systemMetrics}
           sessionMetrics={sessionMetrics}
           infrastructureSpend={infrastructureSpend}
+          steps={steps}
           onQueryChange={setQuery}
           onQuerySubmit={handleQuerySubmit}
           onRetry={handleRetry}
