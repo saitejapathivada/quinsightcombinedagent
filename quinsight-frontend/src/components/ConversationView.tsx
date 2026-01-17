@@ -3,6 +3,7 @@ import { Sidebar } from "./Sidebar";
 import { QueryInput } from "./QueryInput";
 import { SessionTracing, type LogEntry } from "./SessionTracing";
 import { ExecutionStepper, ExecutionStep } from "./ExecutionStepper";
+import { ThinkingIndicator } from "./ThinkingIndicator";
 import { ConversationVisualization } from "./ConversationVisualization";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
@@ -114,12 +115,6 @@ export function ConversationView({
     localStorage.setItem('quinsight-right-sidebar-collapsed', JSON.stringify(isRightSidebarCollapsed));
   }, [isRightSidebarCollapsed]);
 
-  // Update conversation steps when pipeline progress is received
-  useEffect(() => {
-    // This will be handled by parent component calling onPipelineProgress
-    // For now, we'll update steps when needed
-  }, [onPipelineProgress]);
-
   // Auto-scroll to bottom of conversation
   useEffect(() => {
     if (conversationEndRef.current) {
@@ -168,19 +163,23 @@ export function ConversationView({
 
             {message.type === 'assistant-streaming' && (
               <div>
-                <div className="prose prose-sm max-w-none">
-                  {message.content ? (
-                    <p className="whitespace-pre-wrap">{message.content}</p>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                      <span className="text-sm text-muted-foreground">Thinking...</span>
-                    </div>
-                  )}
-                  {message.isStreaming && message.content && (
-                    <span className="inline-block w-2 h-4 bg-primary animate-pulse ml-1"></span>
-                  )}
-                </div>
+                {/* Only show ThinkingIndicator for the LATEST message while processing */}
+                {isProcessingConversation && message.id === conversation[conversation.length - 1]?.id && (
+                  <ThinkingIndicator
+                    isVisible={true}
+                    isProcessing={true}
+                    logs={sessionLogs}
+                    thinkingText={message.content || ""}
+                  />
+                )}
+                {/* Show completed thinking for old messages or when done processing */}
+                {(!isProcessingConversation || message.id !== conversation[conversation.length - 1]?.id) && (
+                  <div>
+                    {message.content && (
+                      <p className="whitespace-pre-wrap">{message.content}</p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -417,19 +416,7 @@ export function ConversationView({
             ) : (
               <div>
                 {conversation.map(renderConversationMessage)}
-                {isProcessingConversation && (
-                  <div className="flex gap-3 mb-6">
-                    <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
-                      <Bot className="w-4 h-4 text-primary-foreground" />
-                    </div>
-                    <Card className="p-4 bg-card">
-                      <div className="flex items-center gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                        <span className="text-sm">Processing your request...</span>
-                      </div>
-                    </Card>
-                  </div>
-                )}
+                {/* ThinkingIndicator is now shown inside assistant-streaming messages */}
                 <div ref={conversationEndRef} />
               </div>
             )}
