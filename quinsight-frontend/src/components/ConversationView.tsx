@@ -4,6 +4,7 @@ import { QueryInput } from "./QueryInput";
 import { SessionTracing, type LogEntry } from "./SessionTracing";
 import { ExecutionStepper, ExecutionStep } from "./ExecutionStepper";
 import { ThinkingIndicator } from "./ThinkingIndicator";
+import { TypewriterText } from "./TypewriterText";
 import { ConversationVisualization } from "./ConversationVisualization";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
@@ -176,7 +177,9 @@ export function ConversationView({
                 {(!isProcessingConversation || message.id !== conversation[conversation.length - 1]?.id) && (
                   <div>
                     {message.content && (
-                      <p className="whitespace-pre-wrap">{message.content}</p>
+                      <p className="whitespace-pre-wrap">
+                        <TypewriterText text={message.content} speed={8} />
+                      </p>
                     )}
                   </div>
                 )}
