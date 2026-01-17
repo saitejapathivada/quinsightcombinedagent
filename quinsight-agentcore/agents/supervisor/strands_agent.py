@@ -815,6 +815,103 @@ def _emit_pipeline_progress(stage: str, status: str, request_id: str = None, ses
     return event
 
 
+def _extract_json_from_text(text: str) -> Optional[Dict[str, Any]]:
+    """
+    Extract JSON object from text that may contain markdown or other formatting.
+
+    Uses bracket-matching to handle deeply nested JSON structures (e.g., visualization
+    objects with multiple levels of nesting) that regex cannot reliably parse.
+
+    Supports all chart types: line_chart, multi_line_chart, bar_chart, stacked_bar_chart,
+    area_chart, stacked_area_chart, step_line, step_area, pie_chart, donut_chart,
+    scatter, grouped_bar_chart, horizontal_bar_chart, composed_chart.
+
+    Args:
+        text: Text that may contain embedded JSON (e.g., markdown with JSON blocks)
+
+    Returns:
+        Parsed JSON dict if found and contains expected keys (query/visualization/data),
+        None otherwise
+    """
+    if not text or not isinstance(text, str):
+        return None
+
+    # Strategy 1: Try to extract from markdown code blocks (```json ... ``` or ``` ... ```)
+    code_block_patterns = [
+        r'```json\s*([\s\S]*?)\s*```',  # ```json ... ```
+        r'```\s*([\s\S]*?)\s*```',       # ``` ... ```
+    ]
+
+    for pattern in code_block_patterns:
+        matches = re.findall(pattern, text, re.DOTALL)
+        for match in matches:
+            try:
+                parsed = json.loads(match.strip())
+                if isinstance(parsed, dict) and ("query" in parsed or "visualization" in parsed or "data" in parsed):
+                    logger.debug("Extracted JSON from markdown code block")
+                    return parsed
+            except json.JSONDecodeError:
+                continue
+
+    # Strategy 2: Bracket-matching to find balanced JSON objects
+    # This handles deeply nested structures that regex cannot parse
+    # Find all positions where '{' appears followed by expected keys
+    start_positions = []
+
+    # Look for JSON objects that contain expected keys
+    for match in re.finditer(r'\{[^{}]*"(?:query|visualization|data)"', text):
+        start_positions.append(match.start())
+
+    # Also try from the first '{' character as fallback
+    first_brace = text.find('{')
+    if first_brace != -1 and first_brace not in start_positions:
+        start_positions.insert(0, first_brace)
+
+    for start_pos in start_positions:
+        # Use bracket counting to find the matching closing brace
+        # This correctly handles unlimited nesting depth
+        depth = 0
+        in_string = False
+        escape_next = False
+        end_pos = start_pos
+
+        for i, char in enumerate(text[start_pos:], start=start_pos):
+            if escape_next:
+                escape_next = False
+                continue
+
+            if char == '\\' and in_string:
+                escape_next = True
+                continue
+
+            if char == '"' and not escape_next:
+                in_string = not in_string
+                continue
+
+            if in_string:
+                continue
+
+            if char == '{':
+                depth += 1
+            elif char == '}':
+                depth -= 1
+                if depth == 0:
+                    end_pos = i + 1
+                    break
+
+        if depth == 0 and end_pos > start_pos:
+            json_str = text[start_pos:end_pos]
+            try:
+                parsed = json.loads(json_str)
+                if isinstance(parsed, dict) and ("query" in parsed or "visualization" in parsed or "data" in parsed):
+                    logger.debug("Extracted JSON using bracket-matching from position %d", start_pos)
+                    return parsed
+            except json.JSONDecodeError:
+                continue
+
+    return None
+
+
 def _clean_dict_for_json(obj: Any) -> Any:
     """
     Recursively clean a dict/list to remove non-JSON-serializable objects.
@@ -3675,17 +3772,12 @@ async def handler(payload: Dict[str, Any], context):
                                         supervisor_result = json.loads(
                                             response_text)
                                     except json.JSONDecodeError:
-                                        # If not JSON, try to extract JSON from text using improved regex
-                                        # Enhanced regex to handle nested JSON structures
-                                        json_match = re.search(
-                                            r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*"query"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response_text, re.DOTALL)
-                                        if json_match:
-                                            try:
-                                                supervisor_result = json.loads(
-                                                    json_match.group())
-                                            except json.JSONDecodeError:
-                                                supervisor_result = {
-                                                    "response": response_text}
+                                        # If not JSON, try to extract JSON from text using bracket-matching
+                                        # This handles deeply nested visualization objects (all 14 chart types)
+                                        extracted_json = _extract_json_from_text(response_text)
+                                        if extracted_json:
+                                            supervisor_result = extracted_json
+                                            logger.debug("Extracted JSON from supervisor response using bracket-matching")
                                         else:
                                             supervisor_result = {
                                                 "response": response_text}
@@ -3753,39 +3845,32 @@ async def handler(payload: Dict[str, Any], context):
                                             return
                                         else:
                                             # Supervisor returned text response - try to extract JSON from text
-                                            # Look for JSON blocks in the response
-                                            json_match = re.search(
-                                                r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*"query"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response_text, re.DOTALL)
-                                            if json_match:
-                                                try:
-                                                    parsed_json = json.loads(
-                                                        json_match.group())
-                                                    total_duration = time.time() - request_start
-                                                    result = {
-                                                        "event_type": "final_response",
-                                                        "source": "orchestrator",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "query": parsed_json.get("query") or extracted_query,
-                                                            "data": parsed_json.get("data", []) or extracted_data,
-                                                            "visualization": parsed_json.get("visualization", {}) or extracted_viz
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id,
-                                                            "total_duration_ms": int(total_duration * 1000),
-                                                            "status": "success"
-                                                        }
+                                            # Use bracket-matching to handle deeply nested visualization objects
+                                            parsed_json = _extract_json_from_text(response_text)
+                                            if parsed_json:
+                                                total_duration = time.time() - request_start
+                                                result = {
+                                                    "event_type": "final_response",
+                                                    "source": "orchestrator",
+                                                    "timestamp": int(time.time() * 1000),
+                                                    "data": {
+                                                        "query": parsed_json.get("query") or extracted_query,
+                                                        "data": parsed_json.get("data", []) or extracted_data,
+                                                        "visualization": parsed_json.get("visualization", {}) or extracted_viz
+                                                    },
+                                                    "metadata": {
+                                                        "request_id": request_id,
+                                                        "session_id": session_id or request_id,
+                                                        "total_duration_ms": int(total_duration * 1000),
+                                                        "status": "success"
                                                     }
-                                                    yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent orchestration completed")
-                                                    _update_trace_output(
-                                                        obs, result, request_id)
-                                                    yield result
-                                                    return
-                                                except Exception as parse_error:
-                                                    logger.warning(
-                                                        f"Failed to parse JSON from text: id={request_id}, error={parse_error}"
-                                                    )
+                                                }
+                                                logger.debug("Extracted visualization from supervisor text using bracket-matching")
+                                                yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent orchestration completed")
+                                                _update_trace_output(
+                                                    obs, result, request_id)
+                                                yield result
+                                                return
 
                                     # If we can't parse structured response, check if we have tool results
                                     # Use tool results if available, otherwise return text response
