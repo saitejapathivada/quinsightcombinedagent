@@ -9,7 +9,7 @@ import { ConversationVisualization } from "./ConversationVisualization";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
-import { Loader2, MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose, CheckCircle } from "lucide-react";
+import { Loader2, MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose, CheckCircle, TrendingUp, TrendingDown, DollarSign, AlertTriangle, Lightbulb, Target } from "lucide-react";
 import { formatCurrency, formatNumber } from "./utils/formatters";
 import { 
   type SessionMetrics,
@@ -210,14 +210,51 @@ export function ConversationView({
             {message.type === 'assistant-data' && (
               <div>
                 <h4 className="font-medium mb-2 text-primary">📊 Data</h4>
+
+                {/* KPIs Section */}
+                {message.data?.kpis && message.data.kpis.length > 0 && (
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                    {message.data.kpis.map((kpi: any, index: number) => (
+                      <div key={index} className="bg-muted/30 p-3 rounded-lg border border-muted/50">
+                        <div className="flex items-center gap-2 mb-1">
+                          {kpi.icon === 'dollar-sign' && <DollarSign className="w-4 h-4 text-primary" />}
+                          {kpi.icon === 'trending-up' && <TrendingUp className="w-4 h-4 text-green-400" />}
+                          {kpi.icon === 'trending-down' && <TrendingDown className="w-4 h-4 text-red-400" />}
+                          {kpi.icon === 'calculator' && <Target className="w-4 h-4 text-blue-400" />}
+                          <span className="text-xs text-muted-foreground">{kpi.label}</span>
+                        </div>
+                        <div className="flex items-baseline gap-2">
+                          <span className={`text-lg font-semibold ${kpi.status === 'critical' ? 'text-red-400' : ''}`}>
+                            {kpi.value}
+                          </span>
+                          {kpi.trend && (
+                            <span className={`text-xs ${kpi.trend.startsWith('+') ? 'text-green-400' : kpi.trend.startsWith('-') ? 'text-red-400' : 'text-muted-foreground'}`}>
+                              {kpi.trend}
+                            </span>
+                          )}
+                        </div>
+                        {kpi.subtitle && <span className="text-xs text-muted-foreground">{kpi.subtitle}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Data Summary */}
                 <div className="bg-muted/20 p-4 rounded w-full overflow-x-auto">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="text-sm font-medium">Total Records:</span>
+                    <span className="text-lg font-semibold text-primary">
+                      {message.data?.tableData?.length ? formatNumber(message.data.tableData.length) : '0'}
+                    </span>
+                  </div>
+
                   {message.data?.tableData && message.data.tableData.length > 0 ? (
                     <table className="w-full border-collapse">
                       <thead>
                         <tr className="border-b border-muted">
                           {Object.keys(message.data.tableData[0]).map((key) => (
-                            <th 
-                              key={key} 
+                            <th
+                              key={key}
                               className="text-left p-2 text-sm font-medium text-muted-foreground"
                             >
                               {key.charAt(0).toUpperCase() + key.slice(1).replace(/([A-Z])/g, ' $1')}
@@ -230,10 +267,10 @@ export function ConversationView({
                           <tr key={index} className="border-b border-muted/50 hover:bg-muted/30">
                             {Object.entries(row).map(([key, value]: [string, any]) => (
                               <td key={key} className="p-2 text-sm">
-                                {typeof value === 'number' 
-                                  ? (key.toLowerCase().includes('revenue') || 
-                                     key.toLowerCase().includes('rpi') || 
-                                     key.toLowerCase().includes('margin') || 
+                                {typeof value === 'number'
+                                  ? (key.toLowerCase().includes('revenue') ||
+                                     key.toLowerCase().includes('rpi') ||
+                                     key.toLowerCase().includes('margin') ||
                                      key.toLowerCase().includes('cost') ||
                                      key.toLowerCase().includes('price') ||
                                      key.toLowerCase().includes('amount') ||
@@ -288,16 +325,77 @@ export function ConversationView({
             )}
             
             {message.type === 'assistant-insights' && (
-              <div>
+              <div className="space-y-4">
                 <h4 className="font-medium mb-2 text-primary">💡 Insights</h4>
-                <ul className="space-y-2">
-                  {message.data?.insights?.map((insight: string, index: number) => (
-                    <li key={index} className="flex gap-2">
-                      <CheckCircle className="w-4 h-4 text-green-400 mt-0.5 flex-shrink-0" />
-                      <span className="text-sm">{insight}</span>
-                    </li>
-                  ))}
-                </ul>
+
+                {/* Key Findings */}
+                {message.data?.key_findings && message.data.key_findings.length > 0 && (
+                  <div>
+                    <h5 className="text-sm font-medium text-muted-foreground mb-2 flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 text-green-400" />
+                      Key Findings
+                    </h5>
+                    <ul className="space-y-2 ml-6">
+                      {message.data.key_findings.map((finding: string, index: number) => (
+                        <li key={index} className="flex gap-2 text-sm">
+                          <span className="text-green-400">•</span>
+                          <span>{finding}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Strategic Analysis */}
+                {message.data?.strategic_analysis && message.data.strategic_analysis.length > 0 && (
+                  <div>
+                    <h5 className="text-sm font-medium text-muted-foreground mb-2 flex items-center gap-2">
+                      <Lightbulb className="w-4 h-4 text-yellow-400" />
+                      Strategic Analysis
+                    </h5>
+                    <ul className="space-y-2 ml-6">
+                      {message.data.strategic_analysis.map((analysis: string, index: number) => (
+                        <li key={index} className="flex gap-2 text-sm">
+                          <span className="text-yellow-400">•</span>
+                          <span>{analysis}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Recommendations */}
+                {message.data?.recommendations && message.data.recommendations.length > 0 && (
+                  <div>
+                    <h5 className="text-sm font-medium text-muted-foreground mb-2 flex items-center gap-2">
+                      <Target className="w-4 h-4 text-blue-400" />
+                      Recommendations
+                    </h5>
+                    <ul className="space-y-2 ml-6">
+                      {message.data.recommendations.map((rec: string | { text?: string; category?: string; priority?: string }, index: number) => (
+                        <li key={index} className="flex gap-2 text-sm">
+                          <span className="text-blue-400">•</span>
+                          <span>{typeof rec === 'string' ? rec : rec.text || JSON.stringify(rec)}</span>
+                          {typeof rec === 'object' && rec.priority === 'high' && (
+                            <span className="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded">High Priority</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Fallback for legacy insights array format */}
+                {message.data?.insights && Array.isArray(message.data.insights) && !message.data.key_findings && (
+                  <ul className="space-y-2">
+                    {message.data.insights.map((insight: string, index: number) => (
+                      <li key={index} className="flex gap-2">
+                        <CheckCircle className="w-4 h-4 text-green-400 mt-0.5 flex-shrink-0" />
+                        <span className="text-sm">{insight}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </Card>
