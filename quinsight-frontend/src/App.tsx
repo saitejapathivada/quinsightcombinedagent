@@ -4,7 +4,10 @@ import { DashboardView } from "./components/DashboardView";
 import { ConversationView, type ConversationMessage } from "./components/ConversationView";
 import { Login } from "./components/Login";
 import { RoleSelection } from "./components/RoleSelection";
-import { Loader2 } from "lucide-react";
+import { Loader2, CheckCircle } from "lucide-react";
+import { type ExecutionStep } from "./components/ExecutionStepper";
+import { type LogEntry } from "./components/SessionTracing";
+import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
 import { 
   initializeMsal, 
   handleRedirectPromise, 
@@ -52,6 +55,16 @@ const logoImage = '/vite.svg'; // Placeholder - replace with your logo
 
 type AppState = 'empty' | 'tracing' | 'running' | 'results';
 type ViewMode = 'dashboard' | 'conversation';
+
+// Execution steps for pipeline visualization
+const executionSteps: ExecutionStep[] = [
+  { id: 'router', label: 'Router', status: 'pending' },
+  { id: 'guardrails', label: 'Guardrails', status: 'pending' },
+  { id: 'supervisor', label: 'Supervisor', status: 'pending' },
+  { id: 'metadata', label: 'Metadata', status: 'pending' },
+  { id: 'sql', label: 'SQL', status: 'pending' },
+  { id: 'results', label: 'Results', status: 'pending' },
+];
 
 // REMOVED: Mock data generation functions
 // All data now comes from backend API via services/api.ts
@@ -105,6 +118,10 @@ export default function App() {
   const [_isLoading, setIsLoading] = useState(false);
   // questionsAsked is now tracked in accumulatedSessionMetrics
   const [isViewingRecentQuery, setIsViewingRecentQuery] = useState(false);
+
+  // Pipeline steps state for dashboard and conversation modes
+  const [steps, setSteps] = useState<ExecutionStep[]>(executionSteps);
+  const [conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
 
   // Initialize Azure AD and check authentication on mount
   useEffect(() => {
@@ -1785,6 +1802,10 @@ export default function App() {
       clearConversationTimers();
     };
   }, []);
+
+  // Compute current stage name from steps state
+  const currentActiveStage = getCurrentActiveStage(steps);
+  const currentStageName = currentActiveStage ? getCurrentStageName(currentActiveStage) : null;
 
   const getCurrentStatus = () => {
     if (appState === 'results') return { text: 'Complete', icon: CheckCircle, color: 'text-green-400' };

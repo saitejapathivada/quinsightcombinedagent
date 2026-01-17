@@ -349,20 +349,27 @@ async function readSSEStream(
                 continue;
               } else if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
                 // Handle final response event (supports both 'type' and 'event_type' keys)
+                // When event_type is 'final_response', data is nested inside parsed.data
+                // When type is 'final_response', data is at the root level
+                const responseData = parsed.event_type === 'final_response' && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data) && parsed.data.query !== undefined
+                  ? parsed.data
+                  : parsed;
+
                 console.log('[FINAL_RESPONSE] Final response event received:', {
-                  hasQuery: !!parsed.query,
-                  hasData: !!parsed.data,
-                  hasVisualization: !!parsed.visualization,
-                  hasInsights: !!parsed.insights,
-                  hasAgentMetrics: !!parsed.agent_metrics_combined,
+                  hasQuery: !!responseData.query,
+                  hasData: !!responseData.data,
+                  hasVisualization: !!responseData.visualization,
+                  hasInsights: !!responseData.insights,
+                  hasAgentMetrics: !!responseData.agent_metrics_combined,
+                  isNested: responseData !== parsed,
                 });
                 // Transform the final response to QueryResponse format
                 const bedrockResponse: BedrockAgentCoreResponse = {
-                  query: parsed.query,
-                  data: parsed.data || [],
-                  agent_metrics_combined: parsed.agent_metrics_combined,
-                  insights: parsed.insights,
-                  visualization: parsed.visualization,
+                  query: responseData.query,
+                  data: responseData.data || [],
+                  agent_metrics_combined: responseData.agent_metrics_combined,
+                  insights: responseData.insights,
+                  visualization: responseData.visualization,
                 };
                 const transformed = transformBedrockResponse(bedrockResponse);
                 console.log('Transformed Response:', transformed);
@@ -512,19 +519,25 @@ async function readSSEStream(
               }
               continue;
             } else if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
+              // Handle nested data structure when event_type is 'final_response'
+              const responseData = parsed.event_type === 'final_response' && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data) && parsed.data.query !== undefined
+                ? parsed.data
+                : parsed;
+
               console.log('[FINAL_RESPONSE] Final response event (no data prefix) received:', {
-                hasQuery: !!parsed.query,
-                hasData: !!parsed.data,
-                hasVisualization: !!parsed.visualization,
-                hasInsights: !!parsed.insights,
-                hasAgentMetrics: !!parsed.agent_metrics_combined,
+                hasQuery: !!responseData.query,
+                hasData: !!responseData.data,
+                hasVisualization: !!responseData.visualization,
+                hasInsights: !!responseData.insights,
+                hasAgentMetrics: !!responseData.agent_metrics_combined,
+                isNested: responseData !== parsed,
               });
               const bedrockResponse: BedrockAgentCoreResponse = {
-                query: parsed.query,
-                data: parsed.data || [],
-                agent_metrics_combined: parsed.agent_metrics_combined,
-                insights: parsed.insights,
-                visualization: parsed.visualization,
+                query: responseData.query,
+                data: responseData.data || [],
+                agent_metrics_combined: responseData.agent_metrics_combined,
+                insights: responseData.insights,
+                visualization: responseData.visualization,
               };
               return transformBedrockResponse(bedrockResponse);
             } else if (parsed.query !== undefined && Array.isArray(parsed.data)) {
@@ -587,10 +600,17 @@ async function readSSEStream(
         
         // Check the event type (supports both 'type' and 'event_type' keys)
         if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
+          // Handle nested data structure when event_type is 'final_response'
+          const responseData = parsed.event_type === 'final_response' && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data) && parsed.data.query !== undefined
+            ? parsed.data
+            : parsed;
+
           const bedrockResponse: BedrockAgentCoreResponse = {
-            query: parsed.query,
-            data: parsed.data || [],
-            visualization: parsed.visualization,
+            query: responseData.query,
+            data: responseData.data || [],
+            visualization: responseData.visualization,
+            insights: responseData.insights,
+            agent_metrics_combined: responseData.agent_metrics_combined,
           };
           return transformBedrockResponse(bedrockResponse);
         } else if (parsed.query !== undefined && Array.isArray(parsed.data)) {
