@@ -2521,6 +2521,7 @@ async def handler(payload: Dict[str, Any], context):
                                 last_batch_time = None
                                 BATCH_CHAR_THRESHOLD = 100  # Send batch every 100 characters
                                 BATCH_TIME_THRESHOLD_MS = 200  # Send batch every 200ms
+                                previous_delta = ""  # Track previous delta to detect consecutive duplicates from SDK
 
                                 # Process streaming events
                                 tool_request_sequence = 0
@@ -2693,8 +2694,11 @@ async def handler(payload: Dict[str, Any], context):
                                                     else:
                                                         deduplicated_delta = delta_text
 
-                                                    accumulated_text += deduplicated_delta
-                                                    text_batch_buffer += deduplicated_delta
+                                                    # Skip if this delta is identical to previous (SDK sends duplicates)
+                                                    if deduplicated_delta != previous_delta:
+                                                        accumulated_text += deduplicated_delta
+                                                        text_batch_buffer += deduplicated_delta
+                                                        previous_delta = deduplicated_delta
                                                     text_received_from_deltas = True  # Mark that we received text from deltas
 
                                                     logger.debug(
@@ -2813,9 +2817,11 @@ async def handler(payload: Dict[str, Any], context):
                                                     if delta_text:
                                                         # Only accumulate if we haven't already accumulated this delta from TextStreamEvent
                                                         # TextStreamEvent and converted event might represent the same delta
-                                                        if not text_received_from_deltas:
+                                                        # Also check if this delta is identical to previous (SDK sends duplicates)
+                                                        if not text_received_from_deltas and delta_text != previous_delta:
                                                             accumulated_text += delta_text
                                                             text_batch_buffer += delta_text
+                                                            previous_delta = delta_text
                                                             text_received_from_deltas = True
 
                                                     # Check if we should flush the batch (same logic as TextStreamEvent)
