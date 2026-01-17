@@ -1,4 +1,4 @@
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ComposedChart, Line, AreaChart, Area, LabelList } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ComposedChart, Line, AreaChart, Area, LabelList, LineChart, ScatterChart, Scatter, ZAxis, Legend } from "recharts";
 import { formatCurrency, formatNumber, createCurrencyAxisFormatter, createNumberAxisFormatter } from "./utils/formatters";
 
 interface ConversationVisualizationProps {
@@ -624,6 +624,480 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       );
     }
     
+    // Handle multi_line_chart - multiple metrics over time
+    if (type === 'multi_line_chart') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const colors = [AREA_COLORS.primary, AREA_COLORS.secondary, AREA_COLORS.tertiary, AREA_COLORS.purple, AREA_COLORS.cyan];
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <LineChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: getYAxisLabel(), angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <Tooltip
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Legend />
+              {dataKeys.map((key, index) => (
+                <Line
+                  key={key}
+                  type="monotone"
+                  dataKey={key}
+                  stroke={colors[index % colors.length]}
+                  strokeWidth={2}
+                  dot={{ r: 4, fill: colors[index % colors.length] }}
+                  activeDot={{ r: 6 }}
+                />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle stacked_bar_chart - categorical data with multiple stacked metrics
+    if (type === 'stacked_bar_chart') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                angle={-45}
+                textAnchor="end"
+                height={60}
+                label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: getYAxisLabel(), angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <Tooltip
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Legend />
+              {dataKeys.map((key, index) => (
+                <Bar
+                  key={key}
+                  dataKey={key}
+                  stackId="stack"
+                  fill={VERTICAL_BAR_GRADIENTS[index % VERTICAL_BAR_GRADIENTS.length]}
+                  radius={index === dataKeys.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                />
+              ))}
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle grouped_bar_chart - side-by-side bars for comparison
+    if (type === 'grouped_bar_chart') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                angle={-45}
+                textAnchor="end"
+                height={60}
+                label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: getYAxisLabel(), angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <Tooltip
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Legend />
+              {dataKeys.map((key, index) => (
+                <Bar
+                  key={key}
+                  dataKey={key}
+                  fill={VERTICAL_BAR_GRADIENTS[index % VERTICAL_BAR_GRADIENTS.length]}
+                  radius={[4, 4, 0, 0]}
+                />
+              ))}
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle horizontal_bar_chart - horizontal bars for long category labels
+    if (type === 'horizontal_bar_chart') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const valueKey = dataKeys[0] || 'value';
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <BarChart data={chartData} layout="vertical" margin={{ top: 10, right: 15, left: 80, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                type="number"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                width={75}
+              />
+              <Tooltip
+                formatter={(value) => [formatNumber(value as number), valueKey]}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Bar
+                dataKey={valueKey}
+                fill={VERTICAL_BAR_GRADIENTS[0]}
+                radius={[0, 4, 4, 0]}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle stacked_area_chart - cumulative totals over time
+    if (type === 'stacked_area_chart') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const colors = [AREA_COLORS.primary, AREA_COLORS.secondary, AREA_COLORS.tertiary, AREA_COLORS.purple, AREA_COLORS.cyan];
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <AreaChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: getYAxisLabel(), angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <Tooltip
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Legend />
+              {dataKeys.map((key, index) => (
+                <Area
+                  key={key}
+                  type="monotone"
+                  dataKey={key}
+                  stackId="stack"
+                  stroke={colors[index % colors.length]}
+                  fill={colors[index % colors.length]}
+                  fillOpacity={0.6}
+                />
+              ))}
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle step_line - discrete step changes
+    if (type === 'step_line') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const firstDataKey = dataKeys[0] || 'value';
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <LineChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: getYAxisLabel(), angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <Tooltip
+                formatter={(value) => [formatNumber(value as number), firstDataKey]}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Line
+                type="stepAfter"
+                dataKey={firstDataKey}
+                stroke={AREA_COLORS.primary}
+                strokeWidth={2}
+                dot={{ r: 4, fill: AREA_COLORS.primary }}
+                activeDot={{ r: 6 }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle step_area - step line with fill
+    if (type === 'step_area') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const firstDataKey = dataKeys[0] || 'value';
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <AreaChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: getYAxisLabel(), angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <Tooltip
+                formatter={(value) => [formatNumber(value as number), firstDataKey]}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Area
+                type="stepAfter"
+                dataKey={firstDataKey}
+                stroke={AREA_COLORS.primary}
+                fill="url(#areaBlue)"
+                strokeWidth={2}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle scatter - correlation between two numeric metrics
+    if (type === 'scatter') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const xKey = dataKeys[0] || 'x';
+      const yKey = dataKeys[1] || 'y';
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <ScatterChart margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                type="number"
+                dataKey={xKey}
+                name={xKey}
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                label={{ value: xKey, position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                type="number"
+                dataKey={yKey}
+                name={yKey}
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: yKey, angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <ZAxis range={[60, 200]} />
+              <Tooltip
+                cursor={{ strokeDasharray: '3 3' }}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Scatter
+                name="Data"
+                data={chartData}
+                fill={AREA_COLORS.primary}
+              />
+            </ScatterChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle composed_chart - mixed bar, line, area
+    if (type === 'composed_chart') {
+      const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
+      const colors = [AREA_COLORS.primary, AREA_COLORS.secondary, AREA_COLORS.tertiary];
+
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <ComposedChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+              {CHART_GRADIENT_DEFINITIONS}
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
+              <XAxis
+                dataKey="name"
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <YAxis
+                stroke="#9CA3AF"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={createNumberAxisFormatter()}
+                width={60}
+                label={{ value: getYAxisLabel(), angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
+              />
+              <Tooltip
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+              <Legend />
+              {dataKeys.map((key, index) => {
+                // Alternate between bar, line, and area for visual variety
+                if (index % 3 === 0) {
+                  return <Bar key={key} dataKey={key} fill={VERTICAL_BAR_GRADIENTS[index % VERTICAL_BAR_GRADIENTS.length]} radius={[4, 4, 0, 0]} />;
+                } else if (index % 3 === 1) {
+                  return <Line key={key} type="monotone" dataKey={key} stroke={colors[index % colors.length]} strokeWidth={2} dot={{ r: 4 }} />;
+                } else {
+                  return <Area key={key} type="monotone" dataKey={key} fill={colors[index % colors.length]} stroke={colors[index % colors.length]} fillOpacity={0.3} />;
+                }
+              })}
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    // Handle pie_chart and donut_chart (backend naming)
+    if (type === 'pie_chart' || type === 'donut_chart') {
+      return (
+        <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
+          <ResponsiveContainer width="100%" height={250}>
+            <PieChart>
+              {CHART_GRADIENT_DEFINITIONS}
+              <Pie
+                data={chartData}
+                cx="50%"
+                cy="50%"
+                innerRadius={type === 'donut_chart' ? 50 : 0}
+                outerRadius={100}
+                paddingAngle={2}
+                dataKey="value"
+              >
+                {chartData.map((_entry: any, index: number) => (
+                  <Cell key={`cell-${index}`} fill={DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]} />
+                ))}
+                <LabelList
+                  dataKey="name"
+                  position="outside"
+                  fontSize={10}
+                  fill="#E5E7EB"
+                />
+              </Pie>
+              <Tooltip
+                formatter={(value) => [formatNumber(value as number), 'Value']}
+                labelStyle={{ color: '#E5E7EB' }}
+                contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }}
+              />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
     // Handle pie charts
     if (type === 'pie' || type === 'donut') {
       return (

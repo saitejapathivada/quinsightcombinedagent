@@ -285,3 +285,33 @@ html {
     border: 2px solid #111827 !important;
   }
 }
+
+/* Thinking indicator animations */
+@keyframes fade-out {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes slide-down {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-out {
+  animation: fade-out 0.5s ease-out forwards;
+  animation-delay: 1s;
+}
+
+.animate-slide-down {
+  animation: slide-down 0.2s ease-out;
+}

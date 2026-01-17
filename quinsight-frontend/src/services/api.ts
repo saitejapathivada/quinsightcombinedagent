@@ -224,7 +224,7 @@ async function readSSEStream(
               // Check the event type
               if (parsed.type === 'pipeline_progress') {
                 // Handle pipeline progress event
-                console.log('Pipeline progress event:', parsed);
+                console.log('[PIPELINE_PROGRESS] Pipeline progress event:', parsed);
                 if (onProgress) {
                   onProgress(parsed as PipelineProgressEvent);
                 }
@@ -232,7 +232,7 @@ async function readSSEStream(
                 continue;
               } else if (parsed.event_type === 'streaming_event') {
                 // Handle streaming events (tool usage)
-                console.log('Streaming event received:', parsed.data);
+                console.log('[STREAMING_EVENT] Streaming event received:', parsed.data);
                 
                 // Extract tool name from streaming event
                 let toolName = null;
@@ -259,7 +259,7 @@ async function readSSEStream(
                       status: 'in_progress',
                       message: stageInfo.message
                     };
-                    console.log('Generated synthetic progress event:', syntheticProgress);
+                    console.log('[PIPELINE_PROGRESS] Generated synthetic progress event from streaming_event:', syntheticProgress);
                     onProgress(syntheticProgress);
                   }
                 }
@@ -272,14 +272,14 @@ async function readSSEStream(
                 continue;
               } else if (parsed.event_type === 'tool_execution_result') {
                 // Handle tool execution result events
-                console.log('Tool execution result received:', parsed.tool_name, parsed.data?.status);
+                console.log('[TOOL_EXECUTION] Tool execution result received:', parsed.tool_name, parsed.data?.status);
                 
                 const toolEvent = parsed as ToolExecutionResultEvent;
                 
                 // Extract query from query_exec_agent_tool
                 if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.query) {
                   toolResultQuery = toolEvent.data.result.query;
-                  console.log('Extracted SQL query:', toolResultQuery.substring(0, 100));
+                  console.log('[TOOL_EXECUTION] Extracted SQL query:', toolResultQuery.substring(0, 100));
                   
                   // Create synthetic progress event for SQL completion
                   if (onProgress) {
@@ -296,7 +296,7 @@ async function readSSEStream(
                 // Extract data from query_exec_agent_tool
                 if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.data) {
                   toolResultData = toolEvent.data.result.data;
-                  console.log('Extracted data rows:', toolResultData?.length || 0);
+                  console.log('[TOOL_EXECUTION] Extracted data rows:', toolResultData?.length || 0);
                   
                   // Create synthetic progress event for execution completion
                   if (onProgress) {
@@ -313,7 +313,7 @@ async function readSSEStream(
                 // Extract visualization from visualization_agent_tool
                 if (toolEvent.tool_name === 'visualization_agent_tool' && toolEvent.data?.result?.visualization) {
                   toolResultVisualization = toolEvent.data.result.visualization;
-                  console.log('Extracted visualization:', toolResultVisualization?.type || toolResultVisualization?.chart_type);
+                  console.log('[TOOL_EXECUTION] Extracted visualization:', toolResultVisualization?.type || toolResultVisualization?.chart_type);
                   
                   // Create synthetic progress event for results completion
                   if (onProgress) {
@@ -334,7 +334,7 @@ async function readSSEStream(
                 continue;
               } else if (parsed.event_type && parsed.event_type.startsWith('supervisor_')) {
                 // Handle supervisor streaming events
-                console.log('Supervisor stream event:', parsed.event_type);
+                console.log('[SUPERVISOR_STREAM] Supervisor stream event:', parsed.event_type, parsed);
                 hasReceivedSupervisorMessages = true;
                 
                 // Check if this is a completion event (either stop or final message)
@@ -347,20 +347,29 @@ async function readSSEStream(
                 }
                 // Continue reading stream
                 continue;
-              } else if (parsed.type === 'final_response') {
-                // Handle final response event
-                console.log('Final response event received:', {
-                  hasQuery: !!parsed.query,
-                  hasData: !!parsed.data,
-                  hasVisualization: !!parsed.visualization,
-                  hasAgentMetrics: !!parsed.agent_metrics_combined,
+              } else if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
+                // Handle final response event (supports both 'type' and 'event_type' keys)
+                // When event_type is 'final_response', data is nested inside parsed.data
+                // When type is 'final_response', data is at the root level
+                const responseData = parsed.event_type === 'final_response' && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data) && parsed.data.query !== undefined
+                  ? parsed.data
+                  : parsed;
+
+                console.log('[FINAL_RESPONSE] Final response event received:', {
+                  hasQuery: !!responseData.query,
+                  hasData: !!responseData.data,
+                  hasVisualization: !!responseData.visualization,
+                  hasInsights: !!responseData.insights,
+                  hasAgentMetrics: !!responseData.agent_metrics_combined,
+                  isNested: responseData !== parsed,
                 });
                 // Transform the final response to QueryResponse format
                 const bedrockResponse: BedrockAgentCoreResponse = {
-                  query: parsed.query,
-                  data: parsed.data || [],
-                  agent_metrics_combined: parsed.agent_metrics_combined,
-                  visualization: parsed.visualization,
+                  query: responseData.query,
+                  data: responseData.data || [],
+                  agent_metrics_combined: responseData.agent_metrics_combined,
+                  insights: responseData.insights,
+                  visualization: responseData.visualization,
                 };
                 const transformed = transformBedrockResponse(bedrockResponse);
                 console.log('Transformed Response:', transformed);
@@ -390,14 +399,14 @@ async function readSSEStream(
             
             // Check the event type
             if (parsed.type === 'pipeline_progress') {
-              console.log('Pipeline progress event (no data prefix):', parsed);
+              console.log('[PIPELINE_PROGRESS] Pipeline progress event (no data prefix):', parsed);
               if (onProgress) {
                 onProgress(parsed as PipelineProgressEvent);
               }
               continue;
             } else if (parsed.event_type === 'streaming_event') {
               // Handle streaming events (tool usage) - no data prefix
-              console.log('Streaming event received (no data prefix):', parsed.data);
+              console.log('[STREAMING_EVENT] Streaming event received (no data prefix):', parsed.data);
               
               // Extract tool name from streaming event
               let toolName = null;
@@ -424,7 +433,7 @@ async function readSSEStream(
                     status: 'in_progress',
                     message: stageInfo.message
                   };
-                  console.log('Generated synthetic progress event (no data prefix):', syntheticProgress);
+                  console.log('[PIPELINE_PROGRESS] Generated synthetic progress event from streaming_event (no data prefix):', syntheticProgress);
                   onProgress(syntheticProgress);
                 }
               }
@@ -436,14 +445,14 @@ async function readSSEStream(
               continue;
             } else if (parsed.event_type === 'tool_execution_result') {
               // Handle tool execution result events (no data prefix)
-              console.log('Tool execution result received (no data prefix):', parsed.tool_name, parsed.data?.status);
+              console.log('[TOOL_EXECUTION] Tool execution result received (no data prefix):', parsed.tool_name, parsed.data?.status);
               
               const toolEvent = parsed as ToolExecutionResultEvent;
               
               // Extract query from query_exec_agent_tool
               if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.query) {
                 toolResultQuery = toolEvent.data.result.query;
-                console.log('Extracted SQL query (no data prefix):', toolResultQuery.substring(0, 100));
+                console.log('[TOOL_EXECUTION] Extracted SQL query (no data prefix):', toolResultQuery.substring(0, 100));
                 
                 // Create synthetic progress event for SQL completion
                 if (onProgress) {
@@ -460,7 +469,7 @@ async function readSSEStream(
               // Extract data from query_exec_agent_tool
               if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.data) {
                 toolResultData = toolEvent.data.result.data;
-                console.log('Extracted data rows (no data prefix):', toolResultData?.length || 0);
+                console.log('[TOOL_EXECUTION] Extracted data rows (no data prefix):', toolResultData?.length || 0);
                 
                 // Create synthetic progress event for execution completion
                 if (onProgress) {
@@ -477,7 +486,7 @@ async function readSSEStream(
               // Extract visualization from visualization_agent_tool
               if (toolEvent.tool_name === 'visualization_agent_tool' && toolEvent.data?.result?.visualization) {
                 toolResultVisualization = toolEvent.data.result.visualization;
-                console.log('Extracted visualization (no data prefix):', toolResultVisualization?.type || toolResultVisualization?.chart_type);
+                console.log('[TOOL_EXECUTION] Extracted visualization (no data prefix):', toolResultVisualization?.type || toolResultVisualization?.chart_type);
                 
                 // Create synthetic progress event for results completion
                 if (onProgress) {
@@ -497,7 +506,7 @@ async function readSSEStream(
               continue;
             } else if (parsed.event_type && parsed.event_type.startsWith('supervisor_')) {
               // Handle supervisor streaming events (no data prefix)
-              console.log('Supervisor stream event (no data prefix):', parsed.event_type);
+              console.log('[SUPERVISOR_STREAM] Supervisor stream event (no data prefix):', parsed.event_type, parsed);
               hasReceivedSupervisorMessages = true;
               
               // Check if this is a completion event (either stop or final message)
@@ -509,13 +518,26 @@ async function readSSEStream(
                 onSupervisorStream(parsed as SupervisorStreamEvent);
               }
               continue;
-            } else if (parsed.type === 'final_response') {
-              console.log('Final response event (no data prefix) received');
+            } else if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
+              // Handle nested data structure when event_type is 'final_response'
+              const responseData = parsed.event_type === 'final_response' && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data) && parsed.data.query !== undefined
+                ? parsed.data
+                : parsed;
+
+              console.log('[FINAL_RESPONSE] Final response event (no data prefix) received:', {
+                hasQuery: !!responseData.query,
+                hasData: !!responseData.data,
+                hasVisualization: !!responseData.visualization,
+                hasInsights: !!responseData.insights,
+                hasAgentMetrics: !!responseData.agent_metrics_combined,
+                isNested: responseData !== parsed,
+              });
               const bedrockResponse: BedrockAgentCoreResponse = {
-                query: parsed.query,
-                data: parsed.data || [],
-                agent_metrics_combined: parsed.agent_metrics_combined,
-                visualization: parsed.visualization,
+                query: responseData.query,
+                data: responseData.data || [],
+                agent_metrics_combined: responseData.agent_metrics_combined,
+                insights: responseData.insights,
+                visualization: responseData.visualization,
               };
               return transformBedrockResponse(bedrockResponse);
             } else if (parsed.query !== undefined && Array.isArray(parsed.data)) {
@@ -576,12 +598,19 @@ async function readSSEStream(
           keys: Object.keys(parsed),
         });
         
-        // Check the event type
-        if (parsed.type === 'final_response') {
+        // Check the event type (supports both 'type' and 'event_type' keys)
+        if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
+          // Handle nested data structure when event_type is 'final_response'
+          const responseData = parsed.event_type === 'final_response' && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data) && parsed.data.query !== undefined
+            ? parsed.data
+            : parsed;
+
           const bedrockResponse: BedrockAgentCoreResponse = {
-            query: parsed.query,
-            data: parsed.data || [],
-            visualization: parsed.visualization,
+            query: responseData.query,
+            data: responseData.data || [],
+            visualization: responseData.visualization,
+            insights: responseData.insights,
+            agent_metrics_combined: responseData.agent_metrics_combined,
           };
           return transformBedrockResponse(bedrockResponse);
         } else if (parsed.query !== undefined && Array.isArray(parsed.data)) {
@@ -1882,9 +1911,14 @@ export interface FaqQuestion {
  * Supports both v1 and v2 response formats
  */
 interface BedrockAgentCoreResponse {
-  query: string;
-  data: any[];
+  query: string | 'not_called';
+  data: any[] | 'not_called';
   agent_metrics_combined?: AgentMetricsCombined;
+  insights?: {
+    key_findings?: string[];
+    strategic_analysis?: string[];
+    recommendations?: string[];
+  } | 'not_called';
   visualization?: {
     query?: string; // Optional query string in visualization wrapper
     status?: string;
@@ -2081,10 +2115,15 @@ export async function getFaqQueries(activeRole?: string): Promise<FaqQuestion[]>
  * Handles both v1 and v2 nested visualization structures from backend
  */
 function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): QueryResponse {
+  // Handle "not_called" fallback from backend when tools weren't invoked
+  const query = bedrockResponse.query === 'not_called' ? '' : (bedrockResponse.query || '');
+  const data = bedrockResponse.data === 'not_called' ? [] : (bedrockResponse.data || []);
+  const insightsData = bedrockResponse.insights === 'not_called' ? undefined : bedrockResponse.insights;
+
   // The backend returns visualization with a nested structure:
   // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
   // v1 format: visualization.visualization contains everything
-  let visWrapper = bedrockResponse.visualization;
+  let visWrapper = bedrockResponse.visualization === 'not_called' ? undefined : bedrockResponse.visualization;
   
   // If status is "error" but raw_response exists, try to parse it as fallback
   if (visWrapper?.status === 'error' && visWrapper?.raw_response) {
@@ -2118,8 +2157,8 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   return {
       success: true,
       data: {
-      sqlQuery: bedrockResponse.query || '',
-      tableData: bedrockResponse.data || [],
+      sqlQuery: query,
+      tableData: data,
         summary: {},
       visualization: visWrapper ? {
         status: visWrapper.status || (visData as any)?.status || 'complete',
@@ -2141,7 +2180,10 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
         insights: visWrapper.insights || (visData as any)?.insights,
         metadata: visWrapper.metadata || (visData as any)?.metadata,
       } : undefined,
-      insights: visWrapper?.insights?.key_findings || (visData as any)?.insights?.key_findings || [],
+      // Support both direct insights from response and nested insights from visualization
+      insights: insightsData?.key_findings || visWrapper?.insights?.key_findings || (visData as any)?.insights?.key_findings || [],
+      strategic_analysis: insightsData?.strategic_analysis || [],
+      recommendations: insightsData?.recommendations || [],
       },
       metadata: {
         executionTime: 0,
