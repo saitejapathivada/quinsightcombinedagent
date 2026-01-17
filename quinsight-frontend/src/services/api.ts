@@ -347,12 +347,13 @@ async function readSSEStream(
                 }
                 // Continue reading stream
                 continue;
-              } else if (parsed.type === 'final_response') {
-                // Handle final response event
+              } else if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
+                // Handle final response event (supports both 'type' and 'event_type' keys)
                 console.log('[FINAL_RESPONSE] Final response event received:', {
                   hasQuery: !!parsed.query,
                   hasData: !!parsed.data,
                   hasVisualization: !!parsed.visualization,
+                  hasInsights: !!parsed.insights,
                   hasAgentMetrics: !!parsed.agent_metrics_combined,
                 });
                 // Transform the final response to QueryResponse format
@@ -360,6 +361,7 @@ async function readSSEStream(
                   query: parsed.query,
                   data: parsed.data || [],
                   agent_metrics_combined: parsed.agent_metrics_combined,
+                  insights: parsed.insights,
                   visualization: parsed.visualization,
                 };
                 const transformed = transformBedrockResponse(bedrockResponse);
@@ -509,17 +511,19 @@ async function readSSEStream(
                 onSupervisorStream(parsed as SupervisorStreamEvent);
               }
               continue;
-            } else if (parsed.type === 'final_response') {
+            } else if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
               console.log('[FINAL_RESPONSE] Final response event (no data prefix) received:', {
                 hasQuery: !!parsed.query,
                 hasData: !!parsed.data,
                 hasVisualization: !!parsed.visualization,
+                hasInsights: !!parsed.insights,
                 hasAgentMetrics: !!parsed.agent_metrics_combined,
               });
               const bedrockResponse: BedrockAgentCoreResponse = {
                 query: parsed.query,
                 data: parsed.data || [],
                 agent_metrics_combined: parsed.agent_metrics_combined,
+                insights: parsed.insights,
                 visualization: parsed.visualization,
               };
               return transformBedrockResponse(bedrockResponse);
@@ -581,8 +585,8 @@ async function readSSEStream(
           keys: Object.keys(parsed),
         });
         
-        // Check the event type
-        if (parsed.type === 'final_response') {
+        // Check the event type (supports both 'type' and 'event_type' keys)
+        if (parsed.type === 'final_response' || parsed.event_type === 'final_response') {
           const bedrockResponse: BedrockAgentCoreResponse = {
             query: parsed.query,
             data: parsed.data || [],
@@ -1887,9 +1891,14 @@ export interface FaqQuestion {
  * Supports both v1 and v2 response formats
  */
 interface BedrockAgentCoreResponse {
-  query: string;
-  data: any[];
+  query: string | 'not_called';
+  data: any[] | 'not_called';
   agent_metrics_combined?: AgentMetricsCombined;
+  insights?: {
+    key_findings?: string[];
+    strategic_analysis?: string[];
+    recommendations?: string[];
+  } | 'not_called';
   visualization?: {
     query?: string; // Optional query string in visualization wrapper
     status?: string;
@@ -2086,10 +2095,15 @@ export async function getFaqQueries(activeRole?: string): Promise<FaqQuestion[]>
  * Handles both v1 and v2 nested visualization structures from backend
  */
 function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): QueryResponse {
+  // Handle "not_called" fallback from backend when tools weren't invoked
+  const query = bedrockResponse.query === 'not_called' ? '' : (bedrockResponse.query || '');
+  const data = bedrockResponse.data === 'not_called' ? [] : (bedrockResponse.data || []);
+  const insightsData = bedrockResponse.insights === 'not_called' ? undefined : bedrockResponse.insights;
+
   // The backend returns visualization with a nested structure:
   // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
   // v1 format: visualization.visualization contains everything
-  let visWrapper = bedrockResponse.visualization;
+  let visWrapper = bedrockResponse.visualization === 'not_called' ? undefined : bedrockResponse.visualization;
   
   // If status is "error" but raw_response exists, try to parse it as fallback
   if (visWrapper?.status === 'error' && visWrapper?.raw_response) {
@@ -2123,8 +2137,8 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   return {
       success: true,
       data: {
-      sqlQuery: bedrockResponse.query || '',
-      tableData: bedrockResponse.data || [],
+      sqlQuery: query,
+      tableData: data,
         summary: {},
       visualization: visWrapper ? {
         status: visWrapper.status || (visData as any)?.status || 'complete',
@@ -2146,7 +2160,10 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
         insights: visWrapper.insights || (visData as any)?.insights,
         metadata: visWrapper.metadata || (visData as any)?.metadata,
       } : undefined,
-      insights: visWrapper?.insights?.key_findings || (visData as any)?.insights?.key_findings || [],
+      // Support both direct insights from response and nested insights from visualization
+      insights: insightsData?.key_findings || visWrapper?.insights?.key_findings || (visData as any)?.insights?.key_findings || [],
+      strategic_analysis: insightsData?.strategic_analysis || [],
+      recommendations: insightsData?.recommendations || [],
       },
       metadata: {
         executionTime: 0,

@@ -1641,11 +1641,283 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           </div>
         );
       }
-      
+
+      // v2 format: Handle stacked_area_chart with multiple stacked areas
+      if (chartType === 'stacked_area_chart' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Stacked Area Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart
+                data={rechartsData}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
+              >
+                {renderGradients(chartData.dataKeys)}
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="#374151"
+                  opacity={0.3}
+                />
+                <XAxis
+                  dataKey={xAxisKey}
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  angle={config.xAxis?.angle || 0}
+                  textAnchor={config.xAxis?.angle ? "end" : "middle"}
+                  height={config.xAxis?.angle ? 80 : 40}
+                  interval={0}
+                >
+                  {xAxisLabel && <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />}
+                </XAxis>
+                <YAxis
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={createNumberAxisFormatter()}
+                  width={60}
+                >
+                  {yAxisLabel && <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />}
+                </YAxis>
+                <Tooltip content={<CustomTooltip />} />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Area
+                      key={dataKey.key}
+                      type="monotone"
+                      dataKey={dataKey.key}
+                      name={dataKey.name || dataKey.key}
+                      stackId="stack"
+                      stroke={dataKey.stroke || figmaColor}
+                      fill={dataKey.fill || figmaColor}
+                      fillOpacity={0.6}
+                      strokeWidth={dataKey.strokeWidth || 2}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+
+      // v2 format: Handle step_line chart for discrete step changes
+      if (chartType === 'step_line' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Step Line Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={rechartsData}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
+              >
+                {renderGradients()}
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="#374151"
+                  opacity={0.3}
+                />
+                <XAxis
+                  dataKey={xAxisKey}
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  angle={config.xAxis?.angle || 0}
+                  textAnchor={config.xAxis?.angle ? "end" : "middle"}
+                  height={config.xAxis?.angle ? 80 : 40}
+                  interval={0}
+                >
+                  {xAxisLabel && <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />}
+                </XAxis>
+                <YAxis
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={createNumberAxisFormatter()}
+                  width={60}
+                >
+                  {yAxisLabel && <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />}
+                </YAxis>
+                <Tooltip content={<CustomTooltip />} />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Line
+                      key={dataKey.key}
+                      type="stepAfter"
+                      dataKey={dataKey.key}
+                      name={dataKey.name || dataKey.key}
+                      stroke={dataKey.stroke || figmaColor}
+                      strokeWidth={dataKey.strokeWidth || 2}
+                      dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
+                      activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+
+      // v2 format: Handle step_area chart for discrete step changes with fill
+      if (chartType === 'step_area' && chartData.data && chartData.dataKeys && chartData.dataKeys.length > 0) {
+        const rechartsData = chartData.data;
+        const xAxisKey = chartData.xAxisKey || 'name';
+        const xAxisLabel = chartData.xAxisLabel || getXAxisLabel();
+        const yAxisLabel = chartData.yAxisLabel || getYAxisLabel();
+
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Step Area Chart'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart
+                data={rechartsData}
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
+              >
+                {renderGradients(chartData.dataKeys)}
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="#374151"
+                  opacity={0.3}
+                />
+                <XAxis
+                  dataKey={xAxisKey}
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  angle={config.xAxis?.angle || 0}
+                  textAnchor={config.xAxis?.angle ? "end" : "middle"}
+                  height={config.xAxis?.angle ? 80 : 40}
+                  interval={0}
+                >
+                  {xAxisLabel && <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />}
+                </XAxis>
+                <YAxis
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={createNumberAxisFormatter()}
+                  width={60}
+                >
+                  {yAxisLabel && <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />}
+                </YAxis>
+                <Tooltip content={<CustomTooltip />} />
+                {chartData.dataKeys.map((dataKey, index) => {
+                  const figmaColor = getColorForDataKey(dataKey, index);
+                  return (
+                    <Area
+                      key={dataKey.key}
+                      type="stepAfter"
+                      dataKey={dataKey.key}
+                      name={dataKey.name || dataKey.key}
+                      stroke={dataKey.stroke || figmaColor}
+                      fill={dataKey.fill || `url(#gradient-${index})`}
+                      strokeWidth={dataKey.strokeWidth || 2}
+                      fillOpacity={0.8}
+                    />
+                  );
+                })}
+                {renderReferenceLines()}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+
+      // v2 format: Handle scatter chart for correlation analysis
+      if (chartType === 'scatter' && chartData.data && chartData.dataKeys && chartData.dataKeys.length >= 2) {
+        const rechartsData = chartData.data;
+        const xKey = chartData.dataKeys[0]?.key || 'x';
+        const yKey = chartData.dataKeys[1]?.key || 'y';
+        const xAxisLabel = chartData.xAxisLabel || chartData.dataKeys[0]?.name || xKey;
+        const yAxisLabel = chartData.yAxisLabel || chartData.dataKeys[1]?.name || yKey;
+
+        return (
+          <div className="w-full h-96 pb-6" id="chart-container">
+            <h3 className="text-lg font-semibold text-slate-200 mb-4">
+              {visualization.visualization.title || 'Scatter Plot'}
+            </h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <ScatterChart
+                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
+              >
+                {renderGradients()}
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="#374151"
+                  opacity={0.3}
+                />
+                <XAxis
+                  type="number"
+                  dataKey={xKey}
+                  name={xAxisLabel}
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={createNumberAxisFormatter()}
+                >
+                  <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />
+                </XAxis>
+                <YAxis
+                  type="number"
+                  dataKey={yKey}
+                  name={yAxisLabel}
+                  stroke="#9CA3AF"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={createNumberAxisFormatter()}
+                  width={60}
+                >
+                  <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />
+                </YAxis>
+                <Tooltip
+                  cursor={{ strokeDasharray: '3 3' }}
+                  content={<CustomTooltip />}
+                />
+                <Scatter
+                  name="Data"
+                  data={rechartsData}
+                  fill={getColorForDataKey({ key: 'scatter' }, 0)}
+                />
+                {renderReferenceLines()}
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+
       // v1 format: Handle line_chart type (legacy)
       if (chartType === 'line_chart' && chartData.datasets && chartData.datasets.length > 0) {
         const dataset = chartData.datasets[0];
-        
+
         // Transform API chart data to Recharts format
         // Format date labels (e.g., "2025-06-02 00:00:00" -> "Jun 02")
         const formatDateLabel = (dateString: string) => {
