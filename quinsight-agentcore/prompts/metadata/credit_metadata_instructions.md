@@ -124,6 +124,35 @@ Time grouping:
 NOTE: Loan-specific attributes (loan amount, APR, term) are NOT core Credit KPIs
 unless explicitly requested.
 
+========================================================
+3.5.1 CREDIT SCORE COLUMNS - TYPES AND USAGE (CRITICAL)
+========================================================
+
+There are multiple credit-related columns. You MUST choose the correct one based on user intent:
+
+| Column | Type | Contains | Use When |
+|--------|------|----------|----------|
+| credit_ranges_master | CATEGORICAL | 'Poor', 'Fair', 'Good', 'Excellent', 'No Score' | User asks to GROUP BY credit band, or filter by category name |
+| tdc_external_global_credit_range_calc | NUMERIC | Numeric values (e.g., 720, 680, 640) | User asks for numeric comparison (>=, <=, >, <) |
+| tdc_external_global_credit_score_rating_calc | CATEGORICAL | Rating labels | Grouping by rating |
+| tdc_external_global_credit_rating_calc | CATEGORICAL | Rating labels | Grouping by rating |
+
+CRITICAL RULES:
+
+1. User expresses NUMERIC threshold ("720+", "more than 700", "above 650", ">=720"):
+   - Column: tdc_external_global_credit_range_calc
+   - Operator: >=, >, <=, <
+   - Example: tdc_external_global_credit_range_calc >= '720'
+
+2. User expresses CATEGORY ("excellent credit", "good credit", "poor credit"):
+   - Column: credit_ranges_master
+   - Operator: = or IN
+   - Values: 'Poor', 'Fair', 'Good', 'Excellent', 'No Score'
+
+3. User asks for breakdown ("by credit band", "by credit score"):
+   - Column: credit_ranges_master
+   - Use in: GROUP BY
+
 3.6 Matching and routing
 (Same as Personal Loans)
 
@@ -230,7 +259,15 @@ IMPORTANT:
 ======================================================== 6. NATURAL LANGUAGE TO COLUMN MAPPING (CREDIT)
 ========================================================
 
-- "credit score", "FICO" → credit_ranges_master
+IMPORTANT: The mapping below shows which COLUMN to use.
+You must ALSO determine the correct OPERATOR and VALUE based on user intent.
+
+Credit Score Mappings:
+- "credit score", "FICO" (for grouping/breakdown) → credit_ranges_master (GROUP BY)
+- "credit score >= X", "720+", "above X", "more than X" (numeric filter) → tdc_external_global_credit_range_calc with >= operator
+- "excellent/good/fair/poor credit" (category filter) → credit_ranges_master with = operator
+
+Other Mappings:
 - "approvals", "approved applications" → crm_is_passed
 - "credit conversions", "cards issued" → conversion
 - "banks", "issuers" → be_lead_buyer_name

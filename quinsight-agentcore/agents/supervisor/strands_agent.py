@@ -2579,19 +2579,11 @@ async def handler(payload: Dict[str, Any], context):
                         logger.info(
                             "[PERF] Non-FAQ path - Invoking Supervisor Agent LLM - id=%s, question_length=%d", request_id, len(question))
 
-                        # Build context message for Supervisor Agent with structured role information
-                        # This ensures the LLM can reliably extract the role for metadata_agent_tool
+                        # Build context message for Supervisor Agent
+                        # Include role information for metadata agent tool
+                        context_message = question
                         if active_role:
-                            context_message = f"""User Question: {question}
-
-Context Information:
-- User Role: {active_role}
-
-IMPORTANT: When calling metadata_agent_tool, you MUST pass instructions_type="{active_role}" as a parameter.
-Example: metadata_agent_tool(question="{question}", instructions_type="{active_role}")
-"""
-                        else:
-                            context_message = question
+                            context_message += f"\n\nUser role: {active_role}"
 
                         # Wrap Supervisor Agent invocation with timing span
                         with _child_span(nonfaq_path_span, "Supervisor Agent LLM", span_type="llm",
@@ -2618,16 +2610,12 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                 stream_completed_successfully = False  # Track if stream completed with end_turn
                                 # Track if we received text from deltas (to avoid double accumulation from final_message)
                                 text_received_from_deltas = False
-                                # Track clean text from supervisor_message event (preferred over accumulated_text)
-                                supervisor_message_text = None
 
-                                # Text batching buffer for reducing event count (Hybrid Approach)
+                                # Text batching buffer for reducing event count
                                 text_batch_buffer = ""
                                 last_batch_time = None
-                                BATCH_CHAR_THRESHOLD = 20  # Send batch every 20 characters (reduced from 100 for faster streaming)
-                                BATCH_TIME_THRESHOLD_MS = 50  # Send batch every 50ms (reduced from 200ms for faster streaming)
-                                IMMEDIATE_SEND_THRESHOLD = 10  # Send small deltas immediately (< 10 chars) for real-time streaming
-                                previous_delta = ""  # Track previous delta to detect consecutive duplicates from SDK
+                                BATCH_CHAR_THRESHOLD = 100  # Send batch every 100 characters
+                                BATCH_TIME_THRESHOLD_MS = 200  # Send batch every 200ms
 
                                 # Process streaming events
                                 tool_request_sequence = 0
@@ -2639,64 +2627,6 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                             # Convert event to JSON-serializable format with industry-standard structure
                                             converted_event = _convert_event_to_json(
                                                 event, request_id, session_id, len(accumulated_text))
-
-                                            # Track clean text from supervisor_message event (preferred source for final_response)
-                                            # This captures the clean, non-duplicated text from the SDK's message event
-                                            if converted_event and converted_event.get("event_type") == "supervisor_message":
-                                                # Flush any remaining text batch BEFORE yielding supervisor_message
-                                                # This ensures all deltas are sent before the final message
-                                                if text_batch_buffer:
-                                                    logger.debug(
-                                                        "[STREAM] Flushing buffer before supervisor_message - id=%s, buffer_size=%d",
-                                                        request_id, len(text_batch_buffer)
-                                                    )
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                    last_batch_time = time.time()
-                                                
-                                                message_data = converted_event.get("data", {})
-                                                if isinstance(message_data, dict) and "content" in message_data:
-                                                    content_blocks = message_data.get("content", [])
-                                                    clean_text_parts = []
-                                                    for block in content_blocks:
-                                                        if isinstance(block, dict) and "text" in block:
-                                                            clean_text_parts.append(block["text"])
-                                                    if clean_text_parts:
-                                                        supervisor_message_text = "\n".join(clean_text_parts)
-                                                        logger.debug(
-                                                            "[STREAM] Captured clean text from supervisor_message - id=%s, length=%d",
-                                                            request_id, len(supervisor_message_text)
-                                                        )
-                                            # Also check if event itself is a message event (direct format)
-                                            elif isinstance(event, dict) and "message" in event:
-                                                message_data = event.get("message", {})
-                                                if isinstance(message_data, dict) and "content" in message_data:
-                                                    content_blocks = message_data.get("content", [])
-                                                    clean_text_parts = []
-                                                    for block in content_blocks:
-                                                        if isinstance(block, dict) and "text" in block:
-                                                            clean_text_parts.append(block["text"])
-                                                    if clean_text_parts:
-                                                        supervisor_message_text = "\n".join(clean_text_parts)
-                                                        logger.debug(
-                                                            "[STREAM] Captured clean text from message event - id=%s, length=%d",
-                                                            request_id, len(supervisor_message_text)
-                                                        )
 
                                             # Track time to first byte (for metrics/logging)
                                             if first_byte_time is None and isinstance(event, (TextStreamEvent, ModelStreamChunkEvent)):
@@ -2826,103 +2756,65 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                                     else:
                                                         deduplicated_delta = delta_text
 
-                                                    # Skip if this delta is identical to previous (SDK sends duplicates)
-                                                    if deduplicated_delta != previous_delta:
-                                                        accumulated_text += deduplicated_delta
-                                                        previous_delta = deduplicated_delta
-                                                        text_received_from_deltas = True  # Mark that we received text from deltas
-                                                        
-                                                        # Hybrid Approach: Send small deltas immediately for real-time streaming
-                                                        delta_length = len(deduplicated_delta)
-                                                        
-                                                        if delta_length < IMMEDIATE_SEND_THRESHOLD:
-                                                            # Small delta - send immediately for real-time streaming
-                                                            logger.debug(
-                                                                "[STREAM] Sending small delta immediately - id=%s, delta_length=%d, delta_preview=%s",
-                                                                request_id, delta_length, deduplicated_delta[:50]
-                                                            )
-                                                            yield {
-                                                                "event_type": "supervisor_text_delta",
-                                                                "source": "supervisor_agent",
-                                                                "timestamp": int(time.time() * 1000),
-                                                                "data": {
-                                                                    "delta": deduplicated_delta,
-                                                                    "content_block_index": 0,
-                                                                    "accumulated_length": len(accumulated_text),
-                                                                    "batched": False,
-                                                                    "batch_size": delta_length
-                                                                },
-                                                                "metadata": {
-                                                                    "request_id": request_id,
-                                                                    "session_id": session_id or request_id
-                                                                }
-                                                            }
-                                                            # Reset batch timer since we just sent
-                                                            last_batch_time = time.time()
-                                                        else:
-                                                            # Larger delta - add to buffer for batching
-                                                            text_batch_buffer += deduplicated_delta
-                                                            logger.debug(
-                                                                "[STREAM] Text delta added to batch buffer - id=%s, delta_length=%d, batch_buffer=%d, total_length=%d",
-                                                                request_id, delta_length, len(text_batch_buffer), len(accumulated_text)
-                                                            )
+                                                    accumulated_text += deduplicated_delta
+                                                    text_batch_buffer += deduplicated_delta
+                                                    text_received_from_deltas = True  # Mark that we received text from deltas
 
                                                     logger.debug(
-                                                        "[STREAM] Text delta processed - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
-                                                        request_id, len(delta_text) if delta_text else 0, len(
+                                                        "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
+                                                        request_id, len(delta_text), len(
                                                             accumulated_text), len(text_batch_buffer)
                                                     )
 
-                                                # Check if we should flush the batch (for larger deltas)
-                                                if text_batch_buffer:
-                                                    current_time = time.time()
-                                                    should_flush = False
+                                                # Check if we should flush the batch
+                                                current_time = time.time()
+                                                should_flush = False
 
-                                                    # Flush if buffer exceeds character threshold
-                                                    if len(text_batch_buffer) >= BATCH_CHAR_THRESHOLD:
+                                                # Flush if buffer exceeds character threshold
+                                                if len(text_batch_buffer) >= BATCH_CHAR_THRESHOLD:
+                                                    should_flush = True
+                                                    logger.debug(
+                                                        "[STREAM] Flushing text batch - character threshold reached: id=%s, batch_size=%d",
+                                                        request_id, len(
+                                                            text_batch_buffer)
+                                                    )
+
+                                                # Flush if time threshold exceeded
+                                                elif last_batch_time is not None:
+                                                    time_since_last_batch = (
+                                                        current_time - last_batch_time) * 1000
+                                                    if time_since_last_batch >= BATCH_TIME_THRESHOLD_MS and text_batch_buffer:
                                                         should_flush = True
                                                         logger.debug(
-                                                            "[STREAM] Flushing text batch - character threshold reached: id=%s, batch_size=%d",
+                                                            "[STREAM] Flushing text batch - time threshold reached: id=%s, batch_size=%d, time_ms=%.1f",
                                                             request_id, len(
-                                                                text_batch_buffer)
+                                                                text_batch_buffer), time_since_last_batch
                                                         )
 
-                                                    # Flush if time threshold exceeded
-                                                    elif last_batch_time is not None:
-                                                        time_since_last_batch = (
-                                                            current_time - last_batch_time) * 1000
-                                                        if time_since_last_batch >= BATCH_TIME_THRESHOLD_MS:
-                                                            should_flush = True
-                                                            logger.debug(
-                                                                "[STREAM] Flushing text batch - time threshold reached: id=%s, batch_size=%d, time_ms=%.1f",
-                                                                request_id, len(
-                                                                    text_batch_buffer), time_since_last_batch
-                                                            )
+                                                # Initialize last_batch_time on first delta
+                                                if last_batch_time is None:
+                                                    last_batch_time = current_time
 
-                                                    # Initialize last_batch_time on first delta
-                                                    if last_batch_time is None:
-                                                        last_batch_time = current_time
-
-                                                    # Flush batch if threshold reached
-                                                    if should_flush:
-                                                        yield {
-                                                            "event_type": "supervisor_text_delta",
-                                                            "source": "supervisor_agent",
-                                                            "timestamp": int(current_time * 1000),
-                                                            "data": {
-                                                                "delta": text_batch_buffer,
-                                                                "content_block_index": 0,
-                                                                "accumulated_length": len(accumulated_text),
-                                                                "batched": True,
-                                                                "batch_size": len(text_batch_buffer)
-                                                            },
-                                                            "metadata": {
-                                                                "request_id": request_id,
-                                                                "session_id": session_id or request_id
-                                                            }
+                                                # Flush batch if threshold reached
+                                                if should_flush:
+                                                    yield {
+                                                        "event_type": "supervisor_text_delta",
+                                                        "source": "supervisor_agent",
+                                                        "timestamp": int(current_time * 1000),
+                                                        "data": {
+                                                            "delta": text_batch_buffer,
+                                                            "content_block_index": 0,
+                                                            "accumulated_length": len(accumulated_text),
+                                                            "batched": True,
+                                                            "batch_size": len(text_batch_buffer)
+                                                        },
+                                                        "metadata": {
+                                                            "request_id": request_id,
+                                                            "session_id": session_id or request_id
                                                         }
-                                                        text_batch_buffer = ""
-                                                        last_batch_time = current_time
+                                                    }
+                                                    text_batch_buffer = ""
+                                                    last_batch_time = current_time
 
                                             # Don't yield the individual converted event - we're batching instead
 
@@ -2984,11 +2876,9 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                                     if delta_text:
                                                         # Only accumulate if we haven't already accumulated this delta from TextStreamEvent
                                                         # TextStreamEvent and converted event might represent the same delta
-                                                        # Also check if this delta is identical to previous (SDK sends duplicates)
-                                                        if not text_received_from_deltas and delta_text != previous_delta:
+                                                        if not text_received_from_deltas or not isinstance(event, TextStreamEvent):
                                                             accumulated_text += delta_text
                                                             text_batch_buffer += delta_text
-                                                            previous_delta = delta_text
                                                             text_received_from_deltas = True
 
                                                     # Check if we should flush the batch (same logic as TextStreamEvent)
@@ -3041,34 +2931,6 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                                                         accumulated_text += text_content
                                                                         text_received_from_deltas = True
 
-                                                    # Flush buffer before supervisor_message_stop or supervisor_content_block_stop
-                                                    if converted_event:
-                                                        event_type = converted_event.get("event_type")
-                                                        if event_type in ("supervisor_message_stop", "supervisor_content_block_stop"):
-                                                            if text_batch_buffer:
-                                                                logger.debug(
-                                                                    "[STREAM] Flushing buffer before %s - id=%s, buffer_size=%d",
-                                                                    event_type, request_id, len(text_batch_buffer)
-                                                                )
-                                                                yield {
-                                                                    "event_type": "supervisor_text_delta",
-                                                                    "source": "supervisor_agent",
-                                                                    "timestamp": int(time.time() * 1000),
-                                                                    "data": {
-                                                                        "delta": text_batch_buffer,
-                                                                        "content_block_index": 0,
-                                                                        "accumulated_length": len(accumulated_text),
-                                                                        "batched": True,
-                                                                        "batch_size": len(text_batch_buffer)
-                                                                    },
-                                                                    "metadata": {
-                                                                        "request_id": request_id,
-                                                                        "session_id": session_id or request_id
-                                                                    }
-                                                                }
-                                                                text_batch_buffer = ""
-                                                                last_batch_time = time.time()
-                                                    
                                                     # Yield converted event (if not filtered and not a text delta)
                                                     if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
                                                         yield converted_event
@@ -3407,100 +3269,12 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                                 if converted_event:
                                                     yield converted_event
 
-                                        except (GeneratorExit, asyncio.CancelledError) as cancel_error:
-                                            # Client disconnected - stop processing this request
-                                            cancellation_duration = int(
-                                                (time.time() - request_start) * 1000)
-                                            logger.info(
-                                                f"Request cancelled by user: id={request_id}, "
-                                                f"error={type(cancel_error).__name__}, chunks_processed={chunk_count}, "
-                                                f"duration={cancellation_duration}ms, session_id={session_id or request_id}"
+                                        except (GeneratorExit, asyncio.CancelledError, BrokenPipeError) as conn_error:
+                                            # Client disconnected - stop processing
+                                            logger.debug(
+                                                f"Client disconnected: id={request_id}, "
+                                                f"error={type(conn_error).__name__}, chunks_processed={chunk_count}"
                                             )
-
-                                            # Flush any remaining text batch before stopping
-                                            if text_batch_buffer:
-                                                try:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                except:
-                                                    # Client already disconnected, ignore
-                                                    pass
-
-                                            # Emit cancellation event (if client still connected)
-                                            try:
-                                                yield {
-                                                    "event_type": "generation_cancelled",
-                                                    "source": "orchestrator",
-                                                    "timestamp": int(time.time() * 1000),
-                                                    "data": {
-                                                        "message": "Generation stopped by user",
-                                                        "request_id": request_id
-                                                    },
-                                                    "metadata": {
-                                                        "request_id": request_id,
-                                                        "session_id": session_id or request_id,
-                                                        "status": "cancelled",
-                                                        "chunks_processed": chunk_count,
-                                                        "duration_ms": cancellation_duration
-                                                    }
-                                                }
-                                            except:
-                                                # Client already disconnected, ignore
-                                                pass
-
-                                            # Break the loop - stops consuming more events
-                                            # This is the KEY action that stops generation
-                                            # Session remains alive - conversation history preserved
-                                            break
-
-                                        except BrokenPipeError as pipe_error:
-                                            # Connection broken (alternative cancellation signal)
-                                            cancellation_duration = int(
-                                                (time.time() - request_start) * 1000)
-                                            logger.info(
-                                                f"Connection broken: id={request_id}, "
-                                                f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
-                                            )
-
-                                            # Flush any remaining text batch
-                                            if text_batch_buffer:
-                                                try:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(time.time() * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
-                                                        }
-                                                    }
-                                                    text_batch_buffer = ""
-                                                except:
-                                                    pass
-
-                                            # Break the loop
                                             break
 
                                         except Exception as event_error:
@@ -3511,97 +3285,20 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                             # Continue processing other events
                                             continue
 
-                                except (GeneratorExit, asyncio.CancelledError) as stream_cancel_error:
-                                    # Stream-level cancellation (caught at async for level)
-                                    cancellation_duration = int(
-                                        (time.time() - request_start) * 1000)
-                                    logger.info(
-                                        f"Stream cancelled at loop level: id={request_id}, "
-                                        f"error={type(stream_cancel_error).__name__}, "
-                                        f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
+                                except (GeneratorExit, asyncio.CancelledError, BrokenPipeError) as stream_conn_error:
+                                    # Stream-level disconnection
+                                    logger.debug(
+                                        f"Stream disconnected: id={request_id}, "
+                                        f"error={type(stream_conn_error).__name__}, chunks_processed={chunk_count}"
                                     )
-
-                                    # Flush any remaining text batch
-                                    if text_batch_buffer:
+                                finally:
+                                    # Ensure stream is properly closed to reset agent state
+                                    # This prevents "Agent is already processing" errors on next request
+                                    if stream and hasattr(stream, 'aclose'):
                                         try:
-                                            yield {
-                                                "event_type": "supervisor_text_delta",
-                                                "source": "supervisor_agent",
-                                                "timestamp": int(time.time() * 1000),
-                                                "data": {
-                                                    "delta": text_batch_buffer,
-                                                    "content_block_index": 0,
-                                                    "accumulated_length": len(accumulated_text),
-                                                    "batched": True,
-                                                    "batch_size": len(text_batch_buffer)
-                                                },
-                                                "metadata": {
-                                                    "request_id": request_id,
-                                                    "session_id": session_id or request_id
-                                                }
-                                            }
-                                            text_batch_buffer = ""
-                                        except:
+                                            await stream.aclose()
+                                        except Exception:
                                             pass
-
-                                    # Emit cancellation event
-                                    try:
-                                        yield {
-                                            "event_type": "generation_cancelled",
-                                            "source": "orchestrator",
-                                            "timestamp": int(time.time() * 1000),
-                                            "data": {
-                                                "message": "Generation stopped by user",
-                                                "request_id": request_id
-                                            },
-                                            "metadata": {
-                                                "request_id": request_id,
-                                                "session_id": session_id or request_id,
-                                                "status": "cancelled",
-                                                "chunks_processed": chunk_count,
-                                                "duration_ms": cancellation_duration
-                                            }
-                                        }
-                                    except:
-                                        pass
-
-                                    # Session remains alive - conversation history preserved
-                                    # Exit the streaming section gracefully
-                                    # Next request with same session_id will continue conversation
-
-                                except BrokenPipeError as stream_pipe_error:
-                                    # Connection broken at stream level
-                                    cancellation_duration = int(
-                                        (time.time() - request_start) * 1000)
-                                    logger.info(
-                                        f"Connection broken at stream level: id={request_id}, "
-                                        f"chunks_processed={chunk_count}, duration={cancellation_duration}ms"
-                                    )
-
-                                    # Flush any remaining text batch
-                                    if text_batch_buffer:
-                                        try:
-                                            yield {
-                                                "event_type": "supervisor_text_delta",
-                                                "source": "supervisor_agent",
-                                                "timestamp": int(time.time() * 1000),
-                                                "data": {
-                                                    "delta": text_batch_buffer,
-                                                    "content_block_index": 0,
-                                                    "accumulated_length": len(accumulated_text),
-                                                    "batched": True,
-                                                    "batch_size": len(text_batch_buffer)
-                                                },
-                                                "metadata": {
-                                                    "request_id": request_id,
-                                                    "session_id": session_id or request_id
-                                                }
-                                            }
-                                            text_batch_buffer = ""
-                                        except:
-                                            pass
-
-                                    # Session remains alive
 
                                 # Flush any remaining text batch buffer before checking final_message
                                 if text_batch_buffer:
@@ -3698,72 +3395,45 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
                                 )
 
                                 # Parse Supervisor Agent response from multiple sources
-                                # Priority: 1) supervisor_message_text (clean), 2) accumulated_text (with deduplication), 3) final_message.content, 4) tool results
+                                # Try: 1) accumulated_text from streaming, 2) final_message.content, 3) tool results
                                 try:
-                                    # PRIMARY SOURCE: Use clean text from supervisor_message event if available (best quality)
-                                    if supervisor_message_text:
-                                        response_text = supervisor_message_text.strip()
-                                        logger.debug(
-                                            "[STREAM] Using clean text from supervisor_message - id=%s, length=%d",
-                                            request_id, len(response_text)
-                                        )
-                                    else:
-                                        # FALLBACK: Use accumulated_text from streaming (may have duplicates)
-                                        response_text = accumulated_text.strip()
+                                    # Primary source: accumulated_text from streaming
+                                    # Deduplicate text before using it (remove duplicate substrings)
+                                    response_text = accumulated_text.strip()
 
-                                        # Deduplicate text: Remove duplicate sentences/phrases
-                                        if response_text:
-                                            # Split by newlines and sentences, remove duplicates
-                                            lines = response_text.split('\n')
-                                            seen_lines = set()
-                                            deduplicated_lines = []
-                                            for line in lines:
-                                                line_stripped = line.strip()
-                                                line_lower = line_stripped.lower()
-                                                # Only add if we haven't seen this line before (case-insensitive)
-                                                if line_stripped and line_lower not in seen_lines:
-                                                    seen_lines.add(line_lower)
-                                                    deduplicated_lines.append(
-                                                        line_stripped)
+                                    # Deduplicate text: Remove duplicate sentences/phrases
+                                    if response_text:
+                                        # Split by newlines and sentences, remove duplicates
+                                        lines = response_text.split('\n')
+                                        seen_lines = set()
+                                        deduplicated_lines = []
+                                        for line in lines:
+                                            line_stripped = line.strip()
+                                            line_lower = line_stripped.lower()
+                                            # Only add if we haven't seen this line before (case-insensitive)
+                                            if line_stripped and line_lower not in seen_lines:
+                                                seen_lines.add(line_lower)
+                                                deduplicated_lines.append(
+                                                    line_stripped)
 
-                                            # If deduplication removed content, use original (might have intentional repetition)
-                                            # Otherwise use deduplicated version
-                                            if len(deduplicated_lines) > 0:
-                                                deduplicated_text = '\n'.join(
-                                                    deduplicated_lines)
-                                                # IMPROVED: Use deduplicated text if it's shorter (any reduction indicates duplicates)
-                                                # Lowered threshold from 0.7 to 0.95 to catch more duplicates
-                                                if len(deduplicated_text) < len(response_text) * 0.95:
-                                                    response_text = deduplicated_text
-                                                    logger.debug(
-                                                        "[STREAM] Applied deduplication to accumulated_text - id=%s, original_len=%d, dedup_len=%d",
-                                                        request_id, len(accumulated_text), len(response_text)
-                                                    )
+                                        # If deduplication removed content, use original (might have intentional repetition)
+                                        # Otherwise use deduplicated version
+                                        if len(deduplicated_lines) > 0:
+                                            deduplicated_text = '\n'.join(
+                                                deduplicated_lines)
+                                            # Only use deduplicated if it's significantly shorter (indicates duplicates)
+                                            if len(deduplicated_text) < len(response_text) * 0.7:
+                                                response_text = deduplicated_text
 
                                     # Fallback 1: If empty, try extracting from final_message (only if we didn't get deltas)
                                     if not response_text and final_message and not text_received_from_deltas:
                                         if hasattr(final_message, 'content'):
-                                            clean_text_parts = []
                                             for content_block in final_message.content:
                                                 if "text" in content_block:
                                                     text_content = content_block["text"]
                                                     if text_content:
-                                                        clean_text_parts.append(text_content)
-                                            if clean_text_parts:
-                                                response_text = "\n".join(clean_text_parts).strip()
-                                                # Also update supervisor_message_text if not already set
-                                                if not supervisor_message_text:
-                                                    supervisor_message_text = response_text
-                                        elif isinstance(final_message, dict) and "content" in final_message:
-                                            clean_text_parts = []
-                                            for content_block in final_message.get("content", []):
-                                                if isinstance(content_block, dict) and "text" in content_block:
-                                                    clean_text_parts.append(content_block["text"])
-                                            if clean_text_parts:
-                                                response_text = "\n".join(clean_text_parts).strip()
-                                                # Also update supervisor_message_text if not already set
-                                                if not supervisor_message_text:
-                                                    supervisor_message_text = response_text
+                                                        response_text += text_content
+                                        response_text = response_text.strip()
 
                                     # Fallback 2: If still empty, use tool results or conversational response
                                     if not response_text:
@@ -4058,41 +3728,12 @@ Example: metadata_agent_tool(question="{question}", instructions_type="{active_r
 
             yield result
 
-    except (GeneratorExit, asyncio.CancelledError, BrokenPipeError) as cancel_error:
-        # Request-level cancellation (client disconnected before or after stream processing)
-        cancellation_duration = int(
-            (time.time() - request_start) * 1000) if 'request_start' in locals() else 0
-        logger.info(
-            f"Request cancelled at handler level: id={request_id}, "
-            f"error={type(cancel_error).__name__}, duration={cancellation_duration}ms"
+    except (GeneratorExit, asyncio.CancelledError, BrokenPipeError) as conn_error:
+        # Client disconnected
+        logger.debug(
+            f"Client disconnected at handler level: id={request_id}, "
+            f"error={type(conn_error).__name__}"
         )
-
-        # Session remains alive - do NOT call stop_runtime_session
-        # Conversation history is preserved automatically
-        # Next request with same session_id will continue conversation
-
-        # Try to emit cancellation event (if possible)
-        try:
-            yield {
-                "event_type": "generation_cancelled",
-                "source": "orchestrator",
-                "timestamp": int(time.time() * 1000),
-                "data": {
-                    "message": "Request cancelled by user",
-                    "request_id": request_id
-                },
-                "metadata": {
-                    "request_id": request_id,
-                    "session_id": session_id if 'session_id' in locals() else request_id,
-                    "status": "cancelled",
-                    "duration_ms": cancellation_duration
-                }
-            }
-        except:
-            # Client already disconnected, ignore
-            pass
-
-        # Return gracefully - session remains alive
         return
 
     except Exception as e:
