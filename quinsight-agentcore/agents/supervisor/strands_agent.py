@@ -1997,6 +1997,9 @@ async def handler(payload: Dict[str, Any], context):
     # Initialize trace_id to None (will be set in try block)
     trace_id = None
 
+    # Declare stream at handler scope for proper cleanup in finally block
+    stream = None
+
     try:
         logger.info(f"Request received: id={request_id}")
 
@@ -3291,14 +3294,6 @@ async def handler(payload: Dict[str, Any], context):
                                         f"Stream disconnected: id={request_id}, "
                                         f"error={type(stream_conn_error).__name__}, chunks_processed={chunk_count}"
                                     )
-                                finally:
-                                    # Ensure stream is properly closed to reset agent state
-                                    # This prevents "Agent is already processing" errors on next request
-                                    if stream and hasattr(stream, 'aclose'):
-                                        try:
-                                            await stream.aclose()
-                                        except Exception:
-                                            pass
 
                                 # Flush any remaining text batch buffer before checking final_message
                                 if text_batch_buffer:
@@ -3773,6 +3768,17 @@ async def handler(payload: Dict[str, Any], context):
                 logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
 
         yield result
+
+    finally:
+        # CRITICAL: Always close the stream to release the agent's invocation lock
+        # This prevents "Agent is already processing a request" errors on subsequent requests
+        # The finally block runs regardless of how the function exits (normal, exception, or early return)
+        if stream is not None and hasattr(stream, 'aclose'):
+            try:
+                await stream.aclose()
+                logger.debug(f"Stream closed successfully: id={request_id}")
+            except Exception as cleanup_error:
+                logger.debug(f"Stream cleanup error (safe to ignore): id={request_id}, error={cleanup_error}")
 
 
 if __name__ == "__main__":
