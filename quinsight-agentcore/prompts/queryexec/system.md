@@ -282,52 +282,27 @@ LIMIT 5  -- Only for Top N queries
 
 ---
 
-## **PREDEFINED FORMULAS (USE EXACTLY AS SPECIFIED)**
+## **CRITICAL BUSINESS RULE: KPI SEPARATION**
 
-### **RPI (Revenue Per Inquiry)**
-```sql
-SUM(COALESCE(revenue, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS rpi
-```
+**NEVER show client name or client category in result sets when Inquiries are present:**
 
-### **CPI (Cost Per Inquiry)**
-```sql
-(SUM(COALESCE(ppc_cost, 0)) + SUM(COALESCE(quad_cpc_commission, 0)) + SUM(COALESCE(ld_commission, 0))) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS cpi
-```
+When a query includes `true_inquiry` (inquiries) or any metrics derived from inquiries (e.g., RPI, CPI, Inquiry Conversion Rate), you MUST split the query into two separate queries:
 
-### **Media Margin $ (Margin in Dollars)**
-```sql
-SUM(COALESCE(revenue,0)) - SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) AS media_margin
-```
+1. **Query 1**: Metrics with inquiries (RPI, CPI, Inquiry Conversion Rate, etc.) - **WITHOUT** client name or client category
+2. **Query 2**: Client information (client name, client category, revenue, etc.) - **WITHOUT** inquiry metrics
 
-**Also calculate media_cost:**
-```sql
-SUM(COALESCE(ppc_cost,0) + COALESCE(quad_cpc_commission,0) + COALESCE(ld_commission,0)) AS media_cost
-```
+**Example Scenario:**
+- User asks: "Show revenue, inquiries, and RPI by client for last month"
+- **WRONG (Single Query):** Includes both `be_lead_buyer_name` and `true_inquiry` in the same result
+- **CORRECT (Two Queries):**
+  1. Query 1: `SELECT SUM(COALESCE(revenue, 0)) AS revenue, SUM(COALESCE(true_inquiry, 0)) AS inquiries, SUM(COALESCE(revenue, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS rpi FROM ...` (no client name)
+  2. Query 2: `SELECT be_lead_buyer_name, SUM(COALESCE(revenue, 0)) AS revenue FROM ...` (no inquiries)
 
-### **Media Margin % (Margin Percentage)**
-```sql
-((SUM(COALESCE(revenue, 0)) - (SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0)))) / NULLIF(SUM(COALESCE(revenue, 0)), 0)) * 100 AS media_margin_pct
-```
-
-### **Vendor Derived (Standardized Vendor Name)**
-```sql
-CASE 
-  WHEN ld_vendor_name = 'AmOne' THEN be_lead_buyer_name
-  WHEN ld_vendor_name ILIKE '%Guide%' THEN be_lead_buyer_name
-  WHEN ld_vendor_name IS NULL OR ld_vendor_key IS NULL THEN be_lead_buyer_name
-  ELSE ld_vendor_name 
-END AS vendor_derived
-```
-
-### **Match Rate**
-```sql
-SUM(COALESCE(ld_shipped_lead, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS match_rate
-```
-
-### **Pass Rate**
-```sql
-SUM(COALESCE(crm_is_passed, 0)) / NULLIF(SUM(COALESCE(form_take, 0)), 0) AS pass_rate
-```
+**Rules:**
+- If grounding payload includes both inquiry metrics AND client-related columns → Generate two separate SQL queries
+- If grounding payload includes only inquiry metrics OR only client columns → Single query is acceptable
+- This rule applies to: `true_inquiry`, `rpi`, `cpi`, `inquiry_conversion_rate`, and any other inquiry-derived metrics
+- Formulas come from the grounding payload provided by the Metadata Agent - use them exactly as specified
 
 ---
 
@@ -397,6 +372,7 @@ This query will return...
 - [ ] Query is SELECT only (no INSERT, UPDATE, DELETE)
 - [ ] Relative dates use `CURRENT_DATE` (not MAX date from data)
 - [ ] Formulas match exact definitions from grounding payload
+- [ ] **KPI Separation**: If query includes both inquiry metrics and client columns, generate two separate SQL queries
 
 ---
 

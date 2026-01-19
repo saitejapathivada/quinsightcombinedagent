@@ -5,16 +5,17 @@ The general agent role and grounding payload structure are defined in the system
 
 1. Table information and grain
 
+**Primary Table:**
 Database: quinsight
 Schema: quinsight
 Table name: bt_pl_summary_13mo_ctas
 Table type: BASE TABLE
 
-Table description:
-bt_pl_summary_13mo_ctas is a 13-month summary table for Personal Loans (PL). It contains aggregated performance metrics for PL traffic, leads, inquiries, conversions, loans, revenue, costs, and borrower profiles, along with publisher, lender, channel, and credit/income segments.
-
-Row grain (what one row represents):
-Each row is an aggregated summary at the level of:
+**Publisher Table (for joins):**
+Database: quinsight
+Schema: quinsight
+Table name: quinstreet_publisher_data
+Available columns: publisher_category, ld_publisher
 
 traffic_day
 plus some combination of these dimensions:
@@ -30,22 +31,10 @@ plus some combination of these dimensions:
 * client_type / client_type_detail
 * other categorical dimensions in this table.
 
-The agent should assume that this is an aggregated summary table, not raw event-level data.
 
 2. Date handling and time rules
 
-Columns that represent dates or periods:
-
-* traffic_day
-* external_global_lead_created_date
-* global_lead_created_date
-* be_conversion_created_date
-* be_underwriting_date
-* tdc_global_created_date_calc
-* crm_date_assigned
-* crm_date_transferred
-* publisher_commission_month (month label, string)
-* qmp_commissionable_month (month label, string)
+Date columns are detailed in Section 3.1 (Column Reference) below.
 
 Unified transaction date (trx_Date):
 
@@ -53,7 +42,11 @@ Unified transaction date (trx_Date):
 * Define trx_Date as:
   COALESCE(be_conversion_created_date, traffic_day)
 * When the user refers to generic "date", "day", "time period", "over time", the grounding payload should use "trx_Date" as the filter column name, but understand that the SQL generator will replace this with the full COALESCE expression
-* When using trx_Date in filters, you MUST include both be_conversion_created_date and traffic_day in the columns array
+
+**Important Grounding Payload Rules for trx_Date:**
+
+1. **Include ALL Required Columns**: When using date filters with trx_Date, you MUST include BOTH be_conversion_created_date AND traffic_day in the columns array (trx_Date is not a real column)
+2. **Use trx_Date for Date Filters**: When filtering by date, use "trx_Date" as the logical column name in filters. The SQL agent will automatically expand this to COALESCE(be_conversion_created_date, traffic_day)
 
 Time grouping guidance:
 
@@ -62,118 +55,114 @@ Time grouping guidance:
 * Yearly: use EXTRACT(YEAR FROM COALESCE(be_conversion_created_date, traffic_day))
 * “By commission month” or “by payout month”: use publisher_commission_month or qmp_commissionable_month when explicitly mentioned.
 
-3. Column classification and meanings
+3. Column Reference
 
-3.1 Time-related columns
+**3.1 Primary Table: bt_pl_summary_13mo_ctas**
 
-* traffic_day: base daily traffic date.
-* external_global_lead_created_date: date the external lead was created.
-* global_lead_created_date: internal/global lead created date.
-* be_conversion_created_date: conversion date (when revenue is realized).
-* be_underwriting_date: underwriting decision date.
-* tdc_global_created_date_calc: calculated global created date for TDC.
-* crm_date_assigned: date CRM record was assigned.
-* crm_date_transferred: date CRM record was transferred.
-* publisher_commission_month: commission/publisher month label.
-* qmp_commissionable_month: QMP commissionable month label.
+All columns in this table organized by category:
 
-3.2 Publisher, vendor, and source dimensions
+**Time/Dates:**
+* traffic_day (date): traffic date
+* external_global_lead_created_date (date): Call is an outcome of lead submitted, this date tells the lead created date
+* global_lead_created_date (date): date on which lead was created
+* be_conversion_created_date (date): Date on which lead converted
+* be_underwriting_date (date): Loan underwriting date
+* tdc_global_created_date_calc (date): global lead created date
+* crm_date_assigned (date): date CRM record was assigned
+* crm_date_transferred (date): date CRM record was transferred
+* publisher_commission_month (varchar): commission/publisher month label
+* qmp_commissionable_month (varchar): QMP commissionable month label
 
-* data_source: data feed or source identifier.
-* ld_publisher: publisher or affiliate identifier.
-* ld_dwhs_app_publisher_affiliate_key: internal publisher/affiliate key.
-* publisher_company_name: publisher company display name.
-* comm_publisher_type: publisher classification/type.
-* ld_vendor_name: vendor name.
-* ld_vendor_key: vendor key/identifier.
-* publisher_commission_month: month used for publisher commissions.
-* qmp_commissionable_month: month used for QMP commissions.
+**Publisher/Vendor/Source:**
+* data_source (varchar): Data got from this source
+* ld_publisher (varchar): publisher or affiliate identifier
+* ld_dwhs_app_publisher_affiliate_key (varchar): internal natural key to identify Publisher aka Publisher Key or Affiliate Key
+* publisher_company_name (varchar): publisher company display name
+* comm_publisher_type (varchar): Commission payout model
+* ld_vendor_name (varchar): Client name captured in the lead, referred as Vendor, Vendor Name
+* ld_vendor_key (bigint): Internal key for the Vendor
 
-3.3 Client, lender, and product dimensions
+**Client/Lender/Product:**
+* be_lead_buyer_name (varchar): used in calculated field
+* client_type (varchar): high-level client type (e.g., Lender, Aggregator)
+* client_type_detail (varchar): not much of use
+* be_client_product_type (varchar): Debt type
 
-* be_lead_buyer_name: lender or client/buyer name.
-* client_type: high-level client type (e.g., Lender, Aggregator).
-* client_type_detail: more detailed client category (e.g., Business Lender, DS, DM).
-* be_client_product_type: product type, such as Personal Loan, Debt Consolidation, Credit Repair.
+**Media/Channel/Geography:**
+* tdc_media_channel (varchar): Media channel
+* tdc_state (varchar): Lead state
+* ppc_campaign_type (varchar): PPC campaign type or category
 
-3.4 Media, channel, and geography
+**Borrower Profile/Risk/Loan Attributes:**
+* income_buckets (varchar): Income buckets
+* loan_amount_buckets (varchar): Loan amount buckets
+* be_actual_loan_amount_buckets (varchar): Loan amount buckets
+* be_actual_loan_amount (double): Actual loan amount
+* credit_ranges_master (varchar): master credit range bucket
+* is_credit_score_ping (varchar): did we ping TU to get the credit
+* tdc_credit_pull_status (varchar): was credit pulled
+* tdc_external_global_credit_rating_calc (varchar): Credit rating for call derived from original lead
+* tdc_external_global_credit_score_rating_calc (varchar): another representation of credit score rating
+* tdc_external_global_credit_range_calc (varchar): another credit range derivation
+* tdc_external_global_totalunsecureddebtrange_calc (varchar): unsecured debt range for the call
+* crm_unsecured_debt_range (varchar): Unsecured Debt range captured in AmOne also referred as CRM
+* sf_total_debt_range (varchar): Salesforce or another system's total debt range
+* employment_status (varchar): Employment Status
+* own_home (varchar): Owns home
+* offer_is_secure (varchar): Secured loan
+* tdc_external_global_loan_purpose_calc (varchar): Loan purpose for call
+* offer_apr (double): APR shown on offer page
+* offer_term (bigint): Term of the offer shown
+* offer_rank (bigint): Offer Rank
+* offer_rank_sum (bigint): aggregated rank measure across offers
 
-* tdc_media_channel: media/traffic channel (e.g., SEM, Display, Email).
-* tdc_state: US state or region.
-* ppc_campaign_type: PPC campaign type or category.
+**Matching/Routing/Contact Handling:**
+* tdc_external_global_matchedclienttypes_calc (varchar): Matched client type for call
+* tdc_external_global_matchtypeflow_calc (varchar): Matched type flow for call
+* is_matched_only_lender (boolean): Case when an inquiry is submitted only matched to client of type Lender
+* is_matched_only_aggregator (boolean): Case when an inquiry is submitted only matched to client of type Aggregator
+* is_matched_only_solution_center (boolean): Case when an inquiry is submitted only sent to solution center, that implies no web leads were created
+* crm_phone_queue (varchar): CRM phone queue identifier
+* ds_pq_reject (varchar): debt solution / pre-qualification reject flag
 
-3.5 Borrower profile, risk, and loan attributes
+**Funnel Measures (Counts):**
+* inbound_clicks (bigint): Consumer clicks
+* form_take (bigint): deduped / scrubbed lead
+* form_submit (bigint): Form submits -- user completed and submitted the lead form
+* true_inquiry (bigint): an Inquiry with at least 1 match
+* ld_shipped_lead (bigint): Lead was shipped to the client
+* loans (bigint): Lead converted into a Loan
+* conversion (bigint): lead converted
+* crm_is_passed (integer): if the lead was sent to solution center / Amone / CRM
+* tdc_pings (bigint): number of pings to TDC/partner
+* valid_clicks (bigint): valid clicks after filtering
+* tdc_clicks (bigint): Numbers of clicks for a lead
+* tdc_hostpost_click (bigint): hostpost clicks
+* sh_offer_clicks (bigint): number of offer clicks counted by Shurehits
+* unique_sh_offer_clicks (bigint): unique offer clicks
+* quad_clicks (bigint): number of clicks counted by Quad (adserver)
+* record_count (bigint): aggregated count of records represented in the row
 
-* income_buckets: borrower income bucket.
-* loan_amount_buckets: requested or approved loan amount bucket.
-* credit_ranges_master: master credit range bucket.
-* is_credit_score_ping: whether a credit score ping was done.
-* tdc_credit_pull_status: whether credit was pulled (status).
-* tdc_external_global_credit_rating_calc: derived credit rating from original lead.
-* tdc_external_global_credit_score_rating_calc: another representation of credit score rating.
-* tdc_external_global_credit_range_calc: another credit range derivation.
-* tdc_external_global_totalunsecureddebtrange_calc: total unsecured debt range.
-* crm_unsecured_debt_range: CRM view of unsecured debt range.
-* sf_total_debt_range: Salesforce or another system’s total debt range.
-* employment_status: borrower employment status.
-* own_home: borrower home-ownership flag/category.
-* offer_is_secure: whether the offer is secured or unsecured.
-* tdc_external_global_loan_purpose_calc: loan purpose (debt consolidation, personal loan, etc.).
-* offer_apr: APR of the loan offer.
-* offer_term: loan term (e.g., months).
-* offer_rank: ranking of the offer in the list.
-* offer_rank_sum: aggregated rank measure across offers.
+**Revenue/Cost/Financial Measures:**
+* revenue (double): Revenue
+* ppc_cost (double): SEM cost
+* ld_commission (double): lead commission paid
+* quad_cpc_commission (double): Commission paid out on quad click count
 
-3.6 Matching, routing, and contact handling
-
-* tdc_external_global_matchedclienttypes_calc: matched client types (who the lead was matched to).
-* tdc_external_global_matchtypeflow_calc: match type flow (how the lead was matched).
-* is_matched_only_lender: flag for leads matched only to lenders.
-* is_matched_only_aggregator: flag for leads matched only to aggregators.
-* is_matched_only_solution_center: flag for leads matched only to solution centers.
-* crm_phone_queue: CRM phone queue identifier.
-* ds_pq_reject: debt solution / pre-qualification reject flag.
-
-3.7 Funnel and performance measures (counts)
-These are numeric measures that represent volume at different stages in the funnel:
-
-* inbound_clicks: clicks coming into the site/funnel.
-* form_take: form starts.
-* form_submit: form submissions.
-* true_inquiry: qualified inquiries.
-* ld_shipped_lead: shipped leads.
-* loans: funded loans or equivalent loan-level outcome.
-* conversion: conversion count (may be derived from revenue, depending on definition).
-* crm_is_passed: count of passes at CRM/underwriting stage.
-* tdc_pings: number of pings to TDC/partner.
-* valid_clicks: valid clicks after filtering.
-* tdc_clicks: TDC clicks count.
-* tdc_hostpost_click: hostpost clicks.
-* sh_offer_clicks: offer clicks in specific experience.
-* unique_sh_offer_clicks: unique offer clicks.
-* quad_clicks: QUAD clicks (another click channel).
-* record_count: aggregated count of records represented in the row.
-
-3.8 Revenue, cost, and financial measures
-
-* revenue: total revenue generated.
-* ppc_cost: PPC cost.
-* ld_commission: lead commission paid.
-* quad_cpc_commission: CPC commission (additional cost).
-* be_actual_loan_amount: actual loan amount (numeric value).
-* be_actual_loan_amount_buckets: loan amount groups/buckets.
-* offer_apr: APR of the loan offer (also financial attribute, see above).
-* offer_term: loan term (e.g., months, see above).
-* offer_rank and offer_rank_sum: performance/ranking-related numeric metrics.
-
-3.9 Data quality and bot-related flags
-
-* quad_is_robot: indicator that the traffic/record is from a robot or not (character varying/string field, not numeric).
+**Data Quality:**
+* quad_is_robot (varchar): BOT click
   - **IMPORTANT:** This is a VARCHAR field - use string comparisons like `quad_is_robot = '1'` or `quad_is_robot IS NULL`
   - **NEVER** use numeric comparisons like `= 1` or `= 0` without quotes
   - To count bot clicks: `SUM(CASE WHEN quad_is_robot = '1' THEN 1 ELSE 0 END)`
   - To filter out bots: `WHERE quad_is_robot IS NULL OR quad_is_robot != '1'`
-  - This can be used to exclude robot traffic if business rules require.
+  - This can be used to exclude robot traffic if business rules require
+
+**3.2 Publisher Table: quinstreet_publisher_data**
+
+* ld_publisher (varchar): publisher identifier (join key to bt_pl_summary_13mo_ctas.ld_publisher)
+* publisher_category (varchar): publisher category classification
+  - Valid values: "Growth and MMP", "Turndown", "All Media", "New BD Media", "Marketing and Internal"
+  - Use this column when user asks for publisher category or media type analysis
 
 4. SQL and calculation rules
 
@@ -240,24 +229,33 @@ Approved derived metrics:
 
 ESSENTIAL FORMULAS (Use Exactly) DO NOT IGNORE THIS SECTION Use the following formulas exactly as written. Any deviation will result in incorrect financial output. Core Metrics 
 
+Total Commission = SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0))
+Total Clicks = SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0))
+Total Leads = CASE WHEN ld_vendor_name = 'AmOne' THEN SUM(CASE WHEN ld_vendor_name = 'AmOne' THEN 1 ELSE 0 END) ELSE SUM(ld_shipped_lead) END
+AmOne Leads = SUM(CASE WHEN ld_vendor_name = 'AmOne' THEN 1 ELSE 0 END)
+Conversion = CASE WHEN revenue IS NOT NULL AND revenue > 0 THEN 1 ELSE 0 END
+
 RPI = SUM(revenue) / NULLIF(SUM(true_inquiry), 0)
-CPI = (SUM(COALESCE(ppc_cost, 0)) + SUM(COALESCE(quad_cpc_commission, 0)) + SUM(COALESCE(ld_commission, 0))) / NULLIF(SUM(true_inquiry), 0)
+CPI = (SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0))) / NULLIF(SUM(true_inquiry), 0)
 Match Rate = SUM(ld_shipped_lead) / NULLIF(SUM(true_inquiry), 0)
 Pass Rate = SUM(crm_is_passed) / NULLIF(SUM(form_take), 0)
-Total Commission = SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0))
 Margin $ = SUM(revenue) - (SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0)))
-Margin % = ((SUM(revenue) - (SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0)))) / NULLIF(SUM(revenue), 0))
-RPL = SUM(revenue) / NULLIF(SUM(ld_shipped_lead), 0)
-Total Clicks = SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0))
+Margin % = (SUM(revenue) - (SUM(COALESCE(ld_commission, 0)) + SUM(COALESCE(quad_cpc_commission, 0)))) / NULLIF(SUM(revenue), 0)
+RPL = SUM(revenue) / NULLIF(CASE WHEN ld_vendor_name = 'AmOne' THEN SUM(CASE WHEN ld_vendor_name = 'AmOne' THEN 1 ELSE 0 END) ELSE SUM(ld_shipped_lead) END, 0)
+RPL - Shipped Leads = SUM(revenue) / NULLIF(SUM(ld_shipped_lead), 0)
 CTR = (SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0))) / NULLIF(SUM(ld_shipped_lead), 0)
 RPC = SUM(revenue) / NULLIF((SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0))), 0)
-Conversion = CASE WHEN revenue > 0 THEN 1 ELSE 0 END
+RPFS = SUM(revenue) / NULLIF(SUM(form_submit), 0)
 Form Start Rate = SUM(form_take) / NULLIF(SUM(inbound_clicks), 0)
 Form Submit Rate = SUM(form_submit) / NULLIF(SUM(form_take), 0)
+Users Matched Rate = SUM(true_inquiry) / NULLIF(SUM(form_submit), 0)
 Inquiry Conversion Rate = SUM(CASE WHEN revenue > 0 THEN 1 ELSE 0 END) / NULLIF(SUM(true_inquiry), 0)
 Bounce = SUM(inbound_clicks) - SUM(form_take)
 Bounce Rate = (SUM(inbound_clicks) - SUM(form_take)) / NULLIF(SUM(inbound_clicks), 0)
 Click to Submit Rate = SUM(form_submit) / NULLIF(SUM(inbound_clicks), 0)
+Click to Loan = SUM(loans) / NULLIF((SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0))), 0)
+Clicks to Shipped Lead Rate = (SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0))) / NULLIF(SUM(ld_shipped_lead), 0)
+Clicks to Inquiries = (SUM(COALESCE(tdc_clicks, 0)) + SUM(COALESCE(tdc_hostpost_click, 0)) + SUM(COALESCE(unique_sh_offer_clicks, 0))) / NULLIF(SUM(true_inquiry), 0)
 
 The grounding payload should refer to these metrics by name when the user asks for KPIs like: CPI, RPI, RPL, Match Rate, Margin, Bounce Rate, CTR, etc.
 
@@ -307,16 +305,11 @@ Examples:
 * “by income bucket” → income_buckets.
 * “by loan amount bucket” → loan_amount_buckets.
 * “by credit band” → credit_ranges_master or tdc_external_global_credit_range_calc.
-* “by debt range” → crm_unsecured_debt_range or sf_total_debt_range.
-* “by loan purpose” → tdc_external_global_loan_purpose_calc.
+* "by debt range" → crm_unsecured_debt_range or sf_total_debt_range.
+* "by loan purpose" → tdc_external_global_loan_purpose_calc.
 
 Filters:
-
-* Time filters → use trx_Date where possible.
-* Geography filters → tdc_state.
-* Channel filters → tdc_media_channel, ppc_campaign_type.
-* Publisher filters → ld_publisher, publisher_company_name.
-* Lender/client filters → be_lead_buyer_name, client_type, client_type_detail.
+Apply column mappings from Section 5 (Natural language to column mapping) for all filter types.
 
 7. Vendor and client derivation rules
 
@@ -363,20 +356,63 @@ Filter mapping:
 Use client_derived for category-level reporting when user asks for "categories" or "client types".
 Use vendor_derived for individual entity analysis.
 
-8. Publisher categories
+8. Publisher categories and joins
 
-Note: Publisher categories are not available in the current single-table setup (bt_pl_summary_13mo_ctas).
+**Publisher Table Join:**
+When user asks for publisher_category or media type classification:
+- Primary table: bt_pl_summary_13mo_ctas (use table name only, not full path)
+- Publisher table: quinstreet_publisher_data (use table name only, not full path)
+- Join condition: `bt_pl_summary_13mo_ctas.ld_publisher = quinstreet_publisher_data.ld_publisher`
+- Join type: INNER (or LEFT if you want to include publishers without category)
 
-For publisher-related queries, use:
+**Publisher Category Values (Exact Names Only):**
+1. Growth and MMP
+2. Turndown
+3. All Media
+4. New BD Media
+5. Marketing and Internal
+
+**Important:** If user provides partial or fuzzy category names (e.g., "growth", "turndown media"), normalize to the exact category name from the list above.
+
+**When to use joins:**
+- If question mentions "publisher category", "media type", or any of the category names above, include the publisher table in joins
+- Use publisher_category column from quinstreet_publisher_data table
+- Always join on ld_publisher field
+
+**Grounding Payload Example for Publisher Category:**
+```json
+{
+  "tables": ["bt_pl_summary_13mo_ctas", "quinstreet_publisher_data"],
+  "joins": [
+    {
+      "type": "INNER",
+      "table1": "bt_pl_summary_13mo_ctas",
+      "table2": "quinstreet_publisher_data",
+      "condition": "bt_pl_summary_13mo_ctas.ld_publisher = quinstreet_publisher_data.ld_publisher"
+    }
+  ],
+  "columns": ["ld_publisher", "publisher_category", "revenue", "true_inquiry"],
+  "filters": [
+    {
+      "column": "publisher_category",
+      "operator": "=",
+      "value": "Growth & MMP"
+    }
+  ],
+  "group_by": ["publisher_category"],
+  "aggregations": [
+    {"function": "SUM", "column": "revenue"},
+    {"function": "SUM", "column": "true_inquiry"}
+  ]
+}
+```
+
+**Publisher-related queries without category:**
+For basic publisher analysis (without category), use only the primary table:
 - ld_publisher: publisher or affiliate identifier
 - publisher_company_name: publisher company display name
 
-The following publisher category names (for reference only):
-- Growth & MMP
-- Turndown
-- All Media
-- New BD Media
-- Marketing and Internal
+No join needed unless publisher_category is specifically requested.
 
 9. Business context
 
@@ -399,16 +435,6 @@ Form Submit → GDCK Creation → Deduplication → Fraud Detection → Matching
 - REVSHARE_ON_GLOBAL: Commission on GDCK revenue
 - REVSHARE_ON_VENDOR: Commission on VDCK revenue
 
-9.4 Revenue tracking columns
-
-- revenue: Total revenue from conversion
-- be_actual_loan_amount: Actual loan amount
-- be_actual_loan_amount_buckets: Loan amount groups
-- be_client_product_type: Product classification
-- be_conversion_created_date: Conversion date
-- be_lead_buyer_name: Client name
-- be_underwriting_date: Underwriting date
-
 10. KPI separation rule
 
 Media KPIs should not be shown with client or client categories. Media KPIs include: Inquiries (true_inquiry), form submits (form_submit), Form Start Rate, Form Submit Rate, Click Submit Rate, Users Matched Rate, Match Rate, Total Clicks, Clicks/inquiries, inquiry conversion Rate, CTR, CPI, Bounce, Bounce Rate, RPI, Pass rate, Margin$, Margin%, mm$, mm%.
@@ -417,8 +443,6 @@ When user asks for client/client category analysis, exclude media KPIs from the 
 
 11. Important constraints
 
-* There is only one table: bt_pl_summary_13mo_ctas (use this table name only, not schema.database.table format).
-* The grounding agent must not assume or suggest any JOINs.
-* All fields, metrics, and dimensions referenced must come from this table only.
-* When using date filters, always use "trx_Date" as the column name (which is defined as COALESCE(be_conversion_created_date, traffic_day)).
-* Numeric formatting (e.g., adding currency symbols or commas) is not the responsibility of this agent; it should only provide metric names and definitions, not display formatting.
+* Use table names only, not full schema paths (e.g., "bt_pl_summary_13mo_ctas", not "quinsight.quinsight.bt_pl_summary_13mo_ctas")
+* Only join with quinstreet_publisher_data for publisher_category queries (see Section 8 for join rules)
+* This agent provides metric definitions only, not display formatting
