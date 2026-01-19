@@ -2579,11 +2579,19 @@ async def handler(payload: Dict[str, Any], context):
                         logger.info(
                             "[PERF] Non-FAQ path - Invoking Supervisor Agent LLM - id=%s, question_length=%d", request_id, len(question))
 
-                        # Build context message for Supervisor Agent
-                        # Include role information for metadata agent tool
-                        context_message = question
+                        # Build context message for Supervisor Agent with structured role information
+                        # This ensures the LLM can reliably extract the role for metadata_agent_tool
                         if active_role:
-                            context_message += f"\n\nUser role: {active_role}"
+                            context_message = f"""User Question: {question}
+
+Context Information:
+- User Role: {active_role}
+
+IMPORTANT: When calling metadata_agent_tool, you MUST pass instructions_type="{active_role}" as a parameter.
+Example: metadata_agent_tool(question="{question}", instructions_type="{active_role}")
+"""
+                        else:
+                            context_message = question
 
                         # Wrap Supervisor Agent invocation with timing span
                         with _child_span(nonfaq_path_span, "Supervisor Agent LLM", span_type="llm",

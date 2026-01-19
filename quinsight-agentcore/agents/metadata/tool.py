@@ -55,6 +55,13 @@ generation and execution.
 import json
 import logging
 import re
+
+# Configure logging first, before any logger usage
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 import os
 import time
 import boto3
@@ -81,12 +88,6 @@ try:
 except ImportError:
     logger.warning("Failed to import Langfuse, tracing will be disabled")
     langfuse_client = None
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 
 @contextmanager
@@ -121,9 +122,11 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
             except Exception as err:
                 logger.warning("Failed to end child span %s: %s", name, err)
 
-# Singleton pattern for agent instance - reused across all invocations for performance
-# The agent is initialized once and reused, reducing initialization overhead
-_metadata_agent_singleton = None
+# Per-instructions_type cache for agent instances - one agent per role for correct instructions
+# Each instructions_type (role) gets its own agent instance with role-specific metadata instructions
+# This ensures that even if the first request uses wrong instructions_type, subsequent requests
+# with correct instructions_type will get the right agent
+_metadata_agent_cache = {}
 
 # Cache for metadata instructions loaded from DynamoDB
 # Instructions are cached per instructions_type to avoid repeated DynamoDB reads
@@ -266,7 +269,7 @@ def _load_metadata_instructions(instructions_type: str = "default") -> Optional[
     
     Args:
         instructions_type: Type of instructions to load (default: "default")
-                         Future: Will support role-based types (e.g., "admin", "user")
+                        role-based types (e.g., "Personal Loans", "Credit")
                          determined from JWT token
         
     Returns:
@@ -318,18 +321,21 @@ def _load_metadata_instructions(instructions_type: str = "default") -> Optional[
 
 def _create_metadata_agent(instructions_type: str = "default") -> Agent:
     """
-    Create and initialize Strands Agent for metadata grounding using singleton pattern.
+    Create and initialize Strands Agent for metadata grounding using per-instructions_type caching.
     
-    This function implements the singleton pattern to ensure the agent is only created
-    once per process, reducing initialization overhead. The agent is configured with:
+    This function implements per-instructions_type caching to ensure each role gets its own
+    agent instance with the correct metadata instructions. This prevents issues where the
+    first request might use wrong instructions_type and lock the session to wrong instructions.
+    
+    The agent is configured with:
     - Claude 3 Sonnet model (from config file)
     - System prompt loaded from prompts/metadata/system.md
-    - DynamoDB metadata instructions appended to system prompt
+    - DynamoDB metadata instructions appended to system prompt (role-specific)
     
     AGENT CONFIGURATION:
     The agent combines:
     1. Base system prompt (from file): Defines the agent's role and output format
-    2. DynamoDB instructions: Schema metadata, tables, columns, relationships
+    2. DynamoDB instructions: Schema metadata, tables, columns, relationships (role-specific)
     
     The combined prompt enables the agent to understand the database schema and generate
     accurate grounding payloads that reference valid tables and columns.
@@ -344,62 +350,67 @@ def _create_metadata_agent(instructions_type: str = "default") -> Agent:
     Args:
         instructions_type: Type of instructions to load from DynamoDB (default: "default")
                          Used to select the appropriate metadata instructions for the context
+                         Each instructions_type gets its own cached agent instance
         
     Returns:
-        Initialized Strands Agent instance (singleton - reused across all invocations)
+        Initialized Strands Agent instance (cached per instructions_type)
         
     Raises:
         Exception: If agent initialization fails (e.g., model not found, prompt file error)
         
     Note:
-        Agent instance is cached in _metadata_agent_singleton. Subsequent calls return
-        the same instance without re-initialization.
+        Agent instances are cached per instructions_type in _metadata_agent_cache.
+        Subsequent calls with the same instructions_type return the cached instance.
+        Different instructions_type values get different agent instances with role-specific instructions.
     """
-    global _metadata_agent_singleton
+    global _metadata_agent_cache
     
-    # For MVP: use single singleton, but could make it per-instruction-type later
-    if _metadata_agent_singleton is None:
-        logger.info("Initializing Metadata Agent (singleton)")
+    # Check if agent for this instructions_type already exists
+    if instructions_type in _metadata_agent_cache:
+        logger.debug(f"Reusing cached Metadata Agent for type: {instructions_type}")
+        return _metadata_agent_cache[instructions_type]
+    
+    logger.info(f"Initializing Metadata Agent for instructions_type: {instructions_type}")
+    try:
+        # Try multiple paths for system prompt
+        prompt_paths = [
+            Path('/app/prompts/metadata/system.md'),  # Docker container path
+        ]
+        
+        # Add path relative to this file location
         try:
-            # Try multiple paths for system prompt
-            prompt_paths = [
-                Path('/app/prompts/metadata/system.md'),  # Docker container path
-            ]
-            
-            # Add path relative to this file location
+            tool_file = Path(__file__).resolve()
+            relative_path = tool_file.parent.parent.parent / 'prompts' / 'metadata' / 'system.md'
+            prompt_paths.append(relative_path)
+            logger.debug("Trying relative path from tool.py: %s", relative_path)
+        except Exception as e:
+            logger.debug("Could not resolve path from __file__: %s", str(e))
+        
+        # Add paths relative to current working directory
+        prompt_paths.extend([
+            Path('prompts/metadata/system.md'),
+            Path('./prompts/metadata/system.md')
+        ])
+        
+        # Try to load system prompt from file
+        system_prompt = None
+        loaded = False
+        for prompt_path in prompt_paths:
             try:
-                tool_file = Path(__file__).resolve()
-                relative_path = tool_file.parent.parent.parent / 'prompts' / 'metadata' / 'system.md'
-                prompt_paths.append(relative_path)
-                logger.debug("Trying relative path from tool.py: %s", relative_path)
+                if prompt_path.exists() and prompt_path.is_file():
+                    with open(prompt_path, 'r', encoding='utf-8') as f:
+                        system_prompt = f.read()
+                    logger.info("Loaded system prompt from file: %s", prompt_path)
+                    loaded = True
+                    break
             except Exception as e:
-                logger.debug("Could not resolve path from __file__: %s", str(e))
-            
-            # Add paths relative to current working directory
-            prompt_paths.extend([
-                Path('prompts/metadata/system.md'),
-                Path('./prompts/metadata/system.md')
-            ])
-            
-            # Try to load system prompt from file
-            system_prompt = None
-            loaded = False
-            for prompt_path in prompt_paths:
-                try:
-                    if prompt_path.exists() and prompt_path.is_file():
-                        with open(prompt_path, 'r', encoding='utf-8') as f:
-                            system_prompt = f.read()
-                        logger.info("Loaded system prompt from file: %s", prompt_path)
-                        loaded = True
-                        break
-                except Exception as e:
-                    logger.debug("Failed to load prompt from %s: %s", prompt_path, str(e))
-                    continue
-            
-            # If not loaded, use default prompt
-            if not loaded or not system_prompt:
-                logger.warning("System prompt file not found in any location, using default prompt")
-                system_prompt = """You are a metadata grounding agent. Convert natural language questions to structured grounding payloads.
+                logger.debug("Failed to load prompt from %s: %s", prompt_path, str(e))
+                continue
+        
+        # If not loaded, use default prompt
+        if not loaded or not system_prompt:
+            logger.warning("System prompt file not found in any location, using default prompt")
+            system_prompt = """You are a metadata grounding agent. Convert natural language questions to structured grounding payloads.
 
 Your role is to analyze the user's question and extract structured information about:
 - Tables involved
@@ -412,45 +423,48 @@ Your role is to analyze the user's question and extract structured information a
 Use the metadata instructions provided below to understand the available schema, columns, tables, joins, and formulas.
 
 Return ONLY valid JSON matching the grounding payload structure - no explanations or text outside the JSON."""
-            
-            # Load instructions from DynamoDB
-            db_instructions = _load_metadata_instructions(instructions_type)
-            
-            # Combine system prompt with DynamoDB instructions
-            if db_instructions:
-                system_prompt = system_prompt + "\n\n## Metadata Instructions\n\n" + db_instructions
-                logger.info("Combined system prompt with DynamoDB instructions")
-            else:
-                logger.warning(f"No DynamoDB instructions found for type: {instructions_type}, using system prompt only")
-            
-            # Ensure system_prompt is set
-            if not system_prompt:
-                raise ValueError("system_prompt is not set - this should never happen")
-            
-            # Load model ID from config file
-            config = _load_config()
-            try:
-                from shared.model_config import get_metadata_model
-                model_id = config.get("bedrock_model_id", get_metadata_model())
-                logger.info(f"Using Metadata model from config: {model_id}")
-            except Exception:
-                model_id = config.get("bedrock_model_id", "anthropic.claude-3-5-sonnet-20241022-v2:0")
-                logger.info(f"Using Metadata model from fallback: {model_id}")
-            
-            _metadata_agent_singleton = Agent(
-                model=model_id,
-                name="quinsight_metadata_agent",
-                description="Metadata Agent - Converts NL questions to grounding payloads",
-                system_prompt=system_prompt
-            )
-            
-            logger.info("Metadata Agent initialized successfully (singleton)")
-            
-        except Exception as e:
-            logger.error("Failed to initialize Metadata Agent: %s", str(e))
-            raise
-    
-    return _metadata_agent_singleton
+        
+        # Load instructions from DynamoDB for THIS instructions_type
+        db_instructions = _load_metadata_instructions(instructions_type)
+        
+        # Combine system prompt with DynamoDB instructions
+        if db_instructions:
+            system_prompt = system_prompt + "\n\n## Metadata Instructions\n\n" + db_instructions
+            logger.info(f"Combined system prompt with DynamoDB instructions for type: {instructions_type}")
+        else:
+            logger.warning(f"No DynamoDB instructions found for type: {instructions_type}, using system prompt only")
+        
+        # Ensure system_prompt is set
+        if not system_prompt:
+            raise ValueError("system_prompt is not set - this should never happen")
+        
+        # Load model ID from config file
+        config = _load_config()
+        try:
+            from shared.model_config import get_metadata_model
+            model_id = config.get("bedrock_model_id", get_metadata_model())
+            logger.info(f"Using Metadata model from config: {model_id}")
+        except Exception:
+            model_id = config.get("bedrock_model_id", "anthropic.claude-3-5-sonnet-20241022-v2:0")
+            logger.info(f"Using Metadata model from fallback: {model_id}")
+        
+        # Create agent with role-specific name for better observability
+        agent = Agent(
+            model=model_id,
+            name=f"quinsight_metadata_agent_{instructions_type}",
+            description=f"Metadata Agent - Converts NL questions to grounding payloads (type: {instructions_type})",
+            system_prompt=system_prompt
+        )
+        
+        # Cache agent per instructions_type
+        _metadata_agent_cache[instructions_type] = agent
+        
+        logger.info(f"Metadata Agent initialized successfully for type: {instructions_type}")
+        return agent
+        
+    except Exception as e:
+        logger.error(f"Failed to initialize Metadata Agent for type {instructions_type}: {str(e)}")
+        raise
 
 
 # Use shared metrics utility (imported at top of file)
@@ -692,6 +706,27 @@ def metadata_agent_tool(
         # Step 1: Validate inputs
         logger.info("Metadata agent tool invoked: question_length=%d, instructions_type=%s", 
                    len(question) if question else 0, instructions_type)
+        
+        # FALLBACK: Extract role from question if instructions_type is default
+        # This handles cases where Supervisor Agent didn't extract it properly from context
+        if instructions_type == "default" and question:
+            import re
+            # Try to extract from "User Role: <role>" pattern in context message
+            # Updated regex to match roles with spaces (e.g., "Personal Loans")
+            # Match everything after "User Role: " until newline or end
+            role_match = re.search(r'User\s+Role:\s*([^\n]+)', question, re.IGNORECASE)
+            if role_match:
+                extracted_role = role_match.group(1).strip()
+                # Preserve exact case - don't convert to lowercase
+                # Header sends exact DynamoDB keys: "Credit" or "Personal Loans"
+                instructions_type = extracted_role
+                logger.warning(
+                    "⚠️  Fallback extraction: instructions_type was 'default', but extracted role '%s' from question text. "
+                    "Supervisor Agent should have extracted this from context.",
+                    extracted_role
+                )
+            else:
+                logger.info("Using default instructions_type (no role found in question text)")
         
         # Validate inputs
         if not question:
