@@ -1717,35 +1717,54 @@ model = BedrockModel(model_id=model_id)
 logger.info(f"BedrockModel initialized successfully with model_id: {model_id}")
 
 # Initialize SummarizingConversationManager for session context awareness
-# This enables the Supervisor Agent to remember previous questions in a session
-# and maintain context across multi-turn conversations
-try:
-    conversation_manager = SummarizingConversationManager(
-        summary_ratio=0.3,                 # Summarize ~30% of older messages
-        preserve_recent_messages=10       # Always keep last 10 messages verbatim
+# Per-Request Agent Factory
+# Creates a new Supervisor Agent instance for each request to eliminate lock contention
+# and "release unlocked lock" errors when handling concurrent requests.
+#
+# What stays shared (stateless/immutable):
+# - model = BedrockModel(...) - stateless
+# - _system_prompt (string) - immutable
+# - _tools (list of tool functions) - stateless
+#
+# What is created per-request (has state):
+# - Agent() instance - has internal state and locks
+# - SummarizingConversationManager() instance - tracks conversation history
+
+
+def _create_supervisor_agent():
+    """
+    Create a new Supervisor Agent instance per request.
+
+    Each request gets its own agent with isolated state, eliminating
+    lock contention and 'release unlocked lock' errors when handling
+    concurrent requests. This enables scaling to 100+ concurrent users.
+
+    Returns:
+        Agent: A new Supervisor Agent instance with its own conversation manager
+    """
+    # Create per-request conversation manager for session context awareness
+    try:
+        conversation_manager = SummarizingConversationManager(
+            summary_ratio=0.3,                 # Summarize ~30% of older messages
+            preserve_recent_messages=10       # Always keep last 10 messages verbatim
+        )
+    except Exception as e:
+        logger.warning(
+            f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default conversation manager.")
+        conversation_manager = None  # Agent will use default SlidingWindowConversationManager
+
+    # Create and return new agent instance
+    return Agent(
+        model=model,                          # Shared (stateless)
+        name="supervisor_agent",
+        system_prompt=_system_prompt,         # Shared (immutable)
+        tools=_tools,                         # Shared (stateless)
+        callback_handler=None,                # No custom callback handler - using direct tool invocation
+        conversation_manager=conversation_manager  # NEW per request
     )
-    logger.info(
-        "SummarizingConversationManager initialized successfully with summary_ratio=0.3, preserve_recent_messages=10")
-except Exception as e:
-    logger.warning(
-        f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default conversation manager.")
-    conversation_manager = None  # Agent will use default SlidingWindowConversationManager
 
-# Initialize Supervisor Agent with tools and system prompt
-# The Agent instance handles LLM interactions and tool invocation
-# Note: While tools are registered, the handler calls them directly for deterministic routing
-logger.info(
-    f"Initializing Supervisor Agent with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
-supervisor_agent = Agent(
-    model=model,
-    name="supervisor_agent",
-    system_prompt=_system_prompt,
-    tools=_tools,
-    callback_handler=None,  # No custom callback handler - using direct tool invocation
-    conversation_manager=conversation_manager  # Enable session context awareness
-)
 
-logger.info("Supervisor Agent initialization complete")
+logger.info(f"Supervisor Agent factory initialized (per-request pattern) with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
 
 
 @contextmanager
@@ -2592,6 +2611,11 @@ async def handler(payload: Dict[str, Any], context):
                         with _child_span(nonfaq_path_span, "Supervisor Agent LLM", span_type="llm",
                                          input={"question": question[:100], "role": active_role}) as supervisor_llm_span:
                             try:
+                                # Create per-request supervisor agent to eliminate lock contention
+                                # Each request gets isolated agent state for concurrent request handling
+                                supervisor_agent = _create_supervisor_agent()
+                                logger.info(f"[PERF] Created per-request supervisor agent: id={request_id}")
+
                                 # Invoke Supervisor Agent LLM with streaming - it will orchestrate tools (metadata, queryexec, viz)
                                 # The Supervisor Agent will decide which tools to call and in what order
                                 # Using stream_async for real-time streaming of responses
@@ -3780,8 +3804,8 @@ async def handler(payload: Dict[str, Any], context):
         yield result
 
     finally:
-        # CRITICAL: Always close the stream to release the agent's invocation lock
-        # This prevents "Agent is already processing a request" errors on subsequent requests
+        # Close the stream to clean up resources
+        # With per-request agents, lock contention is no longer an issue, but stream cleanup is still good practice
         # The finally block runs regardless of how the function exits (normal, exception, or early return)
         if stream is not None and hasattr(stream, 'aclose'):
             try:
@@ -3789,19 +3813,6 @@ async def handler(payload: Dict[str, Any], context):
                 logger.debug(f"Stream closed successfully: id={request_id}")
             except Exception as cleanup_error:
                 logger.debug(f"Stream cleanup error (safe to ignore): id={request_id}, error={cleanup_error}")
-
-        # Force release the invocation lock if still held
-        # This is a workaround for cases where aclose() doesn't properly release the SDK's internal lock
-        if hasattr(supervisor_agent, '_invocation_lock'):
-            try:
-                if supervisor_agent._invocation_lock.locked():
-                    supervisor_agent._invocation_lock.release()
-                    logger.info(f"Forcefully released invocation lock: id={request_id}")
-            except RuntimeError:
-                # Lock was not held by this thread, safe to ignore
-                pass
-            except Exception as lock_error:
-                logger.debug(f"Lock release error (safe to ignore): id={request_id}, error={lock_error}")
 
 
 if __name__ == "__main__":
