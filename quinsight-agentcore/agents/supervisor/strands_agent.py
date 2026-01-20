@@ -1716,33 +1716,67 @@ logger.info("=" * 80)
 model = BedrockModel(model_id=model_id)
 logger.info(f"BedrockModel initialized successfully with model_id: {model_id}")
 
-# Initialize SummarizingConversationManager for session context awareness
-# Per-Request Agent Factory
-# Creates a new Supervisor Agent instance for each request to eliminate lock contention
-# and "release unlocked lock" errors when handling concurrent requests.
+# Session-Based Conversation Manager Cache
+# Maintains conversation history per session while creating new agents per request.
+# This enables:
+# - Conversation context preserved within a session (same session_id = same conversation manager)
+# - No lock contention between concurrent requests (new agent per request)
+# - Session isolation (different session_id = different conversation manager)
 #
 # What stays shared (stateless/immutable):
 # - model = BedrockModel(...) - stateless
 # - _system_prompt (string) - immutable
 # - _tools (list of tool functions) - stateless
 #
-# What is created per-request (has state):
+# What is per-session (has state but shared within session):
+# - SummarizingConversationManager() - tracks conversation history per session
+#
+# What is per-request (isolates concurrency):
 # - Agent() instance - has internal state and locks
-# - SummarizingConversationManager() instance - tracks conversation history
+
+# Cache for session-based conversation managers
+# Key: session_id, Value: SummarizingConversationManager instance
+_session_conversation_managers: Dict[str, Any] = {}
+
+# Maximum number of sessions to cache (LRU-style cleanup)
+_MAX_SESSION_CACHE_SIZE = 1000
 
 
-def _create_supervisor_agent():
+def _get_or_create_conversation_manager(session_id: Optional[str] = None):
     """
-    Create a new Supervisor Agent instance per request.
+    Get or create a conversation manager for the given session.
 
-    Each request gets its own agent with isolated state, eliminating
-    lock contention and 'release unlocked lock' errors when handling
-    concurrent requests. This enables scaling to 100+ concurrent users.
+    If session_id is provided, reuses the conversation manager from cache
+    to maintain conversation context across requests in the same session.
+    If no session_id, creates a fresh conversation manager (no history).
+
+    Args:
+        session_id: Session identifier for conversation continuity (optional)
 
     Returns:
-        Agent: A new Supervisor Agent instance with its own conversation manager
+        SummarizingConversationManager instance (cached or new)
     """
-    # Create per-request conversation manager for session context awareness
+    global _session_conversation_managers
+
+    # If no session_id, create a fresh conversation manager (no history)
+    if not session_id:
+        logger.debug("No session_id provided, creating fresh conversation manager")
+        try:
+            return SummarizingConversationManager(
+                summary_ratio=0.3,
+                preserve_recent_messages=10
+            )
+        except Exception as e:
+            logger.warning(f"Failed to initialize SummarizingConversationManager: {e}")
+            return None
+
+    # Check if we already have a conversation manager for this session
+    if session_id in _session_conversation_managers:
+        logger.info(f"Reusing conversation manager for session: {session_id[:20]}...")
+        return _session_conversation_managers[session_id]
+
+    # Create new conversation manager for this session
+    logger.info(f"Creating new conversation manager for session: {session_id[:20]}...")
     try:
         conversation_manager = SummarizingConversationManager(
             summary_ratio=0.3,                 # Summarize ~30% of older messages
@@ -1750,17 +1784,50 @@ def _create_supervisor_agent():
         )
     except Exception as e:
         logger.warning(
-            f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default conversation manager.")
-        conversation_manager = None  # Agent will use default SlidingWindowConversationManager
+            f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default.")
+        conversation_manager = None
 
-    # Create and return new agent instance
+    # Cache cleanup if too many sessions (simple LRU-style: remove oldest)
+    if len(_session_conversation_managers) >= _MAX_SESSION_CACHE_SIZE:
+        # Remove first (oldest) item
+        oldest_session = next(iter(_session_conversation_managers))
+        del _session_conversation_managers[oldest_session]
+        logger.info(f"Session cache full, removed oldest session: {oldest_session[:20]}...")
+
+    # Cache the new conversation manager
+    if conversation_manager:
+        _session_conversation_managers[session_id] = conversation_manager
+
+    return conversation_manager
+
+
+def _create_supervisor_agent(session_id: Optional[str] = None):
+    """
+    Create a new Supervisor Agent instance per request with session-based conversation history.
+
+    Each request gets its own agent instance (isolated state, no lock contention),
+    but the conversation manager is shared within the same session to maintain
+    conversation context across multiple requests.
+
+    Args:
+        session_id: Session identifier for conversation continuity (optional)
+                   If provided, reuses conversation manager from session cache.
+                   If None, creates fresh conversation manager (no history).
+
+    Returns:
+        Agent: A new Supervisor Agent instance with session-aware conversation manager
+    """
+    # Get or create conversation manager for this session
+    conversation_manager = _get_or_create_conversation_manager(session_id)
+
+    # Create and return new agent instance with session's conversation manager
     return Agent(
         model=model,                          # Shared (stateless)
         name="supervisor_agent",
         system_prompt=_system_prompt,         # Shared (immutable)
         tools=_tools,                         # Shared (stateless)
         callback_handler=None,                # No custom callback handler - using direct tool invocation
-        conversation_manager=conversation_manager  # NEW per request
+        conversation_manager=conversation_manager  # Session-based (shared within session)
     )
 
 
@@ -2593,10 +2660,11 @@ async def handler(payload: Dict[str, Any], context):
                         with _child_span(nonfaq_path_span, "Supervisor Agent LLM", span_type="llm",
                                          input={"question": question[:100], "role": active_role}) as supervisor_llm_span:
                             try:
-                                # Create per-request supervisor agent to eliminate lock contention
-                                # Each request gets isolated agent state for concurrent request handling
-                                supervisor_agent = _create_supervisor_agent()
-                                logger.info(f"[PERF] Created per-request supervisor agent: id={request_id}")
+                                # Create per-request supervisor agent with session-based conversation history
+                                # - New agent per request = no lock contention
+                                # - Same session_id = shared conversation manager = context preserved
+                                supervisor_agent = _create_supervisor_agent(session_id=session_id)
+                                logger.info(f"[PERF] Created per-request supervisor agent: id={request_id}, session={session_id[:20] if session_id else 'none'}...")
 
                                 # Invoke Supervisor Agent LLM with streaming - it will orchestrate tools (metadata, queryexec, viz)
                                 # The Supervisor Agent will decide which tools to call and in what order
