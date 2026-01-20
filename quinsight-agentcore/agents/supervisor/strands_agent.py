@@ -1734,49 +1734,55 @@ logger.info(f"BedrockModel initialized successfully with model_id: {model_id}")
 # What is per-request (isolates concurrency):
 # - Agent() instance - has internal state and locks
 
-# Cache for session-based conversation managers
-# Key: session_id, Value: SummarizingConversationManager instance
-_session_conversation_managers: Dict[str, Any] = {}
+# Cache for session-based conversation state
+# We need to store BOTH the conversation_manager AND the messages history
+# because the Agent doesn't automatically load messages from the conversation_manager
+# Key: session_id, Value: dict with 'conversation_manager' and 'messages'
+_session_state: Dict[str, Dict[str, Any]] = {}
 
 # Maximum number of sessions to cache (LRU-style cleanup)
 _MAX_SESSION_CACHE_SIZE = 1000
 
 
-def _get_or_create_conversation_manager(session_id: Optional[str] = None):
+def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
     """
-    Get or create a conversation manager for the given session.
+    Get or create session state (conversation_manager + messages) for the given session.
 
-    If session_id is provided, reuses the conversation manager from cache
+    If session_id is provided, reuses the session state from cache
     to maintain conversation context across requests in the same session.
-    If no session_id, creates a fresh conversation manager (no history).
+    If no session_id, creates fresh state (no history).
 
     Args:
         session_id: Session identifier for conversation continuity (optional)
 
     Returns:
-        SummarizingConversationManager instance (cached or new)
+        Dict with 'conversation_manager' and 'messages' keys
     """
-    global _session_conversation_managers
+    global _session_state
 
-    # If no session_id, create a fresh conversation manager (no history)
+    # If no session_id, create fresh state (no history)
     if not session_id:
-        logger.debug("No session_id provided, creating fresh conversation manager")
+        logger.debug("No session_id provided, creating fresh session state")
         try:
-            return SummarizingConversationManager(
-                summary_ratio=0.3,
-                preserve_recent_messages=10
-            )
+            return {
+                'conversation_manager': SummarizingConversationManager(
+                    summary_ratio=0.3,
+                    preserve_recent_messages=10
+                ),
+                'messages': []
+            }
         except Exception as e:
             logger.warning(f"Failed to initialize SummarizingConversationManager: {e}")
-            return None
+            return {'conversation_manager': None, 'messages': []}
 
-    # Check if we already have a conversation manager for this session
-    if session_id in _session_conversation_managers:
-        logger.info(f"Reusing conversation manager for session: {session_id[:20]}...")
-        return _session_conversation_managers[session_id]
+    # Check if we already have state for this session
+    if session_id in _session_state:
+        msg_count = len(_session_state[session_id].get('messages', []))
+        logger.info(f"Reusing session state for session: {session_id[:20]}... (messages: {msg_count})")
+        return _session_state[session_id]
 
-    # Create new conversation manager for this session
-    logger.info(f"Creating new conversation manager for session: {session_id[:20]}...")
+    # Create new state for this session
+    logger.info(f"Creating new session state for session: {session_id[:20]}...")
     try:
         conversation_manager = SummarizingConversationManager(
             summary_ratio=0.3,                 # Summarize ~30% of older messages
@@ -1787,48 +1793,78 @@ def _get_or_create_conversation_manager(session_id: Optional[str] = None):
             f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default.")
         conversation_manager = None
 
+    state = {
+        'conversation_manager': conversation_manager,
+        'messages': []
+    }
+
     # Cache cleanup if too many sessions (simple LRU-style: remove oldest)
-    if len(_session_conversation_managers) >= _MAX_SESSION_CACHE_SIZE:
+    if len(_session_state) >= _MAX_SESSION_CACHE_SIZE:
         # Remove first (oldest) item
-        oldest_session = next(iter(_session_conversation_managers))
-        del _session_conversation_managers[oldest_session]
+        oldest_session = next(iter(_session_state))
+        del _session_state[oldest_session]
         logger.info(f"Session cache full, removed oldest session: {oldest_session[:20]}...")
 
-    # Cache the new conversation manager
-    if conversation_manager:
-        _session_conversation_managers[session_id] = conversation_manager
+    # Cache the new state
+    _session_state[session_id] = state
 
-    return conversation_manager
+    return state
 
 
-def _create_supervisor_agent(session_id: Optional[str] = None):
+def _save_session_messages(session_id: Optional[str], messages: List[Any]):
+    """
+    Save the agent's messages back to the session state after a request completes.
+
+    Args:
+        session_id: Session identifier
+        messages: The agent's messages list after processing
+    """
+    global _session_state
+
+    if not session_id or session_id not in _session_state:
+        return
+
+    _session_state[session_id]['messages'] = list(messages)  # Make a copy
+    logger.info(f"Saved {len(messages)} messages to session: {session_id[:20]}...")
+
+
+def _create_supervisor_agent(session_id: Optional[str] = None) -> Tuple[Any, Optional[str]]:
     """
     Create a new Supervisor Agent instance per request with session-based conversation history.
 
     Each request gets its own agent instance (isolated state, no lock contention),
-    but the conversation manager is shared within the same session to maintain
-    conversation context across multiple requests.
+    but conversation history is preserved within the same session by initializing
+    the agent with previous messages.
 
     Args:
         session_id: Session identifier for conversation continuity (optional)
-                   If provided, reuses conversation manager from session cache.
-                   If None, creates fresh conversation manager (no history).
+                   If provided, loads previous messages from session cache.
+                   If None, starts fresh (no history).
 
     Returns:
-        Agent: A new Supervisor Agent instance with session-aware conversation manager
+        Tuple of (Agent instance, session_id used)
     """
-    # Get or create conversation manager for this session
-    conversation_manager = _get_or_create_conversation_manager(session_id)
+    # Get or create session state
+    state = _get_session_state(session_id)
+    conversation_manager = state['conversation_manager']
+    previous_messages = state['messages']
 
-    # Create and return new agent instance with session's conversation manager
-    return Agent(
+    # Create agent with previous messages to maintain conversation context
+    # The 'messages' parameter initializes the agent's conversation history
+    agent = Agent(
         model=model,                          # Shared (stateless)
         name="supervisor_agent",
         system_prompt=_system_prompt,         # Shared (immutable)
         tools=_tools,                         # Shared (stateless)
-        callback_handler=None,                # No custom callback handler - using direct tool invocation
-        conversation_manager=conversation_manager  # Session-based (shared within session)
+        callback_handler=None,                # No custom callback handler
+        conversation_manager=conversation_manager,
+        messages=previous_messages if previous_messages else None  # Load previous conversation
     )
+
+    if previous_messages:
+        logger.info(f"Initialized agent with {len(previous_messages)} previous messages from session")
+
+    return agent, session_id
 
 
 logger.info(f"Supervisor Agent factory initialized (per-request pattern) with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
@@ -2663,8 +2699,9 @@ async def handler(payload: Dict[str, Any], context):
                                 # Create per-request supervisor agent with session-based conversation history
                                 # - New agent per request = no lock contention
                                 # - Same session_id = shared conversation manager = context preserved
-                                supervisor_agent = _create_supervisor_agent(session_id=session_id)
-                                logger.info(f"[PERF] Created per-request supervisor agent: id={request_id}, session={session_id[:20] if session_id else 'none'}...")
+                                # Returns tuple (agent, session_id) - session_id may have been passed through
+                                supervisor_agent, used_session_id = _create_supervisor_agent(session_id=session_id)
+                                logger.info(f"[PERF] Created per-request supervisor agent: id={request_id}, session={used_session_id[:20] if used_session_id else 'none'}...")
 
                                 # Invoke Supervisor Agent LLM with streaming - it will orchestrate tools (metadata, queryexec, viz)
                                 # The Supervisor Agent will decide which tools to call and in what order
@@ -3472,6 +3509,12 @@ async def handler(payload: Dict[str, Any], context):
                                      supervisor_start) if first_byte_time else 0.0,
                                     len(accumulated_text)
                                 )
+
+                                # Save conversation messages for session continuity
+                                # This persists the messages so the next request with same session_id
+                                # will have access to the conversation history
+                                if hasattr(supervisor_agent, 'messages') and supervisor_agent.messages:
+                                    _save_session_messages(used_session_id, supervisor_agent.messages)
 
                                 # Parse Supervisor Agent response from multiple sources
                                 # Try: 1) accumulated_text from streaming, 2) final_message.content, 3) tool results
