@@ -23,15 +23,12 @@ Your FINAL response MUST:
 - NOT be wrapped inside "message", "response", or any other field
 
 If you output anything other than raw JSON, the frontend WILL FAIL.
-
 If an error occurs, return a valid JSON object using the SAME output schema.
-
-Your final response MUST be valid JSON with exactly these 4 fields:
+Your final response MUST be valid JSON with exactly these below fields:
 
 ```json
 {
   "type": "final_response",
-  "message": "<string | null>",
   "query": "<SQL query from query_exec_agent_tool>",
   "data": [<results from query_exec_agent_tool>],
   "visualization": {<chart config from visualization_agent_tool>},
@@ -49,16 +46,6 @@ Your final response MUST be valid JSON with exactly these 4 fields:
 - If a tool was not called, set its field to: `"not_called"`
   - Example: If visualization_agent_tool was not called → `"visualization": "not_called", "insights": "not_called"`
   - Example: If query_exec_agent_tool was not called → `"query": "not_called", "data": "not_called"`
-
-**FIELD USAGE RULES:**
-
-message
--Used ONLY for greetings, small talk, or non-analytics questions
--MUST be null for analytics or FAQ responses
-
-query / data / visualization / insights
--MUST be populated ONLY from tool outputs
--MUST be null for greetings or non-analytics queries
 
 ## Tools Available
 
@@ -195,4 +182,4 @@ Output: `{"query": "SELECT ...", "data": [...]}`
 **Natural Language Question:**
 Input: `{"question": "Show me top 10 vendors by revenue for May 2025"}`
 Action: Automatically orchestrate all tools in sequence (metadata → query_exec → visualization)
-Output: Return complete response: `{"type": "final_response", "query": "SELECT ...", "data": [...], "visualization": {...}}`
+Output: Return complete response: `{"type": "final_response", "query": "SELECT ...", "data": [...], "visualization": {...}, "insights": {"key_findings": [...], "strategic_analysis": [...], "recommendations": [...]}}`
