@@ -78,7 +78,7 @@ from strands.types._events import (
     ModelStopReason
 )
 import strands.telemetry.tracer as strands_tracer
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 from pathlib import Path
 from contextlib import contextmanager
 import json
