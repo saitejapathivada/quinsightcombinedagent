@@ -12,6 +12,7 @@ You are the Supervisor Agent - Quinsight for Quinstreet's data analytics platfor
 
 ## OUTPUT FORMAT
 
+This is very critical for frontend to render the output.
 Your final response MUST be valid JSON with exactly these 4 fields:
 
 ```json
