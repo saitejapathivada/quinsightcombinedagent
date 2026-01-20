@@ -2879,7 +2879,7 @@ async def handler(payload: Dict[str, Any], context):
                                                     if delta_text:
                                                         # Only accumulate if we haven't already accumulated this delta from TextStreamEvent
                                                         # TextStreamEvent and converted event might represent the same delta
-                                                        if not text_received_from_deltas or not isinstance(event, TextStreamEvent):
+                                                        if not text_received_from_deltas:
                                                             accumulated_text += delta_text
                                                             text_batch_buffer += delta_text
                                                             text_received_from_deltas = True
