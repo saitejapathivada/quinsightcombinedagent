@@ -814,6 +814,9 @@ def handler(event, context):
             # Claude models with us.anthropic. prefix need inference profiles
             if model_id.startswith("us.anthropic."):
                 return True
+            # Claude models with global.anthropic. prefix need inference profiles
+            if model_id.startswith("global.anthropic."):
+                return True
             return False
 
         for model_id in all_priority_models:
@@ -831,8 +834,12 @@ def handler(event, context):
                 # Also add variant without 'us.' prefix (AWS sometimes strips it)
                 model_variants.append(
                     model_id.replace("us.anthropic.", "anthropic.", 1))
-            # Note: We don't add 'us.' prefix for models that don't have it, to reduce policy size
-            # If a model without 'us.' prefix is used, it will work with the original model_id
+            elif model_id.startswith("global.anthropic."):
+                # Also add variant without 'global.' prefix (AWS sometimes strips it)
+                model_variants.append(
+                    model_id.replace("global.anthropic.", "anthropic.", 1))
+            # Note: We don't add 'us.' or 'global.' prefix for models that don't have it, to reduce policy size
+            # If a model without prefix is used, it will work with the original model_id
 
             for variant_model_id in model_variants:
                 for region in regions_to_try:
@@ -860,8 +867,8 @@ def handler(event, context):
                 for arn in config_model_arns:
                     if "foundation-model" in arn:
                         model_id = arn.split("/")[-1]
-                        # Add inference profiles for Nova/Llama models or Claude models with us.anthropic. prefix
-                        if any(nova_or_llama in model_id for nova_or_llama in ["nova", "llama4"]) or model_id.startswith("us.anthropic."):
+                        # Add inference profiles for Nova/Llama models or Claude models with us.anthropic. or global.anthropic. prefix
+                        if any(nova_or_llama in model_id for nova_or_llama in ["nova", "llama4"]) or model_id.startswith("us.anthropic.") or model_id.startswith("global.anthropic."):
                             model_arns.append(
                                 f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
                             model_arns.append(
@@ -940,7 +947,48 @@ def handler(event, context):
                 model_arns.append(
                     f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{claude_37_sonnet_without_us}")
 
-        # Remove duplicates again after adding Claude 3.7 Sonnet ARNs
+        # Add Claude Opus 4.5 model ARNs (global model - requires inference profiles)
+        # This model requires inference profile access (not direct foundation model access)
+        global_claude_opus45_model_id = "global.anthropic.claude-opus-4-5-20251101-v1:0"
+        # Also handle the non-global version in case SDK strips the prefix
+        non_global_claude_opus45_model_id = "anthropic.claude-opus-4-5-20251101-v1:0"
+
+        for region in regions_to_try:
+            # Global inference profile ARN format (for model ID with global. prefix)
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::inference-profile/{global_claude_opus45_model_id}"
+            )
+            # Inference profile ARN for non-global version (in case SDK strips global. prefix)
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::inference-profile/{non_global_claude_opus45_model_id}"
+            )
+            # Foundation model ARN for non-global version (in case SDK tries to use it as foundation model)
+            # Note: This may fail with "on-demand not supported" but we need IAM permission to try
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::foundation-model/{non_global_claude_opus45_model_id}"
+            )
+            # Account-specific inference profile (only for primary region to save space)
+            if region == self.region:
+                model_arns.append(
+                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{global_claude_opus45_model_id}"
+                )
+                model_arns.append(
+                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{non_global_claude_opus45_model_id}"
+                )
+
+        # Add regionless ARNs (for global/wildcard access patterns)
+        # AWS Bedrock may use regionless ARNs (arn:aws:bedrock:::) for global resources
+        model_arns.append(
+            f"arn:aws:bedrock:::foundation-model/{non_global_claude_opus45_model_id}"
+        )
+        model_arns.append(
+            f"arn:aws:bedrock:::inference-profile/{global_claude_opus45_model_id}"
+        )
+        model_arns.append(
+            f"arn:aws:bedrock:::inference-profile/{non_global_claude_opus45_model_id}"
+        )
+
+        # Remove duplicates again after adding Claude Opus 4.5 ARNs
         model_arns = list(dict.fromkeys(model_arns))
 
         agentcore_role.add_to_policy(
