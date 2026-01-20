@@ -7,17 +7,26 @@
 - All brackets and braces balanced
 - Can be parsed by `JSON.parse()` without errors
 
-See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed syntax rules.
+See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for syntax rules.
 
 **Rule**: Do not output a tabular visualization (including in `alternative_views`). If data is large, summarize/limit and choose a chart.
 
-**Standard Config** (use for all charts): `{"width":"100%","height":400,"margin":{"top":20,"right":30,"left":20,"bottom":5},"cartesianGrid":{"strokeDasharray":"3 3","stroke":"rgba(75,85,99,0.3)","vertical":false},"xAxis":{"tick":{"fill":"#9CA3AF","fontSize":12},"axisLine":{"stroke":"#9CA3AF"}},"yAxis":{"tick":{"fill":"#9CA3AF","fontSize":12},"axisLine":{"stroke":"#9CA3AF"},"domain":[0,"auto"]},"tooltip":{"contentStyle":{"backgroundColor":"rgba(17,24,39,0.95)","border":"1px solid rgba(59,130,246,0.3)","borderRadius":"8px","padding":"12px","color":"#fff"}},"legend":{"wrapperStyle":{"paddingTop":"20px"}},"responsive":true}`
+**Note**: All examples use the standard config structure shown in Example 1. Use the same config format for all charts.
 
 ---
 
 ## Example 1: Line Chart (Time Series)
 
-**Input:** `{"sql_query": "SELECT month, revenue FROM sales WHERE month >= '2025-01-01' ORDER BY month", "results": [{"month": "2025-01-01 00:00:00", "revenue": 1200000}, {"month": "2025-02-01 00:00:00", "revenue": 1350000}, {"month": "2025-03-01 00:00:00", "revenue": 1420000}, {"month": "2025-04-01 00:00:00", "revenue": 1580000}, {"month": "2025-05-01 00:00:00", "revenue": 1650000}]}`
+**Input:**
+```
+SQL Query:
+SELECT month, revenue FROM sales WHERE month >= '2025-01-01' ORDER BY month
+
+Query Results (5 rows):
+[{"month": "2025-01-01 00:00:00", "revenue": 1200000}, {"month": "2025-02-01 00:00:00", "revenue": 1350000}, {"month": "2025-03-01 00:00:00", "revenue": 1420000}, {"month": "2025-04-01 00:00:00", "revenue": 1580000}, {"month": "2025-05-01 00:00:00", "revenue": 1650000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -28,7 +37,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 2: Area Chart (Anomaly Detection)
 
-**Input:** `{"sql_query": "SELECT week, revenue FROM sales WHERE month='Nov 2025' ORDER BY week", "results": [{"week": "2025-10-27T00:00:00", "revenue": 168345.96}, {"week": "2025-11-03T00:00:00", "revenue": 1595098.97}, {"week": "2025-11-10T00:00:00", "revenue": 0.0}]}`
+**Input:**
+```
+SQL Query:
+SELECT week, revenue FROM sales WHERE month='Nov 2025' ORDER BY week
+
+Query Results (3 rows):
+[{"week": "2025-10-27T00:00:00", "revenue": 168345.96}, {"week": "2025-11-03T00:00:00", "revenue": 1595098.97}, {"week": "2025-11-10T00:00:00", "revenue": 0.0}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -39,7 +57,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 3: Bar Chart (Categorical)
 
-**Input:** `{"sql_query": "SELECT region, total_sales FROM regional_sales ORDER BY total_sales DESC LIMIT 5", "results": [{"region": "West", "total_sales": 4500000}, {"region": "East", "total_sales": 3800000}, {"region": "South", "total_sales": 3200000}, {"region": "North", "total_sales": 2900000}, {"region": "Central", "total_sales": 2100000}]}`
+**Input:**
+```
+SQL Query:
+SELECT region, total_sales FROM regional_sales ORDER BY total_sales DESC LIMIT 5
+
+Query Results (5 rows):
+[{"region": "West", "total_sales": 4500000}, {"region": "East", "total_sales": 3800000}, {"region": "South", "total_sales": 3200000}, {"region": "North", "total_sales": 2900000}, {"region": "Central", "total_sales": 2100000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -50,7 +77,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 4: Grouped Bar Chart (Multiple Metrics)
 
-**Input:** `{"sql_query": "SELECT quarter, revenue, profit FROM quarterly_financials ORDER BY quarter", "results": [{"quarter": "Q1", "revenue": 5000000, "profit": 1200000}, {"quarter": "Q2", "revenue": 5500000, "profit": 1350000}, {"quarter": "Q3", "revenue": 5800000, "profit": 1450000}, {"quarter": "Q4", "revenue": 6200000, "profit": 1550000}]}`
+**Input:**
+```
+SQL Query:
+SELECT quarter, revenue, profit FROM quarterly_financials ORDER BY quarter
+
+Query Results (4 rows):
+[{"quarter": "Q1", "revenue": 5000000, "profit": 1200000}, {"quarter": "Q2", "revenue": 5500000, "profit": 1350000}, {"quarter": "Q3", "revenue": 5800000, "profit": 1450000}, {"quarter": "Q4", "revenue": 6200000, "profit": 1550000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -61,7 +97,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 5: Pie Chart (Percentage Breakdown)
 
-**Input:** `{"sql_query": "SELECT product_category, sales_amount FROM category_sales ORDER BY sales_amount DESC", "results": [{"product_category": "Electronics", "sales_amount": 8500000}, {"product_category": "Clothing", "sales_amount": 5200000}, {"product_category": "Home & Garden", "sales_amount": 3800000}, {"product_category": "Sports", "sales_amount": 2100000}, {"product_category": "Books", "sales_amount": 1400000}]}`
+**Input:**
+```
+SQL Query:
+SELECT product_category, sales_amount FROM category_sales ORDER BY sales_amount DESC
+
+Query Results (5 rows):
+[{"product_category": "Electronics", "sales_amount": 8500000}, {"product_category": "Clothing", "sales_amount": 5200000}, {"product_category": "Home & Garden", "sales_amount": 3800000}, {"product_category": "Sports", "sales_amount": 2100000}, {"product_category": "Books", "sales_amount": 1400000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -74,7 +119,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 6: Multi-Line Chart (Multiple Metrics)
 
-**Input:** `{"sql_query": "SELECT month, revenue, profit, cost FROM financials ORDER BY month", "results": [{"month": "2025-01-01 00:00:00", "revenue": 1200000, "profit": 300000, "cost": 900000}, {"month": "2025-02-01 00:00:00", "revenue": 1350000, "profit": 350000, "cost": 1000000}]}`
+**Input:**
+```
+SQL Query:
+SELECT month, revenue, profit, cost FROM financials ORDER BY month
+
+Query Results (2 rows):
+[{"month": "2025-01-01 00:00:00", "revenue": 1200000, "profit": 300000, "cost": 900000}, {"month": "2025-02-01 00:00:00", "revenue": 1350000, "profit": 350000, "cost": 1000000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -85,7 +139,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 7: Stacked Area Chart (Cumulative Metrics)
 
-**Input:** `{"sql_query": "SELECT month, online_sales, retail_sales, wholesale_sales FROM sales_by_channel ORDER BY month", "results": [{"month": "2025-01-01 00:00:00", "online_sales": 2000000, "retail_sales": 1500000, "wholesale_sales": 1000000}, {"month": "2025-02-01 00:00:00", "online_sales": 2200000, "retail_sales": 1600000, "wholesale_sales": 1100000}]}`
+**Input:**
+```
+SQL Query:
+SELECT month, online_sales, retail_sales, wholesale_sales FROM sales_by_channel ORDER BY month
+
+Query Results (2 rows):
+[{"month": "2025-01-01 00:00:00", "online_sales": 2000000, "retail_sales": 1500000, "wholesale_sales": 1000000}, {"month": "2025-02-01 00:00:00", "online_sales": 2200000, "retail_sales": 1600000, "wholesale_sales": 1100000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -96,7 +159,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 8: Step Line Chart (Discrete Changes)
 
-**Input:** `{"sql_query": "SELECT day, inventory_level FROM inventory WHERE day >= '2025-01-01' ORDER BY day", "results": [{"day": "2025-01-01 00:00:00", "inventory_level": 1000}, {"day": "2025-01-02 00:00:00", "inventory_level": 1000}, {"day": "2025-01-03 00:00:00", "inventory_level": 1500}, {"day": "2025-01-04 00:00:00", "inventory_level": 1500}]}`
+**Input:**
+```
+SQL Query:
+SELECT day, inventory_level FROM inventory WHERE day >= '2025-01-01' ORDER BY day
+
+Query Results (4 rows):
+[{"day": "2025-01-01 00:00:00", "inventory_level": 1000}, {"day": "2025-01-02 00:00:00", "inventory_level": 1000}, {"day": "2025-01-03 00:00:00", "inventory_level": 1500}, {"day": "2025-01-04 00:00:00", "inventory_level": 1500}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -107,7 +179,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 9: Stacked Bar Chart (Cumulative Totals)
 
-**Input:** `{"sql_query": "SELECT quarter, online, retail, wholesale FROM sales_by_channel ORDER BY quarter", "results": [{"quarter": "Q1", "online": 2000000, "retail": 1500000, "wholesale": 1000000}, {"quarter": "Q2", "online": 2200000, "retail": 1600000, "wholesale": 1100000}]}`
+**Input:**
+```
+SQL Query:
+SELECT quarter, online, retail, wholesale FROM sales_by_channel ORDER BY quarter
+
+Query Results (2 rows):
+[{"quarter": "Q1", "online": 2000000, "retail": 1500000, "wholesale": 1000000}, {"quarter": "Q2", "online": 2200000, "retail": 1600000, "wholesale": 1100000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -118,7 +199,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 10: Donut Chart (Multi-Layer)
 
-**Input:** `{"sql_query": "SELECT category, total_sales, core_sales FROM category_sales ORDER BY total_sales DESC", "results": [{"category": "Electronics", "total_sales": 8500000, "core_sales": 5000000}, {"category": "Clothing", "total_sales": 5200000, "core_sales": 3000000}, {"category": "Home & Garden", "total_sales": 3800000, "core_sales": 2000000}]}`
+**Input:**
+```
+SQL Query:
+SELECT category, total_sales, core_sales FROM category_sales ORDER BY total_sales DESC
+
+Query Results (3 rows):
+[{"category": "Electronics", "total_sales": 8500000, "core_sales": 5000000}, {"category": "Clothing", "total_sales": 5200000, "core_sales": 3000000}, {"category": "Home & Garden", "total_sales": 3800000, "core_sales": 2000000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -129,7 +219,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 11: Scatter Chart (Correlation Analysis)
 
-**Input:** `{"sql_query": "SELECT campaign_name, marketing_spend, revenue FROM campaign_performance", "results": [{"campaign_name": "Campaign A", "marketing_spend": 50000, "revenue": 200000}, {"campaign_name": "Campaign B", "marketing_spend": 75000, "revenue": 350000}, {"campaign_name": "Campaign C", "marketing_spend": 100000, "revenue": 450000}, {"campaign_name": "Campaign D", "marketing_spend": 60000, "revenue": 180000}]}`
+**Input:**
+```
+SQL Query:
+SELECT campaign_name, marketing_spend, revenue FROM campaign_performance
+
+Query Results (4 rows):
+[{"campaign_name": "Campaign A", "marketing_spend": 50000, "revenue": 200000}, {"campaign_name": "Campaign B", "marketing_spend": 75000, "revenue": 350000}, {"campaign_name": "Campaign C", "marketing_spend": 100000, "revenue": 450000}, {"campaign_name": "Campaign D", "marketing_spend": 60000, "revenue": 180000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
@@ -140,7 +239,16 @@ See the **JSON FORMAT REQUIREMENTS** section in `system_v4.md` for detailed synt
 
 ## Example 12: Composed Chart (Mixed Visualization)
 
-**Input:** `{"sql_query": "SELECT month, revenue, profit, target FROM financials ORDER BY month", "results": [{"month": "2025-01-01 00:00:00", "revenue": 1200000, "profit": 300000, "target": 1000000}, {"month": "2025-02-01 00:00:00", "revenue": 1350000, "profit": 350000, "target": 1100000}]}`
+**Input:**
+```
+SQL Query:
+SELECT month, revenue, profit, target FROM financials ORDER BY month
+
+Query Results (2 rows):
+[{"month": "2025-01-01 00:00:00", "revenue": 1200000, "profit": 300000, "target": 1000000}, {"month": "2025-02-01 00:00:00", "revenue": 1350000, "profit": 350000, "target": 1100000}]
+
+Generate the visualization JSON following the structure and guidelines in your system prompt.
+```
 
 **Output:**
 ```json
