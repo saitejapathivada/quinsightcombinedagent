@@ -3783,13 +3783,36 @@ async def handler(payload: Dict[str, Any], context):
                                                                         text_received_from_deltas = True
 
                                                     # Extract JSON from supervisor_message if present
+                                                    # Check both converted_event and raw event for supervisor_message
+                                                    should_extract = False
+                                                    message_data = None
+                                                    
                                                     if converted_event and converted_event.get("event_type") == "supervisor_message":
+                                                        should_extract = True
                                                         message_data = converted_event.get("data", {})
+                                                    elif isinstance(event, dict) and "message" in event:
+                                                        # Also check raw event for message (before conversion)
+                                                        should_extract = True
+                                                        raw_message = event.get("message", {})
+                                                        if isinstance(raw_message, dict):
+                                                            message_data = raw_message
+                                                    
+                                                    if should_extract and message_data:
                                                         if isinstance(message_data, dict) and "content" in message_data:
                                                             content_blocks = message_data.get("content", [])
                                                             if content_blocks and len(content_blocks) > 0:
                                                                 text_content = content_blocks[0].get("text", "")
                                                                 if text_content:
+                                                                    logger.info(
+                                                                        "Attempting to extract JSON from supervisor_message",
+                                                                        extra={
+                                                                            "component": "supervisor",
+                                                                            "request_id": request_id,
+                                                                            "text_length": len(text_content),
+                                                                            "text_preview": text_content[:200],
+                                                                            "event": "supervisor_message_extraction_attempt"
+                                                                        }
+                                                                    )
                                                                     # Try to parse as JSON first
                                                                     try:
                                                                         # Remove markdown code blocks if present
@@ -3801,34 +3824,54 @@ async def handler(payload: Dict[str, Any], context):
                                                                         
                                                                         # Try direct JSON parse
                                                                         supervisor_message_parsed_data = json.loads(json_text)
-                                                                    except json.JSONDecodeError:
-                                                                        # Fallback: Use bracket-matching extraction (handles nested JSON)
-                                                                        supervisor_message_parsed_data = _extract_json_from_text(text_content)
-                                                                    
-                                                                    # Log extraction success
-                                                                    if supervisor_message_parsed_data:
-                                                                        logger.debug(
-                                                                            "Extracted JSON from supervisor_message",
+                                                                        logger.info(
+                                                                            "Successfully extracted JSON from supervisor_message (direct parse)",
                                                                             extra={
                                                                                 "component": "supervisor",
                                                                                 "request_id": request_id,
                                                                                 "has_query": "query" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
                                                                                 "has_data": "data" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
                                                                                 "has_visualization": "visualization" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                                                "data_rows": len(supervisor_message_parsed_data.get("data", [])) if isinstance(supervisor_message_parsed_data, dict) else 0,
                                                                                 "event": "supervisor_message_extracted"
                                                                             }
                                                                         )
-                                                                    else:
-                                                                        logger.warning(
-                                                                            "Failed to extract JSON from supervisor_message",
+                                                                    except json.JSONDecodeError as e:
+                                                                        # Fallback: Use bracket-matching extraction (handles nested JSON)
+                                                                        logger.debug(
+                                                                            "Direct JSON parse failed, trying bracket-matching extraction",
                                                                             extra={
                                                                                 "component": "supervisor",
                                                                                 "request_id": request_id,
-                                                                                "text_length": len(text_content),
-                                                                                "text_preview": text_content[:200],
-                                                                                "event": "supervisor_message_extraction_failed"
+                                                                                "error": str(e),
+                                                                                "event": "supervisor_message_extraction_fallback"
                                                                             }
                                                                         )
+                                                                        supervisor_message_parsed_data = _extract_json_from_text(text_content)
+                                                                        if supervisor_message_parsed_data:
+                                                                            logger.info(
+                                                                                "Successfully extracted JSON from supervisor_message (bracket-matching)",
+                                                                                extra={
+                                                                                    "component": "supervisor",
+                                                                                    "request_id": request_id,
+                                                                                    "has_query": "query" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                                                    "has_data": "data" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                                                    "has_visualization": "visualization" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                                                    "data_rows": len(supervisor_message_parsed_data.get("data", [])) if isinstance(supervisor_message_parsed_data, dict) else 0,
+                                                                                    "event": "supervisor_message_extracted"
+                                                                                }
+                                                                            )
+                                                                        else:
+                                                                            logger.warning(
+                                                                                "Failed to extract JSON from supervisor_message (both methods failed)",
+                                                                                extra={
+                                                                                    "component": "supervisor",
+                                                                                    "request_id": request_id,
+                                                                                    "text_length": len(text_content),
+                                                                                    "text_preview": text_content[:200],
+                                                                                    "event": "supervisor_message_extraction_failed"
+                                                                                }
+                                                                            )
                                                     
                                                     # Yield converted event (if not filtered and not a text delta)
                                                     if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
@@ -4354,6 +4397,72 @@ async def handler(payload: Dict[str, Any], context):
 
                                     # Try to parse as JSON first (if Supervisor returns structured JSON)
                                     supervisor_result = None
+                                    
+                                    # If we haven't extracted from supervisor_message yet, try extracting from accumulated_text
+                                    if not supervisor_message_parsed_data and response_text:
+                                        logger.info(
+                                            "supervisor_message_parsed_data not set, attempting extraction from accumulated_text",
+                                            extra={
+                                                "component": "supervisor",
+                                                "request_id": request_id,
+                                                "text_length": len(response_text),
+                                                "text_preview": response_text[:300],
+                                                "event": "extraction_from_accumulated_text"
+                                            }
+                                        )
+                                        try:
+                                            supervisor_message_parsed_data = json.loads(response_text)
+                                            logger.info(
+                                                "Successfully extracted JSON from accumulated_text (direct parse)",
+                                                extra={
+                                                    "component": "supervisor",
+                                                    "request_id": request_id,
+                                                    "has_query": "query" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                    "has_data": "data" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                    "data_rows": len(supervisor_message_parsed_data.get("data", [])) if isinstance(supervisor_message_parsed_data, dict) and isinstance(supervisor_message_parsed_data.get("data"), list) else 0,
+                                                    "event": "supervisor_message_extracted_from_accumulated"
+                                                }
+                                            )
+                                        except json.JSONDecodeError:
+                                            # Try bracket-matching extraction
+                                            supervisor_message_parsed_data = _extract_json_from_text(response_text)
+                                            if supervisor_message_parsed_data:
+                                                logger.info(
+                                                    "Successfully extracted JSON from accumulated_text (bracket-matching)",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "has_query": "query" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                        "has_data": "data" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                        "data_rows": len(supervisor_message_parsed_data.get("data", [])) if isinstance(supervisor_message_parsed_data, dict) and isinstance(supervisor_message_parsed_data.get("data"), list) else 0,
+                                                        "event": "supervisor_message_extracted_from_accumulated"
+                                                    }
+                                                )
+                                            else:
+                                                logger.warning(
+                                                    "Failed to extract JSON from accumulated_text",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "text_length": len(response_text),
+                                                        "event": "extraction_from_accumulated_failed"
+                                                    }
+                                                )
+                                        except json.JSONDecodeError:
+                                            # Try bracket-matching extraction
+                                            supervisor_message_parsed_data = _extract_json_from_text(response_text)
+                                            if supervisor_message_parsed_data:
+                                                logger.info(
+                                                    "Successfully extracted JSON from accumulated_text (bracket-matching)",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "has_query": "query" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                        "has_data": "data" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                        "event": "supervisor_message_extracted_from_accumulated"
+                                                    }
+                                                )
+                                    
                                     try:
                                         supervisor_result = json.loads(
                                             response_text)
@@ -4402,21 +4511,27 @@ async def handler(payload: Dict[str, Any], context):
                                             data_source = None
                                             if supervisor_message_parsed_data and isinstance(supervisor_message_parsed_data, dict):
                                                 data_source = supervisor_message_parsed_data
-                                                logger.debug(
-                                                    "Using supervisor_message_parsed_data as primary source",
+                                                logger.info(
+                                                    "Using supervisor_message_parsed_data as primary source for final_response",
                                                     extra={
                                                         "component": "supervisor",
                                                         "request_id": request_id,
+                                                        "has_query": "query" in supervisor_message_parsed_data,
+                                                        "has_data": "data" in supervisor_message_parsed_data,
+                                                        "has_visualization": "visualization" in supervisor_message_parsed_data,
+                                                        "data_rows": len(supervisor_message_parsed_data.get("data", [])) if isinstance(supervisor_message_parsed_data.get("data"), list) else 0,
                                                         "event": "using_supervisor_message_data"
                                                     }
                                                 )
                                             elif supervisor_result and isinstance(supervisor_result, dict):
                                                 data_source = supervisor_result
-                                                logger.debug(
-                                                    "Using supervisor_result as secondary source",
+                                                logger.info(
+                                                    "Using supervisor_result as secondary source for final_response",
                                                     extra={
                                                         "component": "supervisor",
                                                         "request_id": request_id,
+                                                        "has_query": "query" in supervisor_result,
+                                                        "has_data": "data" in supervisor_result,
                                                         "event": "using_supervisor_result_data"
                                                     }
                                                 )
@@ -4427,11 +4542,14 @@ async def handler(payload: Dict[str, Any], context):
                                                     "data": extracted_data,
                                                     "visualization": extracted_viz
                                                 }
-                                                logger.debug(
-                                                    "Using tool results as fallback source",
+                                                logger.warning(
+                                                    "Using tool results as fallback source for final_response (supervisor_message not extracted)",
                                                     extra={
                                                         "component": "supervisor",
                                                         "request_id": request_id,
+                                                        "has_extracted_query": bool(extracted_query),
+                                                        "has_extracted_data": bool(extracted_data),
+                                                        "has_extracted_viz": bool(extracted_viz),
                                                         "event": "using_tool_results_data"
                                                     }
                                                 )
