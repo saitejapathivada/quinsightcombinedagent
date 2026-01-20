@@ -3780,6 +3780,19 @@ async def handler(payload: Dict[str, Any], context):
             except Exception as cleanup_error:
                 logger.debug(f"Stream cleanup error (safe to ignore): id={request_id}, error={cleanup_error}")
 
+        # Force release the invocation lock if still held
+        # This is a workaround for cases where aclose() doesn't properly release the SDK's internal lock
+        if hasattr(supervisor_agent, '_invocation_lock'):
+            try:
+                if supervisor_agent._invocation_lock.locked():
+                    supervisor_agent._invocation_lock.release()
+                    logger.info(f"Forcefully released invocation lock: id={request_id}")
+            except RuntimeError:
+                # Lock was not held by this thread, safe to ignore
+                pass
+            except Exception as lock_error:
+                logger.debug(f"Lock release error (safe to ignore): id={request_id}, error={lock_error}")
+
 
 if __name__ == "__main__":
     # Run the BedrockAgentCoreApp server
