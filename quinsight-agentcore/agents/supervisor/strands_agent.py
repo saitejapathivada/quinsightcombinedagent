@@ -1312,17 +1312,9 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
                     },
                     "metadata": metadata
                 }
-            # Handle contentBlockStop
+            # Handle contentBlockStop - Filter out (not needed by frontend)
             if "contentBlockStop" in event_data:
-                return {
-                    "event_type": "supervisor_content_block_stop",
-                    "source": "supervisor_agent",
-                    "timestamp": timestamp,
-                    "data": {
-                        "content_block_index": event_data["contentBlockStop"].get("contentBlockIndex", 0)
-                    },
-                    "metadata": metadata
-                }
+                return None  # Filter out - not needed by frontend
             # Handle messageStop
             if "messageStop" in event_data:
                 return {
@@ -1335,18 +1327,9 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
                     },
                     "metadata": metadata
                 }
-            # Handle metadata
+            # Handle metadata - Filter out (not needed by frontend)
             if "metadata" in event_data:
-                metadata_data = event_data["metadata"]
-                # Clean metadata_data to remove object references
-                cleaned_metadata = _clean_dict_for_json(metadata_data)
-                return {
-                    "event_type": "supervisor_metadata",
-                    "source": "supervisor_agent",
-                    "timestamp": timestamp,
-                    "data": cleaned_metadata if cleaned_metadata is not None else {},
-                    "metadata": metadata
-                }
+                return None  # Filter out - not needed by frontend
 
         # Clean and pass through other dict events (remove object references)
         cleaned_event = _clean_dict_for_json(event)
@@ -3463,6 +3446,7 @@ async def handler(payload: Dict[str, Any], context):
                                 extracted_query = None
                                 extracted_data = []
                                 extracted_viz = {}
+                                supervisor_message_parsed_data = None  # Store parsed JSON from supervisor_message
                                 stream_completed_successfully = False  # Track if stream completed with end_turn
                                 # Track if we received text from deltas (to avoid double accumulation from final_message)
                                 text_received_from_deltas = False
@@ -3472,6 +3456,11 @@ async def handler(payload: Dict[str, Any], context):
                                 last_batch_time = None
                                 BATCH_CHAR_THRESHOLD = 100  # Send batch every 100 characters
                                 BATCH_TIME_THRESHOLD_MS = 200  # Send batch every 200ms
+                                
+                                # Response size optimization constants
+                                MAX_RESPONSE_DATA_ROWS = 1000  # Maximum rows in data array
+                                MAX_VISUALIZATION_SIZE_KB = 500  # Maximum visualization object size (KB)
+                                MAX_TOTAL_RESPONSE_SIZE_MB = 5  # Hard limit on total response size (MB)
 
                                 # Process streaming events
                                 tool_request_sequence = 0
@@ -3663,22 +3652,33 @@ async def handler(payload: Dict[str, Any], context):
 
                                                 # Flush batch if threshold reached
                                                 if should_flush:
-                                                    yield {
-                                                        "event_type": "supervisor_text_delta",
-                                                        "source": "supervisor_agent",
-                                                        "timestamp": int(current_time * 1000),
-                                                        "data": {
-                                                            "delta": text_batch_buffer,
-                                                            "content_block_index": 0,
-                                                            "accumulated_length": len(accumulated_text),
-                                                            "batched": True,
-                                                            "batch_size": len(text_batch_buffer)
-                                                        },
-                                                        "metadata": {
-                                                            "request_id": request_id,
-                                                            "session_id": session_id or request_id
+                                                    # Check if response is likely JSON (structured response)
+                                                    is_likely_json = (
+                                                        text_batch_buffer.strip().startswith('{') or 
+                                                        accumulated_text.strip().startswith('{') or
+                                                        '"query"' in text_batch_buffer or
+                                                        '"data"' in text_batch_buffer
+                                                    )
+                                                    
+                                                    # Only send text deltas for conversational responses (not structured JSON)
+                                                    if not is_likely_json:
+                                                        yield {
+                                                            "event_type": "supervisor_text_delta",
+                                                            "source": "supervisor_agent",
+                                                            "timestamp": int(current_time * 1000),
+                                                            "data": {
+                                                                "delta": text_batch_buffer,
+                                                                "content_block_index": 0,
+                                                                "accumulated_length": len(accumulated_text),
+                                                                "batched": True,
+                                                                "batch_size": len(text_batch_buffer)
+                                                            },
+                                                            "metadata": {
+                                                                "request_id": request_id,
+                                                                "session_id": session_id or request_id
+                                                            }
                                                         }
-                                                    }
+                                                    # If JSON, don't send deltas - wait for supervisor_message (complete)
                                                     text_batch_buffer = ""
                                                     last_batch_time = current_time
 
@@ -3715,18 +3715,8 @@ async def handler(payload: Dict[str, Any], context):
                                                 if converted_event:
                                                     yield converted_event
 
-                                                # Emit tool execution start event
-                                                yield {
-                                                    "event_type": "tool_execution_start",
-                                                    "source": "tool",
-                                                    "tool_name": tool_name,
-                                                    "timestamp": int(time.time() * 1000),
-                                                    "data": {
-                                                        "tool_use_id": tool_use_id,
-                                                        "execution_id": f"exec_{tool_use_id}",
-                                                        "input": current_tool_use.get("input", {}) if isinstance(current_tool_use, dict) else getattr(current_tool_use, 'input', {})
-                                                    },
-                                                    "metadata": {
+                                                # Removed tool_execution_start event - not needed by frontend
+                                                # Tool execution progress is already tracked via pipeline_progress events
                                                         "request_id": request_id,
                                                         "session_id": session_id or request_id,
                                                         "parent_tool_use_id": tool_use_id
@@ -3797,6 +3787,54 @@ async def handler(payload: Dict[str, Any], context):
                                                                         accumulated_text += text_content
                                                                         text_received_from_deltas = True
 
+                                                    # Extract JSON from supervisor_message if present
+                                                    if converted_event and converted_event.get("event_type") == "supervisor_message":
+                                                        message_data = converted_event.get("data", {})
+                                                        if isinstance(message_data, dict) and "content" in message_data:
+                                                            content_blocks = message_data.get("content", [])
+                                                            if content_blocks and len(content_blocks) > 0:
+                                                                text_content = content_blocks[0].get("text", "")
+                                                                if text_content:
+                                                                    # Try to parse as JSON first
+                                                                    try:
+                                                                        # Remove markdown code blocks if present
+                                                                        json_text = text_content.strip()
+                                                                        if json_text.startswith('```json'):
+                                                                            json_text = json_text.replace('```json', '').replace('```', '').strip()
+                                                                        elif json_text.startswith('```'):
+                                                                            json_text = json_text.replace('```', '').strip()
+                                                                        
+                                                                        # Try direct JSON parse
+                                                                        supervisor_message_parsed_data = json.loads(json_text)
+                                                                    except json.JSONDecodeError:
+                                                                        # Fallback: Use bracket-matching extraction (handles nested JSON)
+                                                                        supervisor_message_parsed_data = _extract_json_from_text(text_content)
+                                                                    
+                                                                    # Log extraction success
+                                                                    if supervisor_message_parsed_data:
+                                                                        logger.debug(
+                                                                            "Extracted JSON from supervisor_message",
+                                                                            extra={
+                                                                                "component": "supervisor",
+                                                                                "request_id": request_id,
+                                                                                "has_query": "query" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                                                "has_data": "data" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                                                "has_visualization": "visualization" in supervisor_message_parsed_data if isinstance(supervisor_message_parsed_data, dict) else False,
+                                                                                "event": "supervisor_message_extracted"
+                                                                            }
+                                                                        )
+                                                                    else:
+                                                                        logger.warning(
+                                                                            "Failed to extract JSON from supervisor_message",
+                                                                            extra={
+                                                                                "component": "supervisor",
+                                                                                "request_id": request_id,
+                                                                                "text_length": len(text_content),
+                                                                                "text_preview": text_content[:200],
+                                                                                "event": "supervisor_message_extraction_failed"
+                                                                            }
+                                                                        )
+                                    
                                                     # Yield converted event (if not filtered and not a text delta)
                                                     if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
                                                         yield converted_event
@@ -3898,11 +3936,13 @@ async def handler(payload: Dict[str, Any], context):
                                                                                 "execution_id": f"exec_{request_id}_{tool_name}",
                                                                                 "status": "success",
                                                                                 "result": {
-                                                                                    "query": extracted_query,
-                                                                                    # Limit for event size
-                                                                                    "data": extracted_data[:10] if extracted_data else [],
-                                                                                    "data_row_count": len(extracted_data) if extracted_data else 0,
-                                                                                    "visualization": extracted_viz if extracted_viz else None
+                                                                                    "query": extracted_query,  # Keep query (small, useful for early display)
+                                                                                    # Don't send data array - only metadata
+                                                                                    "data_row_count": len(extracted_data) if extracted_data else 0,  # Only count
+                                                                                    "data_columns": list(extracted_data[0].keys()) if extracted_data and len(extracted_data) > 0 else [],  # Column names only
+                                                                                    # Don't send full visualization - only flag
+                                                                                    "visualization_present": bool(extracted_viz),  # Only flag
+                                                                                    "status": "success"
                                                                                 },
                                                                                 "performance": {
                                                                                     "execution_time_ms": 0  # Will be populated from tool metrics if available
@@ -4363,15 +4403,137 @@ async def handler(payload: Dict[str, Any], context):
                                                     "total_tokens": usage_metrics.get("totalTokens", 0)
                                                 })
 
+                                            # Determine primary data source (priority order)
+                                            data_source = None
+                                            if supervisor_message_parsed_data and isinstance(supervisor_message_parsed_data, dict):
+                                                data_source = supervisor_message_parsed_data
+                                                logger.debug(
+                                                    "Using supervisor_message_parsed_data as primary source",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "event": "using_supervisor_message_data"
+                                                    }
+                                                )
+                                            elif supervisor_result and isinstance(supervisor_result, dict):
+                                                data_source = supervisor_result
+                                                logger.debug(
+                                                    "Using supervisor_result as secondary source",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "event": "using_supervisor_result_data"
+                                                    }
+                                                )
+                                            else:
+                                                # Fallback: construct from tool results
+                                                data_source = {
+                                                    "query": extracted_query,
+                                                    "data": extracted_data,
+                                                    "visualization": extracted_viz
+                                                }
+                                                logger.debug(
+                                                    "Using tool results as fallback source",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "event": "using_tool_results_data"
+                                                    }
+                                                )
+                                            
+                                            # Extract and truncate data array
+                                            data_array = data_source.get("data", []) if data_source else []
+                                            data_total_rows = len(data_array) if isinstance(data_array, list) else 0
+                                            data_truncated = False
+                                            
+                                            if not isinstance(data_array, list):
+                                                data_array = []
+                                                data_total_rows = 0
+                                                data_truncated = False
+                                                truncated_data = []
+                                            elif len(data_array) == 0:
+                                                data_total_rows = 0
+                                                data_truncated = False
+                                                truncated_data = []
+                                            elif len(data_array) > MAX_RESPONSE_DATA_ROWS:
+                                                truncated_data = data_array[:MAX_RESPONSE_DATA_ROWS]
+                                                data_truncated = True
+                                                logger.info(
+                                                    "Truncating data array for response size optimization",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "original_rows": data_total_rows,
+                                                        "truncated_rows": MAX_RESPONSE_DATA_ROWS,
+                                                        "reduction_percent": round((1 - MAX_RESPONSE_DATA_ROWS / data_total_rows) * 100, 2) if data_total_rows > 0 else 0,
+                                                        "event": "data_truncation"
+                                                    }
+                                                )
+                                            else:
+                                                truncated_data = data_array
+                                            
+                                            # Extract and optionally truncate visualization
+                                            visualization = data_source.get("visualization", {}) if data_source else {}
+                                            if isinstance(visualization, dict):
+                                                # Check visualization size (rough estimate)
+                                                try:
+                                                    viz_json_str = json.dumps(visualization, default=str)
+                                                    viz_size_kb = len(viz_json_str.encode('utf-8')) / 1024
+                                                    
+                                                    if viz_size_kb > MAX_VISUALIZATION_SIZE_KB:
+                                                        # Truncate visualization data arrays if present
+                                                        if "visualization" in visualization and isinstance(visualization["visualization"], dict):
+                                                            chart_data = visualization["visualization"].get("chart_data", {})
+                                                            if "data" in chart_data and isinstance(chart_data["data"], list):
+                                                                original_points = len(chart_data["data"])
+                                                                if original_points > 1000:  # Limit chart data points
+                                                                    chart_data["data"] = chart_data["data"][:1000]
+                                                                    logger.info(
+                                                                        "Truncating visualization chart data",
+                                                                        extra={
+                                                                            "component": "supervisor",
+                                                                            "request_id": request_id,
+                                                                            "original_points": original_points,
+                                                                            "truncated_points": 1000,
+                                                                            "event": "visualization_truncation"
+                                                                        }
+                                                                    )
+                                                except Exception as viz_err:
+                                                    logger.warning(
+                                                        "Failed to check visualization size",
+                                                        extra={
+                                                            "component": "supervisor",
+                                                            "request_id": request_id,
+                                                            "error": str(viz_err),
+                                                            "event": "visualization_size_check_failed"
+                                                        }
+                                                    )
+                                            
+                                            # Handle missing supervisor_message case
+                                            if not supervisor_message_parsed_data:
+                                                logger.warning(
+                                                    "supervisor_message not received, using fallback sources",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "has_supervisor_result": supervisor_result is not None,
+                                                        "has_tool_results": bool(extracted_query or extracted_data or extracted_viz),
+                                                        "event": "supervisor_message_missing"
+                                                    }
+                                                )
+                                            
                                             # Create final response with industry-standard format
                                             result = {
                                                 "event_type": "final_response",
                                                 "source": "orchestrator",
                                                 "timestamp": int(time.time() * 1000),
                                                 "data": {
-                                                    "query": supervisor_result.get("query") or extracted_query,
-                                                    "data": supervisor_result.get("data", []) or extracted_data,
-                                                    "visualization": supervisor_result.get("visualization", {}) or extracted_viz,
+                                                    "query": data_source.get("query") if data_source else None,
+                                                    "data": truncated_data,  # Use truncated data
+                                                    "data_total_rows": data_total_rows,  # Include original count
+                                                    "data_truncated": data_truncated,  # Include truncation flag
+                                                    "visualization": visualization,  # May be truncated
+                                                    "insights": data_source.get("insights", {}) if data_source else None,
                                                     "agent_metrics": agent_metrics_dict
                                                 },
                                                 "metadata": {
@@ -4399,6 +4561,37 @@ async def handler(payload: Dict[str, Any], context):
 
                                             # Industry standard: Update trace output (success)
                                             _update_trace_output(obs, result, request_id, is_error=False)
+                                            
+                                            # Calculate and log response size
+                                            try:
+                                                response_json = json.dumps(result, default=str)
+                                                response_size_mb = len(response_json.encode('utf-8')) / (1024 * 1024)
+                                                
+                                                logger.info(
+                                                    "Final response constructed",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "response_size_mb": round(response_size_mb, 2),
+                                                        "data_rows": len(result.get("data", {}).get("data", [])),
+                                                        "data_total_rows": result.get("data", {}).get("data_total_rows", 0),
+                                                        "data_truncated": result.get("data", {}).get("data_truncated", False),
+                                                        "has_visualization": bool(result.get("data", {}).get("visualization")),
+                                                        "data_source": "supervisor_message" if supervisor_message_parsed_data else ("supervisor_result" if supervisor_result else "tool_results"),
+                                                        "event": "final_response_constructed"
+                                                    }
+                                                )
+                                            except Exception as size_err:
+                                                logger.warning(
+                                                    "Failed to calculate response size",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "error": str(size_err),
+                                                        "event": "response_size_calculation_failed"
+                                                    }
+                                                )
+                                            
                                             yield result
                                             return
                                         else:
