@@ -3454,8 +3454,8 @@ async def handler(payload: Dict[str, Any], context):
                                 # Text batching buffer for reducing event count
                                 text_batch_buffer = ""
                                 last_batch_time = None
-                                BATCH_CHAR_THRESHOLD = 100  # Send batch every 100 characters
-                                BATCH_TIME_THRESHOLD_MS = 200  # Send batch every 200ms
+                                BATCH_CHAR_THRESHOLD = 500  # Send batch every 500 characters (reduced from 100 for less events)
+                                BATCH_TIME_THRESHOLD_MS = 500  # Send batch every 500ms (reduced from 200 for less events)
                                 
                                 # Response size optimization constants
                                 MAX_RESPONSE_DATA_ROWS = 1000  # Maximum rows in data array
@@ -3536,9 +3536,8 @@ async def handler(payload: Dict[str, Any], context):
                                                         )
                                                         accumulated_text = final_message_text
 
-                                                # Yield converted AgentResult event
-                                                if converted_event:
-                                                    yield converted_event
+                                                # Don't yield AgentResult events - data is captured for final_response
+                                                # This reduces response size by not sending intermediate agent results
 
                                                 # Flush any remaining text batch before breaking
                                                 if text_batch_buffer:
@@ -3711,9 +3710,8 @@ async def handler(payload: Dict[str, Any], context):
                                                     if "data" in converted_event:
                                                         converted_event["data"]["request_sequence"] = tool_request_sequence
 
-                                                # Yield converted supervisor tool request event
-                                                if converted_event:
-                                                    yield converted_event
+                                                # Don't yield supervisor tool request events - reduces response size
+                                                # Tool execution progress is tracked via pipeline_progress events
 
                                                 # Removed tool_execution_start event - not needed by frontend
                                                 # Tool execution progress is already tracked via pipeline_progress events
@@ -3873,9 +3871,16 @@ async def handler(payload: Dict[str, Any], context):
                                                                                 }
                                                                             )
                                                     
-                                                    # Yield converted event (if not filtered and not a text delta)
-                                                    if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
-                                                        yield converted_event
+                                                    # Yield only essential events to reduce response size
+                                                    # Filter out: supervisor_message, supervisor_message_start, supervisor_message_stop, streaming_event
+                                                    # Keep only: pipeline_progress (and supervisor_text_delta is handled separately for streaming UI)
+                                                    if converted_event:
+                                                        event_type = converted_event.get("event_type")
+                                                        # Only yield pipeline_progress events during streaming
+                                                        # supervisor_text_delta is handled separately with batching
+                                                        # supervisor_message data is captured in supervisor_message_parsed_data for final_response
+                                                        if event_type == "pipeline_progress":
+                                                            yield converted_event
 
                                             # Handle ModelStopReason - final event with complete message
                                             elif isinstance(event, ModelStopReason):
@@ -3889,9 +3894,8 @@ async def handler(payload: Dict[str, Any], context):
                                                     request_id, stop_reason, chunk_count
                                                 )
 
-                                                # Yield converted event
-                                                if converted_event:
-                                                    yield converted_event
+                                                # Don't yield ModelStopReason events - data is captured for final_response
+                                                # This reduces response size by not sending intermediate stop events
 
                                                 # NULL CHECK: Ensure final_message exists
                                                 if not final_message:
@@ -4209,9 +4213,9 @@ async def handler(payload: Dict[str, Any], context):
 
                                             # Fallback: Handle any other event types
                                             else:
-                                                # Yield converted event if available (handles unknown types)
-                                                if converted_event:
-                                                    yield converted_event
+                                                # Don't yield unknown event types - reduces response size
+                                                # Only pipeline_progress and final_response should be sent to client
+                                                pass
 
                                         except (GeneratorExit, asyncio.CancelledError, BrokenPipeError) as conn_error:
                                             # Client disconnected - stop processing
@@ -4634,19 +4638,62 @@ async def handler(payload: Dict[str, Any], context):
                                                         "event": "supervisor_message_missing"
                                                     }
                                                 )
-                                            
+
+                                            # Fallback logic for empty query/data - try to extract from accumulated_text
+                                            final_query = data_source.get("query") if data_source else None
+                                            final_data = truncated_data
+                                            final_message = data_source.get("message", "") if data_source else ""
+
+                                            # If query is empty, try to extract from accumulated_text
+                                            if not final_query and accumulated_text:
+                                                # Try to parse JSON from accumulated_text as last resort
+                                                fallback_json = _extract_json_from_text(accumulated_text)
+                                                if fallback_json and isinstance(fallback_json, dict):
+                                                    if not final_query:
+                                                        final_query = fallback_json.get("query")
+                                                    if not final_data or len(final_data) == 0:
+                                                        fallback_data = fallback_json.get("data", [])
+                                                        if isinstance(fallback_data, list) and len(fallback_data) > 0:
+                                                            # Apply truncation to fallback data too
+                                                            final_data = fallback_data[:MAX_RESPONSE_DATA_ROWS]
+                                                            data_total_rows = len(fallback_data)
+                                                            data_truncated = len(fallback_data) > MAX_RESPONSE_DATA_ROWS
+                                                    if not final_message:
+                                                        final_message = fallback_json.get("message", "")
+                                                    logger.info(
+                                                        "Used fallback JSON extraction from accumulated_text",
+                                                        extra={
+                                                            "component": "supervisor",
+                                                            "request_id": request_id,
+                                                            "has_query": bool(final_query),
+                                                            "has_data": bool(final_data),
+                                                            "has_message": bool(final_message),
+                                                            "event": "fallback_extraction_used"
+                                                        }
+                                                    )
+
+                                            # If message is still empty, use accumulated_text as the message
+                                            if not final_message and accumulated_text:
+                                                # Use accumulated_text but truncate if too long (max 10KB for message)
+                                                MAX_MESSAGE_LENGTH = 10000
+                                                if len(accumulated_text) > MAX_MESSAGE_LENGTH:
+                                                    final_message = accumulated_text[:MAX_MESSAGE_LENGTH] + "... [truncated]"
+                                                else:
+                                                    final_message = accumulated_text
+
                                             # Create final response with industry-standard format
                                             result = {
                                                 "event_type": "final_response",
                                                 "source": "orchestrator",
                                                 "timestamp": int(time.time() * 1000),
                                                 "data": {
-                                                    "query": data_source.get("query") if data_source else None,
-                                                    "data": truncated_data,  # Use truncated data
+                                                    "query": final_query,
+                                                    "data": final_data,  # Use truncated data
                                                     "data_total_rows": data_total_rows,  # Include original count
                                                     "data_truncated": data_truncated,  # Include truncation flag
                                                     "visualization": visualization,  # May be truncated
-                                                    "insights": data_source.get("insights", {}) if data_source else None,
+                                                    "message": final_message,  # Include full message content
+                                                    "insights": data_source.get("insights", {}) if data_source else {},
                                                     "agent_metrics": agent_metrics_dict
                                                 },
                                                 "metadata": {
@@ -4720,7 +4767,8 @@ async def handler(payload: Dict[str, Any], context):
                                                     "data": {
                                                         "query": parsed_json.get("query") or extracted_query,
                                                         "data": parsed_json.get("data", []) or extracted_data,
-                                                        "visualization": parsed_json.get("visualization", {}) or extracted_viz
+                                                        "visualization": parsed_json.get("visualization", {}) or extracted_viz,
+                                                        "message": parsed_json.get("message", "") or response_text  # Include message content
                                                     },
                                                     "metadata": {
                                                         "request_id": request_id,
@@ -4749,7 +4797,8 @@ async def handler(payload: Dict[str, Any], context):
                                             "data": {
                                                 "query": extracted_query,
                                                 "data": extracted_data,
-                                                "visualization": extracted_viz
+                                                "visualization": extracted_viz,
+                                                "message": response_text or accumulated_text or ""  # Include message content
                                             },
                                             "metadata": {
                                                 "request_id": request_id,
