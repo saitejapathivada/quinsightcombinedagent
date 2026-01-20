@@ -100,6 +100,7 @@ Last Updated: 2025-11-26
 import json
 import logging
 import asyncio
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
@@ -109,6 +110,13 @@ try:
     from strands import Agent, tool
 except ImportError:
     raise ImportError("strands-agents is required. Install with: pip install strands-agents")
+
+# Configure logging first, before any logger usage
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 # Import Langfuse for observability
 try:
@@ -123,11 +131,119 @@ try:
 except ImportError:
     from .query_executor import process_query
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+
+# =============================================================================
+# Langfuse Helper Functions for Industry-Standard Error Tracking
+# =============================================================================
+
+def _update_span_with_error(span: Any, error: Exception, error_message: Optional[str] = None, **kwargs) -> None:
+    """
+    Industry standard: Update span with error status for easy filtering in Langfuse UI.
+    
+    Sets level="ERROR" and status_message for proper error tracking.
+    This enables filtering failed spans in Langfuse dashboard.
+    
+    Args:
+        span: Langfuse span object (can be None)
+        error: Exception object or error string
+        error_message: Optional human-readable error message
+        **kwargs: Additional fields to include in output/metadata
+    """
+    if not span:
+        return
+    
+    try:
+        error_str = str(error) if error else error_message or "Unknown error"
+        error_type = type(error).__name__ if isinstance(error, Exception) else "Error"
+        
+        # Industry standard: Use level="ERROR" and status_message
+        update_kwargs = {
+            "level": "ERROR",
+            "status_message": error_str[:500],  # Langfuse limit
+            "output": {
+                "error": error_str,
+                "error_type": error_type,
+                **kwargs
+            }
+        }
+        
+        # Update span with error status
+        if hasattr(span, 'update'):
+            span.update(**update_kwargs)
+        elif hasattr(span, 'update_trace'):
+            span.update_trace(**update_kwargs)
+            
+    except Exception as update_err:
+        logger.warning(
+            "Failed to update span with error",
+            extra={
+                "component": "queryexec",
+                "error": str(update_err),
+                "event": "span_error_update_failed"
+            },
+            exc_info=True
+        )
+
+
+def _flush_langfuse_with_timeout(timeout: float = 2.0) -> bool:
+    """
+    Industry standard: Flush Langfuse with timeout to prevent blocking.
+    
+    In serverless/container environments, flush operations can block indefinitely.
+    This function adds a timeout to prevent request timeouts.
+    
+    Args:
+        timeout: Maximum time to wait for flush (default 2 seconds)
+        
+    Returns:
+        True if flush succeeded, False if timeout or error
+    """
+    if not langfuse_client:
+        return False
+    
+    try:
+        # Use threading to implement timeout
+        flush_complete = threading.Event()
+        flush_error = [None]
+        
+        def _flush():
+            try:
+                langfuse_client.flush()
+                flush_complete.set()
+            except Exception as e:
+                flush_error[0] = e
+                flush_complete.set()
+        
+        flush_thread = threading.Thread(target=_flush, daemon=True)
+        flush_thread.start()
+        flush_thread.join(timeout=timeout)
+        
+        if flush_error[0]:
+            raise flush_error[0]
+        
+        if not flush_complete.is_set():
+            logger.warning(
+                "Langfuse flush timed out",
+                extra={
+                    "component": "queryexec",
+                    "timeout_seconds": timeout,
+                    "event": "langfuse_flush_timeout"
+                }
+            )
+            return False
+        
+        return True
+        
+    except Exception as flush_err:
+        logger.warning(
+            "Failed to flush Langfuse",
+            extra={
+                "component": "queryexec",
+                "error": str(flush_err),
+                "event": "langfuse_flush_failed"
+            }
+        )
+        return False
 
 
 @contextmanager
@@ -135,32 +251,79 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
     """
     Safely create a Langfuse child span so we can build a hierarchy even if
     Langfuse is disabled or throws errors.
+    
+    Industry standard: Records child span failures in parent span metadata for visibility.
     """
     if not parent_span:
         yield None
         return
 
+    child_span = None
     try:
         if hasattr(parent_span, "start_observation"):
-            span = parent_span.start_observation(
+            child_span = parent_span.start_observation(
                 name=name,
                 as_type=span_type,
                 **span_kwargs,
             )
         else:
-            span = parent_span.start_span(name=name, **span_kwargs)
+            child_span = parent_span.start_span(name=name, **span_kwargs)
     except Exception as err:
-        logger.warning("Failed to start child span %s: %s", name, err)
-        span = None
+        logger.warning(
+            "Failed to start child span",
+            extra={
+                "component": "queryexec",
+                "span_name": name,
+                "error": str(err),
+                "event": "child_span_creation_failed"
+            },
+            exc_info=True
+        )
+        
+        # Industry standard: Record child span failure in parent span metadata
+        if parent_span and hasattr(parent_span, 'update'):
+            try:
+                parent_metadata = getattr(parent_span, 'metadata', {}) or {}
+                if not isinstance(parent_metadata, dict):
+                    parent_metadata = {}
+                
+                child_failures = parent_metadata.get('child_span_failures', [])
+                child_failures.append({
+                    "span_name": name,
+                    "error": str(err),
+                    "error_type": type(err).__name__
+                })
+                parent_metadata['child_span_failures'] = child_failures
+                parent_span.update(metadata=parent_metadata)
+            except Exception as meta_err:
+                logger.debug(
+                    "Failed to record child span failure in parent",
+                    extra={
+                        "component": "queryexec",
+                        "error": str(meta_err),
+                        "event": "parent_metadata_update_failed"
+                    }
+                )
+        
+        child_span = None
 
     try:
-        yield span
+        yield child_span
     finally:
-        if span:
+        if child_span:
             try:
-                span.end()
+                child_span.end()
             except Exception as err:
-                logger.warning("Failed to end child span %s: %s", name, err)
+                logger.warning(
+                    "Failed to end child span",
+                    extra={
+                        "component": "queryexec",
+                        "span_name": name,
+                        "error": str(err),
+                        "event": "child_span_end_failed"
+                    },
+                    exc_info=True
+                )
 
 
 # Event loop handling: We use ThreadPoolExecutor for nested event loops instead of nest_asyncio
@@ -229,9 +392,23 @@ def _load_generation_prompts() -> tuple[str, str]:
         tool_file = Path(__file__).resolve()
         relative_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'system.md'
         system_prompt_paths.append(relative_path)
-        logger.debug("Trying relative path from tool.py: %s", relative_path)
+        logger.debug(
+            "Trying relative path from tool.py",
+            extra={
+                "component": "queryexec",
+                "relative_path": str(relative_path),
+                "event": "trying_relative_path"
+            }
+        )
     except Exception as e:
-        logger.debug("Could not resolve path from __file__: %s", str(e))
+        logger.debug(
+            "Could not resolve path from __file__",
+            extra={
+                "component": "queryexec",
+                "error": str(e),
+                "event": "path_resolution_failed"
+            }
+        )
     
     # Add paths relative to current working directory
     system_prompt_paths.extend([
@@ -247,11 +424,26 @@ def _load_generation_prompts() -> tuple[str, str]:
             if prompt_path.exists() and prompt_path.is_file():
                 with open(prompt_path, 'r', encoding='utf-8') as f:
                     system_prompt = f.read()
-                logger.info("Loaded generation system prompt from file: %s", prompt_path)
+                logger.info(
+                    "Loaded generation system prompt from file",
+                    extra={
+                        "component": "queryexec",
+                        "prompt_path": str(prompt_path),
+                        "event": "prompt_loaded"
+                    }
+                )
                 loaded = True
                 break
         except Exception as e:
-            logger.debug("Failed to load prompt from %s: %s", prompt_path, str(e))
+            logger.debug(
+                "Failed to load prompt from file",
+                extra={
+                    "component": "queryexec",
+                    "prompt_path": str(prompt_path),
+                    "error": str(e),
+                    "event": "prompt_load_failed"
+                }
+            )
             continue
     
     # If not loaded, use default prompt
@@ -276,7 +468,14 @@ def _load_generation_prompts() -> tuple[str, str]:
         relative_fewshots_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'fewshots.md'
         fewshots_paths.append(relative_fewshots_path)
     except Exception as e:
-        logger.debug("Could not resolve fewshots path from __file__: %s", str(e))
+        logger.debug(
+            "Could not resolve fewshots path from __file__",
+            extra={
+                "component": "queryexec",
+                "error": str(e),
+                "event": "fewshots_path_resolution_failed"
+            }
+        )
     
     # Add Docker and relative paths
     fewshots_paths.extend([
@@ -291,10 +490,25 @@ def _load_generation_prompts() -> tuple[str, str]:
             if fewshots_path.exists() and fewshots_path.is_file():
                 with open(fewshots_path, 'r', encoding='utf-8') as f:
                     fewshots_prompt = f.read()
-                logger.info("Loaded generation fewshots from file: %s", fewshots_path)
+                logger.info(
+                    "Loaded generation fewshots from file",
+                    extra={
+                        "component": "queryexec",
+                        "fewshots_path": str(fewshots_path),
+                        "event": "fewshots_loaded"
+                    }
+                )
                 break
         except Exception as e:
-            logger.debug("Failed to load fewshots from %s: %s", fewshots_path, str(e))
+            logger.debug(
+                "Failed to load fewshots from file",
+                extra={
+                    "component": "queryexec",
+                    "fewshots_path": str(fewshots_path),
+                    "error": str(e),
+                    "event": "fewshots_load_failed"
+                }
+            )
             continue
     
     if not fewshots_prompt:
@@ -346,9 +560,23 @@ def _load_validation_prompts() -> tuple[str, str]:
         tool_file = Path(__file__).resolve()
         relative_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'validation_system.md'
         system_prompt_paths.append(relative_path)
-        logger.debug("Trying relative path from tool.py: %s", relative_path)
+        logger.debug(
+            "Trying relative path from tool.py",
+            extra={
+                "component": "queryexec",
+                "relative_path": str(relative_path),
+                "event": "trying_relative_path"
+            }
+        )
     except Exception as e:
-        logger.debug("Could not resolve path from __file__: %s", str(e))
+        logger.debug(
+            "Could not resolve path from __file__",
+            extra={
+                "component": "queryexec",
+                "error": str(e),
+                "event": "path_resolution_failed"
+            }
+        )
     
     # Add paths relative to current working directory
     system_prompt_paths.extend([
@@ -364,11 +592,26 @@ def _load_validation_prompts() -> tuple[str, str]:
             if prompt_path.exists() and prompt_path.is_file():
                 with open(prompt_path, 'r', encoding='utf-8') as f:
                     system_prompt = f.read()
-                logger.info("Loaded validation system prompt from file: %s", prompt_path)
+                logger.info(
+                    "Loaded validation system prompt from file",
+                    extra={
+                        "component": "queryexec",
+                        "prompt_path": str(prompt_path),
+                        "event": "validation_prompt_loaded"
+                    }
+                )
                 loaded = True
                 break
         except Exception as e:
-            logger.debug("Failed to load prompt from %s: %s", prompt_path, str(e))
+            logger.debug(
+                "Failed to load prompt from file",
+                extra={
+                    "component": "queryexec",
+                    "prompt_path": str(prompt_path),
+                    "error": str(e),
+                    "event": "prompt_load_failed"
+                }
+            )
             continue
     
     # If not loaded, use default prompt
@@ -395,7 +638,14 @@ def _load_validation_prompts() -> tuple[str, str]:
         relative_fewshots_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'validation_fewshots.md'
         fewshots_paths.append(relative_fewshots_path)
     except Exception as e:
-        logger.debug("Could not resolve validation fewshots path from __file__: %s", str(e))
+        logger.debug(
+            "Could not resolve validation fewshots path from __file__",
+            extra={
+                "component": "queryexec",
+                "error": str(e),
+                "event": "validation_fewshots_path_resolution_failed"
+            }
+        )
     
     # Add Docker and relative paths
     fewshots_paths.extend([
@@ -410,10 +660,25 @@ def _load_validation_prompts() -> tuple[str, str]:
             if fewshots_path.exists() and fewshots_path.is_file():
                 with open(fewshots_path, 'r', encoding='utf-8') as f:
                     fewshots_prompt = f.read()
-                logger.info("Loaded validation fewshots from file: %s", fewshots_path)
+                logger.info(
+                    "Loaded validation fewshots from file",
+                    extra={
+                        "component": "queryexec",
+                        "fewshots_path": str(fewshots_path),
+                        "event": "validation_fewshots_loaded"
+                    }
+                )
                 break
         except Exception as e:
-            logger.debug("Failed to load fewshots from %s: %s", fewshots_path, str(e))
+            logger.debug(
+                "Failed to load fewshots from file",
+                extra={
+                    "component": "queryexec",
+                    "fewshots_path": str(fewshots_path),
+                    "error": str(e),
+                    "event": "fewshots_load_failed"
+                }
+            )
             continue
     
     if not fewshots_prompt:
@@ -471,9 +736,23 @@ def _create_queryexec_agent() -> Agent:
             try:
                 from shared.model_config import get_sql_generation_model
                 model_id = get_sql_generation_model()
-                logger.info(f"Using SQL generation model from config: {model_id}")
+                logger.info(
+                    "Using SQL generation model from config",
+                    extra={
+                        "component": "queryexec",
+                        "model_id": model_id,
+                        "event": "model_config_loaded"
+                    }
+                )
             except Exception as e:
-                logger.warning(f"Failed to load model config: {e}, using fallback")
+                logger.warning(
+                    "Failed to load model config, using fallback",
+                    extra={
+                        "component": "queryexec",
+                        "error": str(e),
+                        "event": "model_config_fallback"
+                    }
+                )
                 model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
             
             _queryexec_agent_singleton = Agent(
@@ -489,7 +768,16 @@ def _create_queryexec_agent() -> Agent:
             logger.info("Query Execution Agent initialized successfully (singleton)")
             
         except Exception as e:
-            logger.error("Failed to initialize Query Execution Agent: %s", str(e))
+            logger.error(
+                "Failed to initialize Query Execution Agent",
+                extra={
+                    "component": "queryexec",
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "event": "agent_initialization_failed"
+                },
+                exc_info=True
+            )
             raise
     
     return _queryexec_agent_singleton
@@ -599,13 +887,30 @@ def _convert_metadata_agent_grounding(metadata_grounding: Dict[str, Any]) -> Dic
             "constraints": constraints
         }
         
-        logger.info("Converted metadata agent grounding: tables=%d, columns=%d, filters=%d",
-                   len(allowed_tables), len(columns), len(semantic_context.get("filters", [])))
+        logger.info(
+            "Converted metadata agent grounding",
+            extra={
+                "component": "queryexec",
+                "tables_count": len(allowed_tables),
+                "columns_count": len(columns),
+                "filters_count": len(semantic_context.get("filters", [])),
+                "event": "grounding_converted"
+            }
+        )
         
         return converted
         
     except Exception as e:
-        logger.error(f"Error converting metadata agent grounding: {str(e)}", exc_info=True)
+        logger.error(
+            "Error converting metadata agent grounding",
+            extra={
+                "component": "queryexec",
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "grounding_conversion_failed"
+            },
+            exc_info=True
+        )
         # Return minimal structure on error
         return {
             "allowed_tables": [],
@@ -663,9 +968,15 @@ def _normalize_grounding_payload(
         # Remove None values
         normalized_execution = {k: v for k, v in normalized_execution.items() if v is not None}
         
-        logger.info("Normalized grounding payload: tables=%d, constraints=%d",
-                   len(normalized_metadata.get("allowed_tables", [])),
-                   len(normalized_execution))
+        logger.info(
+            "Normalized grounding payload",
+            extra={
+                "component": "queryexec",
+                "tables_count": len(normalized_metadata.get("allowed_tables", [])),
+                "constraints_count": len(normalized_execution),
+                "event": "grounding_normalized"
+            }
+        )
         
         return normalized_metadata, normalized_execution
     
@@ -848,8 +1159,14 @@ def query_exec_agent_tool(
     
     try:
         # Step 1: Validate inputs
-        logger.info("Query execution agent tool invoked: question_length=%d", 
-                   len(user_question) if user_question else 0)
+        logger.info(
+            "Query execution agent tool invoked",
+            extra={
+                "component": "queryexec",
+                "question_length": len(user_question) if user_question else 0,
+                "event": "queryexec_agent_invoked"
+            }
+        )
         
         # Validate inputs
         if not user_question:
@@ -866,13 +1183,27 @@ def query_exec_agent_tool(
                     parsed_grounding = json.loads(grounding)
                     logger.info("Parsed grounding payload from JSON string")
                 except json.JSONDecodeError as e:
-                    logger.warning(f"Failed to parse grounding as JSON: {e}, using as-is")
+                    logger.warning(
+                        "Failed to parse grounding as JSON, using as-is",
+                        extra={
+                            "component": "queryexec",
+                            "error": str(e),
+                            "event": "grounding_parse_failed"
+                        }
+                    )
                     parsed_grounding = grounding
             elif isinstance(grounding, dict):
                 # Already a dict - use as-is
                 parsed_grounding = grounding
             else:
-                logger.warning(f"Unexpected grounding type: {type(grounding)}, using as-is")
+                logger.warning(
+                    "Unexpected grounding type, using as-is",
+                    extra={
+                        "component": "queryexec",
+                        "grounding_type": str(type(grounding)),
+                        "event": "unexpected_grounding_type"
+                    }
+                )
                 parsed_grounding = grounding
         
         # Step 2: queryexec_normalize_payload - normalize grounding payload
@@ -915,7 +1246,15 @@ def query_exec_agent_tool(
                     }
                 )
         
-        logger.info("Invoking process_query with payload: question='%s'", user_question[:50])
+        logger.info(
+            "Invoking process_query with payload",
+            extra={
+                "component": "queryexec",
+                "question_preview": user_question[:50] if user_question else None,
+                "question_length": len(user_question) if user_question else 0,
+                "event": "process_query_invoked"
+            }
+        )
         
         # Step 3: queryexec_agent_executing - execute query
         with _child_span(
@@ -955,9 +1294,15 @@ def query_exec_agent_tool(
                 finally:
                     loop.close()
             
-            logger.info("Query processing complete: status=%s, rows=%d",
-                       response.get("result", {}).get("status", "UNKNOWN"),
-                       response.get("result", {}).get("rows_returned", 0))
+            logger.info(
+                "Query processing complete",
+                extra={
+                    "component": "queryexec",
+                    "status": response.get("result", {}).get("status", "UNKNOWN"),
+                    "rows_returned": response.get("result", {}).get("rows_returned", 0),
+                    "event": "query_processing_complete"
+                }
+            )
             
             # Step 4: queryexec_parse_response - parse and format response (within executing span)
             with _child_span(executing_span, "queryexec_parse_response", span_type="event") as parse_span:
@@ -995,7 +1340,16 @@ def query_exec_agent_tool(
         return result
         
     except ValueError as e:
-        logger.error("Validation error in query execution agent tool: %s", str(e))
+        logger.error(
+            "Validation error in query execution agent tool",
+            extra={
+                "component": "queryexec",
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "validation_error"
+            },
+            exc_info=True
+        )
         
         # Error will be recorded by supervisor's span
         

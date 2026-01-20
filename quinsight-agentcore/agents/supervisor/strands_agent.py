@@ -87,6 +87,7 @@ import boto3
 import os
 import logging
 import time
+import threading
 import asyncio
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
@@ -97,9 +98,7 @@ try:
     RETRY_UTILS_AVAILABLE = True
 except ImportError:
     RETRY_UTILS_AVAILABLE = False
-    logger = logging.getLogger(__name__)
-    logger.warning(
-        "Retry utilities not available, Lambda invocations will not have retry logic")
+    # Note: Logger will be initialized after logging.basicConfig() below
 
 # Ensure project root is on PYTHONPATH (Docker/runtime safety)
 for _p in ("/app", "/app/observability"):
@@ -164,7 +163,13 @@ root_logger.propagate = True
 try:
     from agents.viz import visualization_agent_tool
 except ImportError as e:
-    logging.warning(f"Failed to import visualization_agent_tool: {e}")
+    # Use temporary logger for import-time logging (before module logger is created)
+    _temp_logger = logging.getLogger(__name__)
+    _temp_logger.warning(
+        "Failed to import visualization_agent_tool",
+        extra={"component": "supervisor", "agent": "viz", "error": str(e)},
+        exc_info=True
+    )
     visualization_agent_tool = None
 
 # Query Execution Agent Tool: Generates SQL from grounding payloads, performs LLM-based
@@ -172,7 +177,12 @@ except ImportError as e:
 try:
     from agents.queryexec import query_exec_agent_tool
 except ImportError as e:
-    logging.warning(f"Failed to import query_exec_agent_tool: {e}")
+    _temp_logger = logging.getLogger(__name__)
+    _temp_logger.warning(
+        "Failed to import query_exec_agent_tool",
+        extra={"component": "supervisor", "agent": "queryexec", "error": str(e)},
+        exc_info=True
+    )
     query_exec_agent_tool = None
 
 # Metadata Agent Tool: Converts natural language questions to structured grounding payloads
@@ -181,7 +191,12 @@ except ImportError as e:
 try:
     from agents.metadata import metadata_agent_tool
 except ImportError as e:
-    logging.warning(f"Failed to import metadata_agent_tool: {e}")
+    _temp_logger = logging.getLogger(__name__)
+    _temp_logger.warning(
+        "Failed to import metadata_agent_tool",
+        extra={"component": "supervisor", "agent": "metadata", "error": str(e)},
+        exc_info=True
+    )
     metadata_agent_tool = None
 
 # Get logger for this module (after logging is configured)
@@ -196,19 +211,31 @@ for logger_name in logging.Logger.manager.loggerDict:
         child_logger.setLevel(logging.INFO)
         child_logger.propagate = True
 
+# Log warning about retry utilities if not available (now that logger is configured)
+if not RETRY_UTILS_AVAILABLE:
+    logger.warning(
+        "Retry utilities not available, Lambda invocations will not have retry logic",
+        extra={"component": "supervisor", "feature": "retry_utils"}
+    )
+
 # Log startup for deployment verification
-logger.info("Supervisor Agent initializing")
+logger.info("Supervisor Agent initializing", extra={"component": "supervisor", "event": "startup"})
 
 # Configure OTEL exporter for Langfuse and initialize client
-logger.info("=== Initializing Langfuse Client ===")
+logger.info("Initializing Langfuse Client", extra={"component": "supervisor", "event": "langfuse_init"})
 configure_otel_for_langfuse()
 langfuse_client = get_langfuse_client()
 
 if langfuse_client:
-    logger.info("✅ Langfuse client initialized - detailed tracing enabled")
+    logger.info(
+        "Langfuse client initialized - detailed tracing enabled",
+        extra={"component": "supervisor", "event": "langfuse_init", "status": "success"}
+    )
 else:
     logger.warning(
-        "⚠️  Langfuse client not available - observability will be disabled")
+        "Langfuse client not available - observability will be disabled",
+        extra={"component": "supervisor", "event": "langfuse_init", "status": "disabled"}
+    )
 
 # Initialize BedrockAgentCoreApp - required entry point for AgentCore Runtime
 # This app handles HTTP request/response conversion and async streaming support
@@ -216,6 +243,52 @@ app = BedrockAgentCoreApp()
 # Use the same CloudWatch-configured logger everywhere (including inside decorators/contextmanagers).
 # No stdout/print fallbacks.
 app.logger = logger
+
+# =============================================================================
+# Structured Logging Helper Functions
+# =============================================================================
+# Industry standard: Use structured logging with extra dict for CloudWatch Logs Insights queries
+# All logs should include correlation IDs (request_id, session_id, user_id) when available
+
+def _log_with_context(
+    level: str,
+    message: str,
+    request_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    **kwargs
+) -> None:
+    """
+    Helper function for structured logging with correlation IDs.
+    
+    Industry standard: Use extra dict for structured fields instead of f-strings.
+    This enables CloudWatch Logs Insights queries like:
+    fields @request_id, @session_id | filter @request_id = "req-123"
+    
+    Args:
+        level: Log level ("info", "warning", "error", "debug")
+        message: Log message (plain string, no f-strings)
+        request_id: Request correlation ID
+        session_id: Session correlation ID
+        user_id: User correlation ID
+        **kwargs: Additional structured fields to include in extra dict
+    """
+    extra = {
+        "component": "supervisor",
+        **kwargs
+    }
+    
+    # Add correlation IDs if provided
+    if request_id:
+        extra["request_id"] = request_id
+    if session_id:
+        extra["session_id"] = session_id
+    if user_id:
+        extra["user_id"] = user_id
+    
+    # Call appropriate logger method
+    log_method = getattr(logger, level.lower(), logger.info)
+    log_method(message, extra=extra)
 
 # Environment variables loaded from CDK stack configuration
 # FAQ_LAMBDA_ARN: ARN of the FAQ Lambda function for pre-configured query execution
@@ -481,10 +554,126 @@ def _invoke_metadata_agent_with_retry(question: str, instructions_type: str, par
         )
 
 
+# =============================================================================
+# Langfuse Helper Functions for Industry-Standard Error Tracking
+# =============================================================================
+
+def _update_span_with_error(span: Any, error: Exception, error_message: Optional[str] = None, **kwargs) -> None:
+    """
+    Industry standard: Update span with error status for easy filtering in Langfuse UI.
+    
+    Sets level="ERROR" and status_message for proper error tracking.
+    This enables filtering failed spans in Langfuse dashboard.
+    
+    Args:
+        span: Langfuse span object (can be None)
+        error: Exception object or error string
+        error_message: Optional human-readable error message
+        **kwargs: Additional fields to include in output/metadata
+    """
+    if not span:
+        return
+    
+    try:
+        error_str = str(error) if error else error_message or "Unknown error"
+        error_type = type(error).__name__ if isinstance(error, Exception) else "Error"
+        
+        # Industry standard: Use level="ERROR" and status_message
+        update_kwargs = {
+            "level": "ERROR",
+            "status_message": error_str[:500],  # Langfuse limit
+            "output": {
+                "error": error_str,
+                "error_type": error_type,
+                **kwargs
+            }
+        }
+        
+        # Update span with error status
+        if hasattr(span, 'update'):
+            span.update(**update_kwargs)
+        elif hasattr(span, 'update_trace'):
+            span.update_trace(**update_kwargs)
+            
+    except Exception as update_err:
+        app.logger.warning(
+            "Failed to update span with error",
+            extra={
+                "component": "supervisor",
+                "error": str(update_err),
+                "event": "span_error_update_failed"
+            },
+            exc_info=True
+        )
+
+
+def _flush_langfuse_with_timeout(timeout: float = 2.0) -> bool:
+    """
+    Industry standard: Flush Langfuse with timeout to prevent blocking.
+    
+    In serverless/container environments, flush operations can block indefinitely.
+    This function adds a timeout to prevent request timeouts.
+    
+    Args:
+        timeout: Maximum time to wait for flush (default 2 seconds)
+        
+    Returns:
+        True if flush succeeded, False if timeout or error
+    """
+    if not langfuse_client:
+        return False
+    
+    try:
+        # Use threading to implement timeout
+        flush_complete = threading.Event()
+        flush_error = [None]
+        
+        def _flush():
+            try:
+                langfuse_client.flush()
+                flush_complete.set()
+            except Exception as e:
+                flush_error[0] = e
+                flush_complete.set()
+        
+        flush_thread = threading.Thread(target=_flush, daemon=True)
+        flush_thread.start()
+        flush_thread.join(timeout=timeout)
+        
+        if flush_error[0]:
+            raise flush_error[0]
+        
+        if not flush_complete.is_set():
+            app.logger.warning(
+                "Langfuse flush timed out",
+                extra={
+                    "component": "supervisor",
+                    "timeout_seconds": timeout,
+                    "event": "langfuse_flush_timeout"
+                }
+            )
+            return False
+        
+        return True
+        
+    except Exception as flush_err:
+        app.logger.warning(
+            "Failed to flush Langfuse",
+            extra={
+                "component": "supervisor",
+                "error": str(flush_err),
+                "event": "langfuse_flush_failed"
+            }
+        )
+        return False
+
+
 @contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
     """
     Safely create a Langfuse child span using the Langfuse SDK v3 span-based API.
+    
+    Industry standard: Records child span failures in parent span metadata for visibility.
 
     Uses parent.start_span() for proper nesting.
     """
@@ -493,6 +682,7 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
         return
 
     child_span = None
+    span_creation_failed = False
     try:
         # Extract kwargs
         input_data = span_kwargs.get('input', {})
@@ -515,15 +705,54 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
             child_span.langfuse_client = parent_span.langfuse_client
 
         app.logger.info(
-            "Created child span: %s parent_id=%s",
-            name,
-            getattr(parent_span, "id", "unknown"),
+            "Created child span",
+            extra={
+                "component": "supervisor",
+                "span_name": name,
+                "parent_span_id": getattr(parent_span, "id", "unknown"),
+                "event": "child_span_created"
+            }
         )
         yield child_span
 
     except Exception as err:
+        span_creation_failed = True
         app.logger.warning(
-            "Failed to create child span %s: %s", name, err, exc_info=True)
+            "Failed to create child span",
+            extra={
+                "component": "supervisor",
+                "span_name": name,
+                "error": str(err),
+                "event": "child_span_creation_failed"
+            },
+            exc_info=True
+        )
+        
+        # Industry standard: Record child span failure in parent span metadata
+        if parent_span and hasattr(parent_span, 'update'):
+            try:
+                parent_metadata = getattr(parent_span, 'metadata', {}) or {}
+                if not isinstance(parent_metadata, dict):
+                    parent_metadata = {}
+                
+                child_failures = parent_metadata.get('child_span_failures', [])
+                child_failures.append({
+                    "span_name": name,
+                    "error": str(err),
+                    "error_type": type(err).__name__
+                })
+                parent_metadata['child_span_failures'] = child_failures
+                parent_span.update(metadata=parent_metadata)
+            except Exception as meta_err:
+                app.logger.debug(
+                    "Failed to record child span failure in parent",
+                    extra={
+                        "component": "supervisor",
+                        "error": str(meta_err),
+                        "event": "parent_metadata_update_failed"
+                    }
+                )
+        
         yield None
     finally:
         # End the child span
@@ -532,7 +761,15 @@ def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwarg
                 child_span.end()
             except Exception as end_err:
                 app.logger.warning(
-                    "Failed to end child span %s: %s", name, end_err, exc_info=True)
+                    "Failed to end child span",
+                    extra={
+                        "component": "supervisor",
+                        "span_name": name,
+                        "error": str(end_err),
+                        "event": "child_span_end_failed"
+                    },
+                    exc_info=True
+                )
 
 
 def _extract_agent_metrics_from_response(response_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -904,7 +1141,14 @@ def _extract_json_from_text(text: str) -> Optional[Dict[str, Any]]:
             try:
                 parsed = json.loads(json_str)
                 if isinstance(parsed, dict) and ("query" in parsed or "visualization" in parsed or "data" in parsed):
-                    logger.debug("Extracted JSON using bracket-matching from position %d", start_pos)
+                    logger.debug(
+                        "Extracted JSON using bracket-matching",
+                        extra={
+                            "component": "supervisor",
+                            "start_position": start_pos,
+                            "event": "json_extraction"
+                        }
+                    )
                     return parsed
             except json.JSONDecodeError:
                 continue
@@ -1536,7 +1780,16 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
             lambda_duration = time.time() - lambda_start
         except CircuitBreakerError as e:
             lambda_duration = time.time() - lambda_start
-            logger.error("FAQ Lambda circuit breaker is open: %s", str(e))
+            logger.error(
+                "FAQ Lambda circuit breaker is open",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id if 'request_id' in locals() else None,
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "event": "circuit_breaker_open"
+                }
+            )
             return {
                 "error": f"FAQ service is temporarily unavailable. Please try again later."
             }
@@ -1585,7 +1838,15 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
         # Check for application-level errors in Lambda response
         # Lambda may return 200 status but include error in response body
         if 'error' in body:
-            logger.error(f"FAQ Lambda returned error: {body['error']}")
+            logger.error(
+                "FAQ Lambda returned error",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id if 'request_id' in locals() else None,
+                    "error": body.get('error', 'Unknown error'),
+                    "event": "faq_lambda_error"
+                }
+            )
             return {"error": body['error']}
 
         # Extract SQL query and results from Lambda response
@@ -1624,12 +1885,25 @@ _prompt_path = Path(__file__).parent.parent.parent / \
     'prompts' / 'supervisor' / 'system.md'
 _system_prompt = ""
 if _prompt_path.exists():
-    logger.info(f"Loading system prompt from: {_prompt_path}")
+    logger.info(
+        "Loading system prompt from file",
+        extra={
+            "component": "supervisor",
+            "prompt_path": str(_prompt_path),
+            "event": "prompt_load"
+        }
+    )
     with open(_prompt_path, 'r') as f:
         _system_prompt = f.read()
 else:
     logger.warning(
-        f"System prompt file not found at: {_prompt_path}, using default prompt")
+        "System prompt file not found, using default prompt",
+        extra={
+            "component": "supervisor",
+            "prompt_path": str(_prompt_path),
+            "event": "prompt_not_found"
+        }
+    )
     _system_prompt = """You are the Supervisor Agent for Quinstreet data analytics platform.
 
 Available Tools:
@@ -1696,25 +1970,62 @@ else:
 try:
     from shared.model_config import get_supervisor_model
     model_id = get_supervisor_model()
-    logger.info(f"Loaded Supervisor model from config: {model_id}")
+    logger.info(
+        "Loaded Supervisor model from config",
+        extra={
+            "component": "supervisor",
+            "model_id": model_id,
+            "event": "model_config_loaded"
+        }
+    )
 except Exception as e:
-    logger.warning(f"Failed to load model config: {e}, using fallback")
+    logger.warning(
+        "Failed to load model config, using fallback",
+        extra={
+            "component": "supervisor",
+            "error": str(e),
+            "event": "model_config_fallback"
+        },
+        exc_info=True
+    )
     model_id = os.getenv("BEDROCK_MODEL_ID",
                          "anthropic.claude-3-5-sonnet-20241022-v2:0")
 
 # Log model ID prominently for deployment verification and debugging
 # This helps verify the correct model is being used in production
 logger.info("=" * 80)
-logger.info(f"SUPERVISOR AGENT STARTING - Bedrock Model: {model_id}")
+logger.info(
+    "SUPERVISOR AGENT STARTING",
+    extra={
+        "component": "supervisor",
+        "model_id": model_id,
+        "event": "agent_startup"
+    }
+)
 logger.info("=" * 80)
-if os.getenv("IMAGE_VERSION"):
-    logger.info(f"Docker Image Version: {os.getenv('IMAGE_VERSION')}")
+image_version = os.getenv("IMAGE_VERSION")
+if image_version:
+    logger.info(
+        "Docker Image Version",
+        extra={
+            "component": "supervisor",
+            "image_version": image_version,
+            "event": "image_version"
+        }
+    )
 logger.info("=" * 80)
 
 # Initialize BedrockModel with configured model ID
 # BedrockModel is the Strands SDK wrapper for AWS Bedrock model invocation
 model = BedrockModel(model_id=model_id)
-logger.info(f"BedrockModel initialized successfully with model_id: {model_id}")
+logger.info(
+    "BedrockModel initialized successfully",
+    extra={
+        "component": "supervisor",
+        "model_id": model_id,
+        "event": "bedrock_model_initialized"
+    }
+)
 
 # Session-Based Conversation Manager Cache
 # Maintains conversation history per session while creating new agents per request.
@@ -1772,17 +2083,40 @@ def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
                 'messages': []
             }
         except Exception as e:
-            logger.warning(f"Failed to initialize SummarizingConversationManager: {e}")
+            logger.warning(
+                "Failed to initialize SummarizingConversationManager",
+                extra={
+                    "component": "supervisor",
+                    "error": str(e),
+                    "event": "conversation_manager_init_failed"
+                },
+                exc_info=True
+            )
             return {'conversation_manager': None, 'messages': []}
 
     # Check if we already have state for this session
     if session_id in _session_state:
         msg_count = len(_session_state[session_id].get('messages', []))
-        logger.info(f"Reusing session state for session: {session_id[:20]}... (messages: {msg_count})")
+        logger.info(
+            "Reusing session state",
+            extra={
+                "component": "supervisor",
+                "session_id": session_id[:20] if session_id else None,
+                "message_count": msg_count,
+                "event": "session_reuse"
+            }
+        )
         return _session_state[session_id]
 
     # Create new state for this session
-    logger.info(f"Creating new session state for session: {session_id[:20]}...")
+    logger.info(
+        "Creating new session state",
+        extra={
+            "component": "supervisor",
+            "session_id": session_id[:20] if session_id else None,
+            "event": "session_create"
+        }
+    )
     try:
         conversation_manager = SummarizingConversationManager(
             summary_ratio=0.3,                 # Summarize ~30% of older messages
@@ -1790,7 +2124,15 @@ def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
         )
     except Exception as e:
         logger.warning(
-            f"Failed to initialize SummarizingConversationManager: {e}. Falling back to default.")
+            "Failed to initialize SummarizingConversationManager, falling back to default",
+            extra={
+                "component": "supervisor",
+                "session_id": session_id[:20] if session_id else None,
+                "error": str(e),
+                "event": "conversation_manager_init_failed"
+            },
+            exc_info=True
+        )
         conversation_manager = None
 
     state = {
@@ -1803,7 +2145,16 @@ def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
         # Remove first (oldest) item
         oldest_session = next(iter(_session_state))
         del _session_state[oldest_session]
-        logger.info(f"Session cache full, removed oldest session: {oldest_session[:20]}...")
+        logger.info(
+            "Session cache full, removed oldest session",
+            extra={
+                "component": "supervisor",
+                "oldest_session_id": oldest_session[:20] if oldest_session else None,
+                "cache_size": len(_session_state),
+                "max_cache_size": _MAX_SESSION_CACHE_SIZE,
+                "event": "session_cache_cleanup"
+            }
+        )
 
     # Cache the new state
     _session_state[session_id] = state
@@ -1825,7 +2176,15 @@ def _save_session_messages(session_id: Optional[str], messages: List[Any]):
         return
 
     _session_state[session_id]['messages'] = list(messages)  # Make a copy
-    logger.info(f"Saved {len(messages)} messages to session: {session_id[:20]}...")
+    logger.info(
+        "Saved messages to session",
+        extra={
+            "component": "supervisor",
+            "session_id": session_id[:20] if session_id else None,
+            "message_count": len(messages),
+            "event": "session_messages_saved"
+        }
+    )
 
 
 def _create_supervisor_agent(session_id: Optional[str] = None) -> Tuple[Any, Optional[str]]:
@@ -1862,12 +2221,29 @@ def _create_supervisor_agent(session_id: Optional[str] = None) -> Tuple[Any, Opt
     )
 
     if previous_messages:
-        logger.info(f"Initialized agent with {len(previous_messages)} previous messages from session")
+        logger.info(
+            "Initialized agent with previous messages from session",
+            extra={
+                "component": "supervisor",
+                "session_id": session_id[:20] if session_id else None,
+                "previous_message_count": len(previous_messages),
+                "event": "agent_initialized_with_history"
+            }
+        )
 
     return agent, session_id
 
 
-logger.info(f"Supervisor Agent factory initialized (per-request pattern) with tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]}")
+tool_names = [t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]
+logger.info(
+    "Supervisor Agent factory initialized (per-request pattern)",
+    extra={
+        "component": "supervisor",
+        "tool_count": len(_tools),
+        "tools": tool_names,
+        "event": "agent_factory_initialized"
+    }
+)
 
 
 @contextmanager
@@ -1895,7 +2271,14 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
     if not langfuse_client or not trace_id:
         # No client or trace_id - proceed without tracing
         if not langfuse_client:
-            app.logger.warning("Langfuse client not available for: %s", name)
+            app.logger.warning(
+                "Langfuse client not available",
+                extra={
+                    "component": "supervisor",
+                    "span_name": name,
+                    "event": "langfuse_client_unavailable"
+                }
+            )
         yield None
         return
 
@@ -1908,11 +2291,15 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         parent_obs_id_lower = parent_obs_id.lower() if parent_obs_id else None
 
         app.logger.info(
-            "Starting Langfuse span: %s trace_id=%s session_id=%s user_id=%s",
-            name,
-            trace_id_lower,
-            session_id,
-            user_id,
+            "Starting Langfuse span",
+            extra={
+                "component": "supervisor",
+                "span_name": name,
+                "trace_id": trace_id_lower[:30] if trace_id_lower else None,
+                "session_id": session_id[:30] if session_id else None,
+                "user_id": user_id[:30] if user_id else None,
+                "event": "langfuse_span_start"
+            }
         )
 
         # Create trace context as dict (per official Langfuse documentation)
@@ -1935,8 +2322,16 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
 
         # Enter the context manager to get the actual span object
         span = observation_cm.__enter__()
-        app.logger.info("Langfuse span started: %s span_id=%s trace_id=%s",
-                        name, getattr(span, "id", "unknown"), trace_id_lower)
+        app.logger.info(
+            "Langfuse span started",
+            extra={
+                "component": "supervisor",
+                "span_name": name,
+                "span_id": getattr(span, "id", "unknown"),
+                "trace_id": trace_id_lower[:30] if trace_id_lower else None,
+                "event": "langfuse_span_started"
+            }
+        )
 
         # Import propagate_attributes for user tracking
         # Reference: https://langfuse.com/docs/observability/features/users
@@ -1945,7 +2340,12 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         except ImportError:
             propagate_attributes = None
             app.logger.warning(
-                "propagate_attributes not available, user_id will not be propagated to child observations")
+                "propagate_attributes not available, user_id will not be propagated to child observations",
+                extra={
+                    "component": "supervisor",
+                    "event": "propagate_attributes_unavailable"
+                }
+            )
 
         # Update trace with session_id, user_id, and input if provided
         # Setting both user_id and session_id together groups sessions by user in Langfuse
@@ -1958,18 +2358,26 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             if session_id:
                 trace_updates["session_id"] = session_id
                 app.logger.debug(
-                    "Updating Langfuse trace with session_id (trace_id=%s, session_id=%s)",
-                    trace_id_lower[:30],
-                    str(session_id)[:30],
+                    "Updating Langfuse trace with session_id",
+                    extra={
+                        "component": "supervisor",
+                        "trace_id": trace_id_lower[:30] if trace_id_lower else None,
+                        "session_id": str(session_id)[:30] if session_id else None,
+                        "event": "trace_session_id_update"
+                    }
                 )
 
             if user_id:
                 # Langfuse requires string, max 200 chars
                 trace_updates["user_id"] = str(user_id)
                 app.logger.debug(
-                    "Updating Langfuse trace with user_id (trace_id=%s, user_id=%s)",
-                    trace_id_lower[:30],
-                    str(user_id)[:30],
+                    "Updating Langfuse trace with user_id",
+                    extra={
+                        "component": "supervisor",
+                        "trace_id": trace_id_lower[:30] if trace_id_lower else None,
+                        "user_id": str(user_id)[:30] if user_id else None,
+                        "event": "trace_user_id_update"
+                    }
                 )
 
             if trace_input:
@@ -1981,13 +2389,33 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
             if trace_updates:
                 span.update_trace(**trace_updates)
                 app.logger.debug(
-                    "Successfully updated Langfuse trace with: %s", list(trace_updates.keys()))
+                    "Successfully updated Langfuse trace",
+                    extra={
+                        "component": "supervisor",
+                        "trace_updates": list(trace_updates.keys()),
+                        "event": "trace_update_success"
+                    }
+                )
             else:
-                app.logger.debug("No trace updates to apply")
+                app.logger.debug(
+                    "No trace updates to apply",
+                    extra={
+                        "component": "supervisor",
+                        "event": "trace_no_updates"
+                    }
+                )
 
         except Exception as update_err:
             app.logger.warning(
-                "Failed to update Langfuse trace: %s", update_err, exc_info=True)
+                "Failed to update Langfuse trace",
+                extra={
+                    "component": "supervisor",
+                    "error": str(update_err),
+                    "error_type": type(update_err).__name__,
+                    "event": "trace_update_failed"
+                },
+                exc_info=True
+            )
 
         # Add helper attributes to span for child operations
         span.trace_id = trace_id_lower
@@ -2001,11 +2429,27 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
                 yield span
         else:
             yield span
-        app.logger.info("Langfuse span yielded: %s", name)
+        app.logger.info(
+            "Langfuse span yielded",
+            extra={
+                "component": "supervisor",
+                "span_name": name,
+                "event": "langfuse_span_yielded"
+            }
+        )
 
     except Exception as e:
-        app.logger.error("Failed to create Langfuse span: %s",
-                         e, exc_info=True)
+        app.logger.error(
+            "Failed to create Langfuse span",
+            extra={
+                "component": "supervisor",
+                "span_name": name,
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "langfuse_span_creation_failed"
+            },
+            exc_info=True
+        )
         yield None
     finally:
         # Exit the context manager (which handles ending the span) and flush
@@ -2013,17 +2457,44 @@ def _langfuse_observation_context(trace_id: Optional[str], parent_obs_id: Option
         if observation_cm:
             try:
                 observation_cm.__exit__(None, None, None)
-                app.logger.info("Langfuse span ended: %s", name)
-                langfuse_client.flush()
-                app.logger.info("Langfuse flushed: %s", name)
+                app.logger.info(
+                    "Langfuse span ended",
+                    extra={
+                        "component": "supervisor",
+                        "span_name": name,
+                        "event": "langfuse_span_ended"
+                    }
+                )
+                # Industry standard: Use timeout for flush to prevent blocking
+                flush_success = _flush_langfuse_with_timeout(timeout=2.0)
+                if flush_success:
+                    app.logger.info(
+                        "Langfuse flushed",
+                        extra={
+                            "component": "supervisor",
+                            "span_name": name,
+                            "event": "langfuse_flushed"
+                        }
+                    )
             except Exception as e:
                 app.logger.error(
-                    "Failed to exit/flush Langfuse span: %s", e, exc_info=True)
+                    "Failed to exit/flush Langfuse span",
+                    extra={
+                        "component": "supervisor",
+                        "span_name": name,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                        "event": "langfuse_span_exit_failed"
+                    },
+                    exc_info=True
+                )
 
 
-def _update_trace_output(obs: Any, result: Dict[str, Any], request_id: str) -> None:
+def _update_trace_output(obs: Any, result: Dict[str, Any], request_id: str, is_error: bool = False) -> None:
     """
     Update Langfuse trace with the final output payload.
+    
+    Industry standard: Includes error status codes and retry logic.
 
     Uses the actual result dictionary that gets yielded to the client,
     ensuring the trace output matches exactly what was returned.
@@ -2034,16 +2505,58 @@ def _update_trace_output(obs: Any, result: Dict[str, Any], request_id: str) -> N
         obs: Langfuse observation/span object (can be None)
         result: Final result dictionary to set as trace output
         request_id: Request ID for logging
+        is_error: Whether this is an error result (sets level="ERROR")
     """
     if not obs:
         return
 
-    try:
-        # Use the actual result payload as trace output
-        obs.update_trace(output=result)
-        logger.debug(f"✅ Langfuse trace updated with output: id={request_id}")
-    except Exception as output_err:
-        logger.warning(f"⚠️  Failed to update trace output: {output_err}")
+    # Industry standard: Retry logic for trace updates (network resilience)
+    max_retries = 3
+    retry_delay = 0.1
+    
+    for attempt in range(max_retries):
+        try:
+            # Build update dict with error status if needed
+            update_kwargs = {"output": result}
+            
+            if is_error:
+                error_msg = result.get("error", "Unknown error")
+                update_kwargs["level"] = "ERROR"
+                update_kwargs["status_message"] = str(error_msg)[:500]  # Langfuse limit
+            
+            # Use the actual result payload as trace output
+            obs.update_trace(**update_kwargs)
+            logger.debug(
+                "Langfuse trace updated with output",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id,
+                    "is_error": is_error,
+                    "attempt": attempt + 1,
+                    "event": "trace_output_updated"
+                }
+            )
+            return  # Success
+            
+        except Exception as output_err:
+            if attempt < max_retries - 1:
+                # Retry with exponential backoff
+                import time
+                time.sleep(retry_delay * (2 ** attempt))
+                continue
+            else:
+                # Final attempt failed
+                logger.warning(
+                    "Failed to update trace output after retries",
+                    extra={
+                        "component": "supervisor",
+                        "request_id": request_id,
+                        "error": str(output_err),
+                        "error_type": type(output_err).__name__,
+                        "attempts": max_retries,
+                        "event": "trace_output_update_failed"
+                    }
+                )
 
 
 @app.entrypoint
@@ -2123,18 +2636,17 @@ async def handler(payload: Dict[str, Any], context):
     stream = None
 
     try:
-        logger.info(f"Request received: id={request_id}")
+        _log_with_context("info", "Request received", request_id=request_id, event="request_start")
 
         # Handle string payload (JSON string format)
         if isinstance(payload, str):
-            logger.debug(f"Parsing string payload: id={request_id}")
+            _log_with_context("debug", "Parsing string payload", request_id=request_id, event="payload_parse")
             payload = json.loads(payload)
 
         # Handle AWS SDK format: {"input": {...}} or direct format: {...}
         # AWS SDK may wrap the actual payload in an "input" field
         if isinstance(payload, dict) and "input" in payload:
-            logger.debug(
-                f"Extracting payload from SDK wrapper: id={request_id}")
+            _log_with_context("debug", "Extracting payload from SDK wrapper", request_id=request_id, event="payload_extract")
             payload = payload["input"]
 
         # Extract request parameters for routing decision
@@ -2173,13 +2685,21 @@ async def handler(payload: Dict[str, Any], context):
         if not trace_id:
             import uuid
             trace_id = uuid.uuid4().hex  # 32-char hex, no dashes
-            logger.warning(
-                "Trace header missing; auto-generated trace_id for Langfuse correlation: %s",
-                trace_id,
+            _log_with_context(
+                "warning",
+                "Trace header missing; auto-generated trace_id for Langfuse correlation",
+                request_id=request_id,
+                trace_id=trace_id,
+                event="trace_id_generated"
             )
         else:
-            logger.info(
-                f"✅ [DEBUG] Found trace_id from header: {trace_id[:30]}...")
+            _log_with_context(
+                "info",
+                "Found trace_id from header",
+                request_id=request_id,
+                trace_id=trace_id[:30] if trace_id else None,
+                event="trace_id_found"
+            )
 
         # Session ID: Check standard Bedrock AgentCore header first (for session consistency), then custom header
         # Standard header: X-Amzn-Bedrock-AgentCore-Runtime-Session-Id (used by Bedrock AgentCore for session management)
@@ -2192,11 +2712,21 @@ async def handler(payload: Dict[str, Any], context):
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-session-id")
         )
         if session_id:
-            logger.info(
-                f"✅ [DEBUG] Found session_id from header: {session_id[:30]}... (length: {len(session_id)})")
+            _log_with_context(
+                "info",
+                "Found session_id from header",
+                request_id=request_id,
+                session_id=session_id,
+                session_id_length=len(session_id),
+                event="session_id_found"
+            )
         else:
-            logger.warning(
-                "⚠️  [DEBUG] Session header not found, session_id will be None (each invocation will be a new session)")
+            _log_with_context(
+                "warning",
+                "Session header not found, session_id will be None (each invocation will be a new session)",
+                request_id=request_id,
+                event="session_id_missing"
+            )
 
         parent_obs_id = payload.get('parent_obs_id')
 
@@ -2215,13 +2745,43 @@ async def handler(payload: Dict[str, Any], context):
             token_oid, token_email, token_groups = _validate_jwt_and_extract_identity(
                 auth_header)
         except Exception as auth_err:
-            logger.error("JWT validation failed: %s",
-                         str(auth_err), exc_info=True)
+            error_msg = f"Unauthorized: {str(auth_err)}"
+            logger.error(
+                "JWT validation failed",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id,
+                    "error": str(auth_err),
+                    "error_type": type(auth_err).__name__,
+                    "event": "auth_failed"
+                },
+                exc_info=True
+            )
+            # Industry standard: Create error trace even for early failures
+            if langfuse_client and trace_id:
+                try:
+                    error_trace_id = trace_id.lower() if trace_id else None
+                    if error_trace_id:
+                        error_cm = langfuse_client.start_as_current_observation(
+                            as_type="span",
+                            name="Supervisor Agent - Auth Failed",
+                            trace_context={"trace_id": error_trace_id},
+                            session_id=session_id,
+                            level="ERROR",
+                            status_message=error_msg[:500],
+                            input={"request_id": request_id, "error_type": "auth_failed"},
+                            output={"error": error_msg},
+                            metadata={"error_type": type(auth_err).__name__, "agent": "supervisor"}
+                        )
+                        error_obs = error_cm.__enter__()
+                        error_cm.__exit__(None, None, None)
+                except Exception:
+                    pass  # Don't fail on trace creation error  # Don't fail on trace creation error
             yield {
                 "event_type": "final_response",
                 "query": None,
                 "data": [],
-                "error": f"Unauthorized: {str(auth_err)}",
+                "error": error_msg,
             }
             return
 
@@ -2230,21 +2790,63 @@ async def handler(payload: Dict[str, Any], context):
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-userid")
         )
         if not custom_userid:
+            error_msg = "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid header is required"
+            # Industry standard: Create error trace for early failures
+            if langfuse_client and trace_id:
+                try:
+                    error_trace_id = trace_id.lower() if trace_id else None
+                    if error_trace_id:
+                        error_cm = langfuse_client.start_as_current_observation(
+                            as_type="span",
+                            name="Supervisor Agent - Validation Failed",
+                            trace_context={"trace_id": error_trace_id},
+                            session_id=session_id,
+                            level="ERROR",
+                            status_message=error_msg[:500],
+                            input={"request_id": request_id, "error_type": "missing_userid_header"},
+                            output={"error": error_msg},
+                            metadata={"agent": "supervisor"}
+                        )
+                        error_obs = error_cm.__enter__()
+                        error_cm.__exit__(None, None, None)
+                except Exception:
+                    pass  # Don't fail on trace creation error
             yield {
                 "event_type": "final_response",
                 "query": None,
                 "data": [],
-                "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid header is required",
+                "error": error_msg,
             }
             return
 
         # Validate header against oid (security check - frontend sends oid in header)
         if str(custom_userid) != token_oid:
+            error_msg = "Unauthorized: Custom-Userid does not match JWT user"
+            # Industry standard: Create error trace for early failures
+            if langfuse_client and trace_id:
+                try:
+                    error_trace_id = trace_id.lower() if trace_id else None
+                    if error_trace_id:
+                        error_cm = langfuse_client.start_as_current_observation(
+                            as_type="span",
+                            name="Supervisor Agent - Auth Failed",
+                            trace_context={"trace_id": error_trace_id},
+                            session_id=session_id,
+                            level="ERROR",
+                            status_message=error_msg[:500],
+                            input={"request_id": request_id, "error_type": "userid_mismatch"},
+                            output={"error": error_msg},
+                            metadata={"agent": "supervisor"}
+                        )
+                        error_obs = error_cm.__enter__()
+                        error_cm.__exit__(None, None, None)
+                except Exception:
+                    pass  # Don't fail on trace creation error
             yield {
                 "event_type": "final_response",
                 "query": None,
                 "data": [],
-                "error": "Unauthorized: Custom-Userid does not match JWT user",
+                "error": error_msg,
             }
             return
 
@@ -2254,11 +2856,32 @@ async def handler(payload: Dict[str, Any], context):
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-role")
         )
         if not custom_role:
+            error_msg = "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role header is required"
+            # Industry standard: Create error trace for early failures
+            if langfuse_client and trace_id:
+                try:
+                    error_trace_id = trace_id.lower() if trace_id else None
+                    if error_trace_id:
+                        error_cm = langfuse_client.start_as_current_observation(
+                            as_type="span",
+                            name="Supervisor Agent - Validation Failed",
+                            trace_context={"trace_id": error_trace_id},
+                            session_id=session_id,
+                            level="ERROR",
+                            status_message=error_msg[:500],
+                            input={"request_id": request_id, "error_type": "missing_role_header"},
+                            output={"error": error_msg},
+                            metadata={"agent": "supervisor"}
+                        )
+                        error_obs = error_cm.__enter__()
+                        error_cm.__exit__(None, None, None)
+                except Exception:
+                    pass  # Don't fail on trace creation error
             yield {
                 "event_type": "final_response",
                 "query": None,
                 "data": [],
-                "error": "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role header is required",
+                "error": error_msg,
             }
             return
         active_role = str(custom_role)
@@ -2270,11 +2893,33 @@ async def handler(payload: Dict[str, Any], context):
 
         has_access, reason = _validate_role_access(user_groups, active_role)
         if not has_access:
+            error_msg = f"Access Denied: {reason}"
+            # Industry standard: Create error trace for early failures
+            if langfuse_client and trace_id:
+                try:
+                    error_trace_id = trace_id.lower() if trace_id else None
+                    if error_trace_id:
+                        error_cm = langfuse_client.start_as_current_observation(
+                            as_type="span",
+                            name="Supervisor Agent - Access Denied",
+                            trace_context={"trace_id": error_trace_id},
+                            session_id=session_id,
+                            user_id=user_id,
+                            level="ERROR",
+                            status_message=error_msg[:500],
+                            input={"request_id": request_id, "error_type": "access_denied", "reason": reason},
+                            output={"error": error_msg},
+                            metadata={"agent": "supervisor"}
+                        )
+                        error_obs = error_cm.__enter__()
+                        error_cm.__exit__(None, None, None)
+                except Exception:
+                    pass  # Don't fail on trace creation error
             yield {
                 "event_type": "final_response",
                 "query": None,
                 "data": [],
-                "error": f"Access Denied: {reason}",
+                "error": error_msg,
             }
             return
 
@@ -2319,9 +2964,24 @@ async def handler(payload: Dict[str, Any], context):
             }
             total_duration = time.time() - request_start
             logger.error(
-                f"Request validation failed: id={request_id}, reason=missing_parameters")
+                "Request validation failed",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id,
+                    "reason": "missing_parameters",
+                    "event": "validation_failed"
+                }
+            )
             logger.info(
-                f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
+                "Request completed",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id,
+                    "path": "error",
+                    "duration_seconds": total_duration,
+                    "event": "request_complete"
+                }
+            )
             yield result
             return
 
@@ -2431,8 +3091,8 @@ async def handler(payload: Dict[str, Any], context):
                         "data": [],
                         "error": faq_result["error"]
                     }
-                    # Update trace output with actual result
-                    _update_trace_output(obs, result, request_id)
+                    # Industry standard: Update trace output with error status
+                    _update_trace_output(obs, result, request_id, is_error=True)
                     yield result
                 else:
                     # Extract SQL query and results from FAQ Lambda response
@@ -2490,7 +3150,15 @@ async def handler(payload: Dict[str, Any], context):
 
                                 viz_duration = time.time() - viz_start
                                 logger.info(
-                                    "[PERF] Visualization generated - id=%s, duration=%.3fs", request_id, viz_duration)
+                                    "Visualization generated",
+                                    extra={
+                                        "component": "supervisor",
+                                        "request_id": request_id,
+                                        "duration_seconds": viz_duration,
+                                        "event": "viz_generation_complete",
+                                        "performance": True
+                                    }
+                                )
 
                                 if viz_tool_span:
                                     viz_tool_span.update(
@@ -2504,10 +3172,27 @@ async def handler(payload: Dict[str, Any], context):
                             # Validate visualization agent response before parsing
                             # Response must be a JSON string for parsing
                             if not viz_response_str or not isinstance(viz_response_str, str):
+                                error_msg = f"Visualization agent returned empty or invalid response: {type(viz_response_str)}"
                                 logger.error(
-                                    f"Visualization agent returned invalid response: type={type(viz_response_str)}, value={viz_response_str}")
-                                raise ValueError(
-                                    f"Visualization agent returned empty or invalid response: {type(viz_response_str)}")
+                                    "Visualization agent returned invalid response",
+                                    extra={
+                                        "component": "supervisor",
+                                        "request_id": request_id,
+                                        "response_type": str(type(viz_response_str)),
+                                        "response_value": str(viz_response_str)[:200],
+                                        "event": "viz_invalid_response"
+                                    }
+                                )
+                                # Industry standard: Update span with error status
+                                if viz_tool_span:
+                                    _update_span_with_error(
+                                        viz_tool_span,
+                                        error=ValueError(error_msg),
+                                        error_message=error_msg,
+                                        duration_seconds=viz_duration,
+                                        response_type=str(type(viz_response_str))
+                                    )
+                                raise ValueError(error_msg)
 
                             # Parse visualization response JSON
                             # Also contains _agent_metrics field with Strands agent metrics
@@ -2564,36 +3249,75 @@ async def handler(payload: Dict[str, Any], context):
                                     result["agent_metrics_combined"] = _combine_agent_metrics(
                                         agent_metrics_collected)
 
-                                # Update trace output with actual result
-                                _update_trace_output(obs, result, request_id)
+                                # Industry standard: Update trace output (success)
+                                _update_trace_output(obs, result, request_id, is_error=False)
                                 yield result
                             except (json.JSONDecodeError, ValueError, TypeError) as e:
+                                error_msg = f"Failed to parse visualization response: {str(e)}"
                                 logger.error(
-                                    f"Failed to parse visualization response: id={request_id}, error={str(e)}, response_type={type(viz_response_str)}, response_content={str(viz_response_str) if viz_response_str else 'None'}")
+                                    "Failed to parse visualization response",
+                                    extra={
+                                        "component": "supervisor",
+                                        "request_id": request_id,
+                                        "error": str(e),
+                                        "error_type": type(e).__name__,
+                                        "response_type": str(type(viz_response_str)),
+                                        "response_content": str(viz_response_str)[:200] if viz_response_str else None,
+                                        "event": "viz_parse_failed"
+                                    },
+                                    exc_info=True
+                                )
+                                # Industry standard: Update span with error status
+                                if viz_tool_span:
+                                    _update_span_with_error(
+                                        viz_tool_span,
+                                        error=e,
+                                        error_message=error_msg,
+                                        duration_seconds=viz_duration,
+                                        response_type=str(type(viz_response_str))
+                                    )
                                 # Results stage error - visualization parsing failed
-                                yield _emit_pipeline_progress("results", "error", error=f"Failed to parse visualization response: {str(e)}")
+                                yield _emit_pipeline_progress("results", "error", error=error_msg)
                                 # Fallback to basic response
                                 result = {
                                     "event_type": "final_response",
                                     "query": sql_query,
                                     "data": results
                                 }
-                                # Update trace output with actual result
-                                _update_trace_output(obs, result, request_id)
+                                # Industry standard: Update trace output with error status
+                                _update_trace_output(obs, result, request_id, is_error=False)  # Partial success - has data
                                 yield result
                         except Exception as e:
+                            error_msg = f"Visualization generation failed: {str(e)}"
                             logger.error(
-                                f"Visualization generation failed: id={request_id}, error={str(e)}", exc_info=True)
+                                "Visualization generation failed",
+                                extra={
+                                    "component": "supervisor",
+                                    "request_id": request_id,
+                                    "error": str(e),
+                                    "error_type": type(e).__name__,
+                                    "event": "viz_generation_failed"
+                                },
+                                exc_info=True
+                            )
+                            # Industry standard: Update span with error status
+                            if viz_tool_span:
+                                _update_span_with_error(
+                                    viz_tool_span,
+                                    error=e,
+                                    error_message=error_msg,
+                                    duration_seconds=time.time() - viz_start if 'viz_start' in locals() else 0
+                                )
                             # Results stage error - visualization generation failed
-                            yield _emit_pipeline_progress("results", "error", error=f"Visualization generation failed: {str(e)}")
+                            yield _emit_pipeline_progress("results", "error", error=error_msg)
                             # Fallback to basic response without visualization
                             result = {
                                 "event_type": "final_response",
                                 "query": sql_query,
                                 "data": results
                             }
-                            # Update trace output with actual result
-                            _update_trace_output(obs, result, request_id)
+                            # Industry standard: Update trace output (partial success - has data)
+                            _update_trace_output(obs, result, request_id, is_error=False)
                             yield result
                     else:
                         # No data or visualization tool not available - return basic response
@@ -2612,8 +3336,8 @@ async def handler(payload: Dict[str, Any], context):
                             "query": sql_query,
                             "data": results
                         }
-                        # Update trace output with actual result
-                        _update_trace_output(obs, result, request_id)
+                        # Industry standard: Update trace output (partial success - has data)
+                        _update_trace_output(obs, result, request_id, is_error=False)
                         yield result
 
                 # Note: All result paths now yield immediately after building result
@@ -2684,7 +3408,16 @@ async def handler(payload: Dict[str, Any], context):
 
                         supervisor_start = time.time()
                         logger.info(
-                            "[PERF] Non-FAQ path - Invoking Supervisor Agent LLM - id=%s, question_length=%d", request_id, len(question))
+                            "Non-FAQ path - Invoking Supervisor Agent LLM",
+                            extra={
+                                "component": "supervisor",
+                                "request_id": request_id,
+                                "session_id": session_id,
+                                "question_length": len(question),
+                                "event": "supervisor_llm_invoke",
+                                "performance": True
+                            }
+                        )
 
                         # Build context message for Supervisor Agent
                         # Include role information for metadata agent tool
@@ -2701,7 +3434,16 @@ async def handler(payload: Dict[str, Any], context):
                                 # - Same session_id = shared conversation manager = context preserved
                                 # Returns tuple (agent, session_id) - session_id may have been passed through
                                 supervisor_agent, used_session_id = _create_supervisor_agent(session_id=session_id)
-                                logger.info(f"[PERF] Created per-request supervisor agent: id={request_id}, session={used_session_id[:20] if used_session_id else 'none'}...")
+                                logger.info(
+                                    "Created per-request supervisor agent",
+                                    extra={
+                                        "component": "supervisor",
+                                        "request_id": request_id,
+                                        "session_id": used_session_id[:20] if used_session_id else None,
+                                        "event": "agent_created",
+                                        "performance": True
+                                    }
+                                )
 
                                 # Invoke Supervisor Agent LLM with streaming - it will orchestrate tools (metadata, queryexec, viz)
                                 # The Supervisor Agent will decide which tools to call and in what order
@@ -3475,8 +4217,17 @@ async def handler(payload: Dict[str, Any], context):
                                             }
                                         }
                                         yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error="Stream ended unexpectedly")
-                                        _update_trace_output(
-                                            obs, result, request_id)
+                                        # Industry standard: Update span with error status
+                                        if supervisor_llm_span:
+                                            _update_span_with_error(
+                                                supervisor_llm_span,
+                                                error="Stream ended unexpectedly",
+                                                error_message="Stream ended unexpectedly - no response generated",
+                                                duration_seconds=supervisor_duration if 'supervisor_duration' in locals() else 0,
+                                                chunks_received=chunk_count
+                                            )
+                                        # Industry standard: Update trace output with error status
+                                        _update_trace_output(obs, result, request_id, is_error=True)
                                         yield result
                                         return
 
@@ -3635,12 +4386,19 @@ async def handler(payload: Dict[str, Any], context):
                                             yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent orchestration completed successfully")
 
                                             logger.info(
-                                                "[PERF] Non-FAQ path complete - id=%s, supervisor_time=%.3fs, total_time=%.3fs",
-                                                request_id, supervisor_duration, total_duration
+                                                "Non-FAQ path complete",
+                                                extra={
+                                                    "component": "supervisor",
+                                                    "request_id": request_id,
+                                                    "supervisor_time_seconds": supervisor_duration,
+                                                    "total_time_seconds": total_duration,
+                                                    "event": "non_faq_path_complete",
+                                                    "performance": True
+                                                }
                                             )
 
-                                            _update_trace_output(
-                                                obs, result, request_id)
+                                            # Industry standard: Update trace output (success)
+                                            _update_trace_output(obs, result, request_id, is_error=False)
                                             yield result
                                             return
                                         else:
@@ -3695,8 +4453,8 @@ async def handler(payload: Dict[str, Any], context):
                                             }
                                         }
                                         yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent completed with tool results")
-                                        _update_trace_output(
-                                            obs, result, request_id)
+                                        # Industry standard: Update trace output (success)
+                                        _update_trace_output(obs, result, request_id, is_error=False)
                                         yield result
                                         return
 
@@ -3724,9 +4482,20 @@ async def handler(payload: Dict[str, Any], context):
                                             }
                                         }
                                         yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent completed with conversational response")
+                                        # Industry standard: Update trace output (success)
+                                        _update_trace_output(obs, result, request_id, is_error=False)
+                                        yield result
+                                        return
                                     else:
                                         logger.warning(
-                                            f"Supervisor Agent returned empty or unrecognized response: id={request_id}, response_length={len(response_text) if response_text else 0}")
+                                            "Supervisor Agent returned empty or unrecognized response",
+                                            extra={
+                                                "component": "supervisor",
+                                                "request_id": request_id,
+                                                "response_length": len(response_text) if response_text else 0,
+                                                "event": "supervisor_unrecognized_response"
+                                            }
+                                        )
                                         result = {
                                             "event_type": "final_response",
                                             "source": "orchestrator",
@@ -3746,16 +4515,35 @@ async def handler(payload: Dict[str, Any], context):
                                             }
                                         }
                                         yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent completed with text response")
-                                    _update_trace_output(
-                                        obs, result, request_id)
-                                    yield result
-                                    return
+                                        # Industry standard: Update trace output (partial success)
+                                        _update_trace_output(obs, result, request_id, is_error=False)
+                                        yield result
+                                        return
 
                                 except Exception as parse_error:
+                                    error_msg = f"Failed to parse Supervisor Agent response: {str(parse_error)}"
                                     logger.error(
-                                        f"Failed to parse Supervisor Agent response: id={request_id}, error={str(parse_error)}", exc_info=True)
+                                        "Failed to parse Supervisor Agent response",
+                                        extra={
+                                            "component": "supervisor",
+                                            "request_id": request_id,
+                                            "session_id": session_id,
+                                            "error": str(parse_error),
+                                            "error_type": type(parse_error).__name__,
+                                            "event": "supervisor_parse_failed"
+                                        },
+                                        exc_info=True
+                                    )
                                     total_duration = time.time() - request_start
-                                    yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=f"Failed to parse Supervisor response: {str(parse_error)}")
+                                    # Industry standard: Update span with error status
+                                    if supervisor_llm_span:
+                                        _update_span_with_error(
+                                            supervisor_llm_span,
+                                            error=parse_error,
+                                            error_message=error_msg,
+                                            duration_seconds=supervisor_duration if 'supervisor_duration' in locals() else 0
+                                        )
+                                    yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=error_msg)
                                     result = {
                                         "event_type": "final_response",
                                         "source": "orchestrator",
@@ -3763,7 +4551,7 @@ async def handler(payload: Dict[str, Any], context):
                                         "data": {
                                             "query": None,
                                             "data": [],
-                                            "error": f"Failed to parse Supervisor Agent response: {str(parse_error)}"
+                                            "error": error_msg
                                         },
                                         "metadata": {
                                             "request_id": request_id,
@@ -3772,8 +4560,8 @@ async def handler(payload: Dict[str, Any], context):
                                             "status": "error"
                                         }
                                     }
-                                    _update_trace_output(
-                                        obs, result, request_id)
+                                    # Industry standard: Update trace output with error status
+                                    _update_trace_output(obs, result, request_id, is_error=True)
                                     yield result
                                     return
 
@@ -3781,9 +4569,29 @@ async def handler(payload: Dict[str, Any], context):
                                 # Supervisor Agent invocation failed
                                 supervisor_duration = time.time() - supervisor_start
                                 total_duration = time.time() - request_start
+                                error_msg = f"Supervisor Agent invocation failed: {str(supervisor_error)}"
                                 logger.error(
-                                    f"Supervisor Agent invocation failed: id={request_id}, error={str(supervisor_error)}", exc_info=True)
-                                yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=f"Supervisor Agent failed: {str(supervisor_error)}")
+                                    "Supervisor Agent invocation failed",
+                                    extra={
+                                        "component": "supervisor",
+                                        "request_id": request_id,
+                                        "session_id": session_id,
+                                        "error": str(supervisor_error),
+                                        "error_type": type(supervisor_error).__name__,
+                                        "event": "supervisor_agent_failed",
+                                        "duration_seconds": supervisor_duration
+                                    },
+                                    exc_info=True
+                                )
+                                # Industry standard: Update span with error status
+                                if supervisor_llm_span:
+                                    _update_span_with_error(
+                                        supervisor_llm_span,
+                                        error=supervisor_error,
+                                        error_message=error_msg,
+                                        duration_seconds=supervisor_duration
+                                    )
+                                yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=error_msg)
                                 result = {
                                     "event_type": "final_response",
                                     "source": "orchestrator",
@@ -3791,7 +4599,7 @@ async def handler(payload: Dict[str, Any], context):
                                     "data": {
                                         "query": None,
                                         "data": [],
-                                        "error": f"Supervisor Agent invocation failed: {str(supervisor_error)}"
+                                        "error": error_msg
                                     },
                                     "metadata": {
                                         "request_id": request_id,
@@ -3800,16 +4608,40 @@ async def handler(payload: Dict[str, Any], context):
                                         "status": "error"
                                     }
                                 }
-                                _update_trace_output(obs, result, request_id)
+                                # Industry standard: Update trace output with error status
+                                _update_trace_output(obs, result, request_id, is_error=True)
                                 yield result
                                 return
 
                 except Exception as nonfaq_error:
                     # Catch any unexpected errors in the Non-FAQ path
                     total_duration = time.time() - request_start
+                    error_msg = f"Unexpected error in Non-FAQ path: {str(nonfaq_error)}"
                     logger.error(
-                        f"Unexpected error in Non-FAQ path: id={request_id}, error={str(nonfaq_error)}", exc_info=True)
-                    yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=f"Unexpected error: {str(nonfaq_error)}")
+                        "Unexpected error in Non-FAQ path",
+                        extra={
+                            "component": "supervisor",
+                            "request_id": request_id,
+                            "session_id": session_id,
+                            "error": str(nonfaq_error),
+                            "error_type": type(nonfaq_error).__name__,
+                            "event": "non_faq_path_error",
+                            "duration_seconds": total_duration
+                        },
+                        exc_info=True
+                    )
+                    # Industry standard: Update span with error status if available
+                    if obs:
+                        try:
+                            _update_span_with_error(
+                                obs,
+                                error=nonfaq_error,
+                                error_message=error_msg,
+                                duration_seconds=total_duration
+                            )
+                        except Exception:
+                            pass  # Don't fail on span update error
+                    yield _emit_pipeline_progress("supervisor", "error", request_id=request_id, session_id=session_id, error=error_msg)
                     result = {
                         "event_type": "final_response",
                         "source": "orchestrator",
@@ -3817,7 +4649,7 @@ async def handler(payload: Dict[str, Any], context):
                         "data": {
                             "query": None,
                             "data": [],
-                            "error": f"Unexpected error in Non-FAQ path: {str(nonfaq_error)}"
+                            "error": error_msg
                         },
                         "metadata": {
                             "request_id": request_id,
@@ -3826,14 +4658,22 @@ async def handler(payload: Dict[str, Any], context):
                             "status": "error"
                         }
                     }
-                    _update_trace_output(obs, result, request_id)
+                    # Industry standard: Update trace output with error status
+                    _update_trace_output(obs, result, request_id, is_error=True)
                     yield result
 
         # Note: Guardrails validation failure is already handled above with streaming events
         # This else block should not be reached if validation is done correctly above
         else:
             logger.error(
-                f"Request validation failed: id={request_id}, reason=missing_parameters")
+                "Request validation failed",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id,
+                    "reason": "missing_parameters",
+                    "event": "validation_failed"
+                }
+            )
             result = {
                 "event_type": "final_response",
                 "query": None,
@@ -3843,7 +4683,15 @@ async def handler(payload: Dict[str, Any], context):
 
             total_duration = time.time() - request_start
             logger.info(
-                f"Request completed: id={request_id}, path=error, duration={total_duration:.2f}s")
+                "Request completed",
+                extra={
+                    "component": "supervisor",
+                    "request_id": request_id,
+                    "path": "error",
+                    "duration_seconds": total_duration,
+                    "event": "request_complete"
+                }
+            )
 
             # Note: Error case occurs before Langfuse context manager is entered,
             # so we cannot update the trace here. Trace will be created when the context manager is entered for valid paths.
@@ -3853,18 +4701,34 @@ async def handler(payload: Dict[str, Any], context):
     except (GeneratorExit, asyncio.CancelledError, BrokenPipeError) as conn_error:
         # Client disconnected
         logger.debug(
-            f"Client disconnected at handler level: id={request_id}, "
-            f"error={type(conn_error).__name__}"
+            "Client disconnected at handler level",
+            extra={
+                "component": "supervisor",
+                "request_id": request_id,
+                "error_type": type(conn_error).__name__,
+                "event": "client_disconnected"
+            }
         )
         return
 
     except Exception as e:
         total_duration = time.time() - request_start
+        error_msg = f"Supervisor agent error: {str(e)}"
         logger.error(
-            f"Request failed: id={request_id}, duration={total_duration:.2f}s, error={str(e)}", exc_info=True)
+            "Request failed",
+            extra={
+                "component": "supervisor",
+                "request_id": request_id,
+                "duration_seconds": total_duration,
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "request_failed"
+            },
+            exc_info=True
+        )
 
         # Emit error event for top-level exception
-        yield _emit_pipeline_progress("execution", "error", error=f"Supervisor agent error: {str(e)}")
+        yield _emit_pipeline_progress("execution", "error", error=error_msg)
 
         result = {
             "event_type": "final_response",
@@ -3873,7 +4737,7 @@ async def handler(payload: Dict[str, Any], context):
             "data": {
                 "query": None,
                 "data": [],
-                "error": f"Supervisor agent error: {str(e)}"
+                "error": error_msg
             },
             "metadata": {
                 "request_id": request_id,
@@ -3883,16 +4747,54 @@ async def handler(payload: Dict[str, Any], context):
             }
         }
 
-        # Note: Exception case occurs before Langfuse context manager is entered or outside it,
-        # so we cannot update the trace here. Trace updates happen inside the context manager for successful paths.
-
-        # Flush Langfuse traces before returning (critical for serverless/container environments)
-        if langfuse_client:
+        # Industry standard: Create trace even for errors outside context manager
+        # This ensures all failed requests have trace visibility in Langfuse
+        if langfuse_client and trace_id:
             try:
-                langfuse_client.flush()
-                logger.info("Langfuse traces flushed successfully")
-            except Exception as flush_err:
-                logger.warning(f"Failed to flush Langfuse traces: {flush_err}")
+                error_trace_id = trace_id.lower() if trace_id else None
+                if error_trace_id:
+                    # Create error observation using start_as_current_observation for proper trace creation
+                    error_cm = langfuse_client.start_as_current_observation(
+                        as_type="span",
+                        name="Supervisor Agent Error",
+                        trace_context={"trace_id": error_trace_id},
+                        session_id=session_id if 'session_id' in locals() else None,
+                        user_id=user_id if 'user_id' in locals() else None,
+                        level="ERROR",
+                        status_message=error_msg[:500],
+                        input={"request_id": request_id},
+                        output=result,
+                        metadata={
+                            "error_type": type(e).__name__,
+                            "duration_seconds": total_duration,
+                            "agent": "supervisor"
+                        }
+                    )
+                    error_obs = error_cm.__enter__()
+                    error_cm.__exit__(None, None, None)  # End the observation
+                    logger.info(
+                        "Created error trace for failed request",
+                        extra={
+                            "component": "supervisor",
+                            "request_id": request_id,
+                            "trace_id": error_trace_id[:30],
+                            "event": "error_trace_created"
+                        }
+                    )
+            except Exception as trace_err:
+                logger.warning(
+                    "Failed to create error trace",
+                    extra={
+                        "component": "supervisor",
+                        "request_id": request_id,
+                        "error": str(trace_err),
+                        "error_type": type(trace_err).__name__,
+                        "event": "error_trace_creation_failed"
+                    }
+                )
+
+        # Industry standard: Use timeout for flush to prevent blocking
+        _flush_langfuse_with_timeout(timeout=2.0)
 
         yield result
 
@@ -3903,9 +4805,24 @@ async def handler(payload: Dict[str, Any], context):
         if stream is not None and hasattr(stream, 'aclose'):
             try:
                 await stream.aclose()
-                logger.debug(f"Stream closed successfully: id={request_id}")
+                logger.debug(
+                    "Stream closed successfully",
+                    extra={
+                        "component": "supervisor",
+                        "request_id": request_id,
+                        "event": "stream_closed"
+                    }
+                )
             except Exception as cleanup_error:
-                logger.debug(f"Stream cleanup error (safe to ignore): id={request_id}, error={cleanup_error}")
+                logger.debug(
+                    "Stream cleanup error (safe to ignore)",
+                    extra={
+                        "component": "supervisor",
+                        "request_id": request_id,
+                        "error": str(cleanup_error),
+                        "event": "stream_cleanup_error"
+                    }
+                )
 
 
 if __name__ == "__main__":

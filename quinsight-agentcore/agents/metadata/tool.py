@@ -55,6 +55,7 @@ generation and execution.
 import json
 import logging
 import re
+import threading
 
 # Configure logging first, before any logger usage
 logging.basicConfig(
@@ -90,37 +91,198 @@ except ImportError:
     langfuse_client = None
 
 
+# =============================================================================
+# Langfuse Helper Functions for Industry-Standard Error Tracking
+# =============================================================================
+
+def _update_span_with_error(span: Any, error: Exception, error_message: Optional[str] = None, **kwargs) -> None:
+    """
+    Industry standard: Update span with error status for easy filtering in Langfuse UI.
+    
+    Sets level="ERROR" and status_message for proper error tracking.
+    This enables filtering failed spans in Langfuse dashboard.
+    
+    Args:
+        span: Langfuse span object (can be None)
+        error: Exception object or error string
+        error_message: Optional human-readable error message
+        **kwargs: Additional fields to include in output/metadata
+    """
+    if not span:
+        return
+    
+    try:
+        error_str = str(error) if error else error_message or "Unknown error"
+        error_type = type(error).__name__ if isinstance(error, Exception) else "Error"
+        
+        # Industry standard: Use level="ERROR" and status_message
+        update_kwargs = {
+            "level": "ERROR",
+            "status_message": error_str[:500],  # Langfuse limit
+            "output": {
+                "error": error_str,
+                "error_type": error_type,
+                **kwargs
+            }
+        }
+        
+        # Update span with error status
+        if hasattr(span, 'update'):
+            span.update(**update_kwargs)
+        elif hasattr(span, 'update_trace'):
+            span.update_trace(**update_kwargs)
+            
+    except Exception as update_err:
+        logger.warning(
+            "Failed to update span with error",
+            extra={
+                "component": "metadata",
+                "error": str(update_err),
+                "event": "span_error_update_failed"
+            },
+            exc_info=True
+        )
+
+
+def _flush_langfuse_with_timeout(timeout: float = 2.0) -> bool:
+    """
+    Industry standard: Flush Langfuse with timeout to prevent blocking.
+    
+    In serverless/container environments, flush operations can block indefinitely.
+    This function adds a timeout to prevent request timeouts.
+    
+    Args:
+        timeout: Maximum time to wait for flush (default 2 seconds)
+        
+    Returns:
+        True if flush succeeded, False if timeout or error
+    """
+    if not langfuse_client:
+        return False
+    
+    try:
+        # Use threading to implement timeout
+        flush_complete = threading.Event()
+        flush_error = [None]
+        
+        def _flush():
+            try:
+                langfuse_client.flush()
+                flush_complete.set()
+            except Exception as e:
+                flush_error[0] = e
+                flush_complete.set()
+        
+        flush_thread = threading.Thread(target=_flush, daemon=True)
+        flush_thread.start()
+        flush_thread.join(timeout=timeout)
+        
+        if flush_error[0]:
+            raise flush_error[0]
+        
+        if not flush_complete.is_set():
+            logger.warning(
+                "Langfuse flush timed out",
+                extra={
+                    "component": "metadata",
+                    "timeout_seconds": timeout,
+                    "event": "langfuse_flush_timeout"
+                }
+            )
+            return False
+        
+        return True
+        
+    except Exception as flush_err:
+        logger.warning(
+            "Failed to flush Langfuse",
+            extra={
+                "component": "metadata",
+                "error": str(flush_err),
+                "event": "langfuse_flush_failed"
+            }
+        )
+        return False
+
+
 @contextmanager
 def _child_span(parent_span, name: str, *, span_type: str = "span", **span_kwargs):
     """
     Safely create a Langfuse child span so we can build a hierarchy even if
     Langfuse is disabled or throws errors.
+    
+    Industry standard: Records child span failures in parent span metadata for visibility.
     """
     if not parent_span:
         yield None
         return
 
+    child_span = None
     try:
         if hasattr(parent_span, "start_observation"):
-            span = parent_span.start_observation(
+            child_span = parent_span.start_observation(
                 name=name,
                 as_type=span_type,
                 **span_kwargs,
             )
         else:
-            span = parent_span.start_span(name=name, **span_kwargs)
+            child_span = parent_span.start_span(name=name, **span_kwargs)
     except Exception as err:
-        logger.warning("Failed to start child span %s: %s", name, err)
-        span = None
+        logger.warning(
+            "Failed to start child span",
+            extra={
+                "component": "metadata",
+                "span_name": name,
+                "error": str(err),
+                "event": "child_span_creation_failed"
+            },
+            exc_info=True
+        )
+        
+        # Industry standard: Record child span failure in parent span metadata
+        if parent_span and hasattr(parent_span, 'update'):
+            try:
+                parent_metadata = getattr(parent_span, 'metadata', {}) or {}
+                if not isinstance(parent_metadata, dict):
+                    parent_metadata = {}
+                
+                child_failures = parent_metadata.get('child_span_failures', [])
+                child_failures.append({
+                    "span_name": name,
+                    "error": str(err),
+                    "error_type": type(err).__name__
+                })
+                parent_metadata['child_span_failures'] = child_failures
+                parent_span.update(metadata=parent_metadata)
+            except Exception as meta_err:
+                logger.debug(
+                    "Failed to record child span failure in parent",
+                    extra={
+                        "component": "metadata",
+                        "error": str(meta_err),
+                        "event": "parent_metadata_update_failed"
+                    }
+                )
+        
+        child_span = None
 
     try:
-        yield span
+        yield child_span
     finally:
-        if span:
+        if child_span:
             try:
-                span.end()
+                child_span.end()
             except Exception as err:
-                logger.warning("Failed to end child span %s: %s", name, err)
+                logger.warning(
+                    "Failed to end child span",
+                    extra={
+                        "component": "metadata",
+                        "span_name": name,
+                        "error": str(err),
+                        "event": "child_span_end_failed"
+                    },
+                    exc_info=True
+                )
 
 # Per-instructions_type cache for agent instances - one agent per role for correct instructions
 # Each instructions_type (role) gets its own agent instance with role-specific metadata instructions
@@ -202,7 +364,14 @@ def _load_config() -> dict:
             relative_path = tool_file.parent.parent.parent / 'env' / 'dev.json'
             config_paths.append(relative_path)
         except Exception as e:
-            logger.debug("Could not resolve config path from __file__: %s", str(e))
+            logger.debug(
+                "Could not resolve config path from __file__",
+                extra={
+                    "component": "metadata",
+                    "error": str(e),
+                    "event": "config_path_resolution_failed"
+                }
+            )
         
         # Add paths relative to current working directory
         config_paths.extend([
@@ -216,10 +385,25 @@ def _load_config() -> dict:
                 if config_path.exists() and config_path.is_file():
                     with open(config_path, 'r', encoding='utf-8') as f:
                         _config_cache = json.load(f)
-                    logger.info("Loaded config from file: %s", config_path)
+                    logger.info(
+                        "Loaded config from file",
+                        extra={
+                            "component": "metadata",
+                            "config_path": str(config_path),
+                            "event": "config_loaded"
+                        }
+                    )
                     return _config_cache
             except Exception as e:
-                logger.debug("Failed to load config from %s: %s", config_path, str(e))
+                logger.debug(
+                    "Failed to load config from file",
+                    extra={
+                        "component": "metadata",
+                        "config_path": str(config_path),
+                        "error": str(e),
+                        "event": "config_load_failed"
+                    }
+                )
                 continue
         
         # If not loaded, use model from config file
@@ -234,7 +418,16 @@ def _load_config() -> dict:
         return _config_cache
         
     except Exception as e:
-        logger.error(f"Failed to load config: {str(e)}", exc_info=True)
+        logger.error(
+            "Failed to load config",
+            extra={
+                "component": "metadata",
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "config_load_failed"
+            },
+            exc_info=True
+        )
         try:
             from shared.model_config import get_metadata_model
             model_id = get_metadata_model()
@@ -284,7 +477,14 @@ def _load_metadata_instructions(instructions_type: str = "default") -> Optional[
     # Cache check
     cache_key = instructions_type
     if _metadata_instructions_cache and cache_key in _metadata_instructions_cache:
-        logger.debug(f"Using cached instructions for type: {instructions_type}")
+        logger.debug(
+            "Using cached instructions",
+            extra={
+                "component": "metadata",
+                "instructions_type": instructions_type,
+                "event": "using_cached_instructions"
+            }
+        )
         return _metadata_instructions_cache[cache_key]
     
     try:
@@ -292,7 +492,15 @@ def _load_metadata_instructions(instructions_type: str = "default") -> Optional[
         table_name = os.environ.get('METADATA_INSTRUCTIONS_TABLE_NAME', 'quinstreet_metadata_instructions')
         table = get_dynamodb_resource().Table(table_name)
         
-        logger.info(f"Loading metadata instructions from DynamoDB: table={table_name}, type={instructions_type}")
+        logger.info(
+            "Loading metadata instructions from DynamoDB",
+            extra={
+                "component": "metadata",
+                "table_name": table_name,
+                "instructions_type": instructions_type,
+                "event": "loading_instructions"
+            }
+        )
         
         response = table.get_item(
             Key={
@@ -308,14 +516,38 @@ def _load_metadata_instructions(instructions_type: str = "default") -> Optional[
                 _metadata_instructions_cache = {}
             _metadata_instructions_cache[cache_key] = instructions
             
-            logger.info(f"Loaded metadata instructions: type={instructions_type}, length={len(instructions)}")
+            logger.info(
+                "Loaded metadata instructions",
+                extra={
+                    "component": "metadata",
+                    "instructions_type": instructions_type,
+                    "instructions_length": len(instructions),
+                    "event": "instructions_loaded"
+                }
+            )
             return instructions
         else:
-            logger.warning(f"Metadata instructions not found for type: {instructions_type}")
+            logger.warning(
+                "Metadata instructions not found",
+                extra={
+                    "component": "metadata",
+                    "instructions_type": instructions_type,
+                    "event": "instructions_not_found"
+                }
+            )
             return None
             
     except Exception as e:
-        logger.error(f"Failed to load metadata instructions from DynamoDB: {str(e)}", exc_info=True)
+        logger.error(
+            "Failed to load metadata instructions from DynamoDB",
+            extra={
+                "component": "metadata",
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "dynamodb_load_failed"
+            },
+            exc_info=True
+        )
         return None
 
 
@@ -367,10 +599,24 @@ def _create_metadata_agent(instructions_type: str = "default") -> Agent:
     
     # Check if agent for this instructions_type already exists
     if instructions_type in _metadata_agent_cache:
-        logger.debug(f"Reusing cached Metadata Agent for type: {instructions_type}")
+        logger.debug(
+            "Reusing cached Metadata Agent",
+            extra={
+                "component": "metadata",
+                "instructions_type": instructions_type,
+                "event": "reusing_cached_agent"
+            }
+        )
         return _metadata_agent_cache[instructions_type]
     
-    logger.info(f"Initializing Metadata Agent for instructions_type: {instructions_type}")
+    logger.info(
+        "Initializing Metadata Agent",
+        extra={
+            "component": "metadata",
+            "instructions_type": instructions_type,
+            "event": "agent_initialization_start"
+        }
+    )
     try:
         # Try multiple paths for system prompt
         prompt_paths = [
@@ -382,9 +628,23 @@ def _create_metadata_agent(instructions_type: str = "default") -> Agent:
             tool_file = Path(__file__).resolve()
             relative_path = tool_file.parent.parent.parent / 'prompts' / 'metadata' / 'system.md'
             prompt_paths.append(relative_path)
-            logger.debug("Trying relative path from tool.py: %s", relative_path)
+            logger.debug(
+                "Trying relative path from tool.py",
+                extra={
+                    "component": "metadata",
+                    "relative_path": str(relative_path),
+                    "event": "trying_relative_path"
+                }
+            )
         except Exception as e:
-            logger.debug("Could not resolve path from __file__: %s", str(e))
+            logger.debug(
+                "Could not resolve path from __file__",
+                extra={
+                    "component": "metadata",
+                    "error": str(e),
+                    "event": "path_resolution_failed"
+                }
+            )
         
         # Add paths relative to current working directory
         prompt_paths.extend([
@@ -400,11 +660,26 @@ def _create_metadata_agent(instructions_type: str = "default") -> Agent:
                 if prompt_path.exists() and prompt_path.is_file():
                     with open(prompt_path, 'r', encoding='utf-8') as f:
                         system_prompt = f.read()
-                    logger.info("Loaded system prompt from file: %s", prompt_path)
+                    logger.info(
+                        "Loaded system prompt from file",
+                        extra={
+                            "component": "metadata",
+                            "prompt_path": str(prompt_path),
+                            "event": "prompt_loaded"
+                        }
+                    )
                     loaded = True
                     break
             except Exception as e:
-                logger.debug("Failed to load prompt from %s: %s", prompt_path, str(e))
+                logger.debug(
+                    "Failed to load prompt from file",
+                    extra={
+                        "component": "metadata",
+                        "prompt_path": str(prompt_path),
+                        "error": str(e),
+                        "event": "prompt_load_failed"
+                    }
+                )
                 continue
         
         # If not loaded, use default prompt
@@ -430,9 +705,23 @@ Return ONLY valid JSON matching the grounding payload structure - no explanation
         # Combine system prompt with DynamoDB instructions
         if db_instructions:
             system_prompt = system_prompt + "\n\n## Metadata Instructions\n\n" + db_instructions
-            logger.info(f"Combined system prompt with DynamoDB instructions for type: {instructions_type}")
+            logger.info(
+                "Combined system prompt with DynamoDB instructions",
+                extra={
+                    "component": "metadata",
+                    "instructions_type": instructions_type,
+                    "event": "prompt_combined"
+                }
+            )
         else:
-            logger.warning(f"No DynamoDB instructions found for type: {instructions_type}, using system prompt only")
+            logger.warning(
+                "No DynamoDB instructions found, using system prompt only",
+                extra={
+                    "component": "metadata",
+                    "instructions_type": instructions_type,
+                    "event": "using_system_prompt_only"
+                }
+            )
         
         # Ensure system_prompt is set
         if not system_prompt:
@@ -443,10 +732,24 @@ Return ONLY valid JSON matching the grounding payload structure - no explanation
         try:
             from shared.model_config import get_metadata_model
             model_id = config.get("bedrock_model_id", get_metadata_model())
-            logger.info(f"Using Metadata model from config: {model_id}")
+            logger.info(
+                "Using Metadata model from config",
+                extra={
+                    "component": "metadata",
+                    "model_id": model_id,
+                    "event": "model_config_loaded"
+                }
+            )
         except Exception:
             model_id = config.get("bedrock_model_id", "anthropic.claude-3-5-sonnet-20241022-v2:0")
-            logger.info(f"Using Metadata model from fallback: {model_id}")
+            logger.info(
+                "Using Metadata model from fallback",
+                extra={
+                    "component": "metadata",
+                    "model_id": model_id,
+                    "event": "model_fallback_used"
+                }
+            )
         
         # Create agent with role-specific name for better observability
         agent = Agent(
@@ -459,11 +762,28 @@ Return ONLY valid JSON matching the grounding payload structure - no explanation
         # Cache agent per instructions_type
         _metadata_agent_cache[instructions_type] = agent
         
-        logger.info(f"Metadata Agent initialized successfully for type: {instructions_type}")
+        logger.info(
+            "Metadata Agent initialized successfully",
+            extra={
+                "component": "metadata",
+                "instructions_type": instructions_type,
+                "event": "agent_initialization_complete"
+            }
+        )
         return agent
         
     except Exception as e:
-        logger.error(f"Failed to initialize Metadata Agent for type {instructions_type}: {str(e)}")
+        logger.error(
+            "Failed to initialize Metadata Agent",
+            extra={
+                "component": "metadata",
+                "instructions_type": instructions_type,
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "agent_initialization_failed"
+            },
+            exc_info=True
+        )
         raise
 
 
@@ -568,7 +888,15 @@ def _parse_agent_response(response: Any) -> str:
             content = response.text
         
         if not content:
-            logger.error(f"Could not extract content from response. Response type: {type(response)}")
+            error_msg = f"Could not extract content from response. Response type: {type(response)}"
+            logger.error(
+                "Could not extract content from response",
+                extra={
+                    "component": "metadata",
+                    "response_type": str(type(response)),
+                    "event": "content_extraction_failed"
+                }
+            )
             raise ValueError("No content found in response")
         
         # Clean up the text
@@ -704,8 +1032,15 @@ def metadata_agent_tool(
     
     try:
         # Step 1: Validate inputs
-        logger.info("Metadata agent tool invoked: question_length=%d, instructions_type=%s", 
-                   len(question) if question else 0, instructions_type)
+        logger.info(
+            "Metadata agent tool invoked",
+            extra={
+                "component": "metadata",
+                "question_length": len(question) if question else 0,
+                "instructions_type": instructions_type,
+                "event": "metadata_agent_invoked"
+            }
+        )
         
         # FALLBACK: Extract role from question if instructions_type is default
         # This handles cases where Supervisor Agent didn't extract it properly from context
@@ -752,9 +1087,25 @@ def metadata_agent_tool(
         
         # If instructions not found, return error payload
         if not db_instructions:
-            logger.error(f"Metadata instructions not found for type: {instructions_type}")
+            error_msg = f"Metadata instructions not found for type: {instructions_type}"
+            logger.error(
+                "Metadata instructions not found",
+                extra={
+                    "component": "metadata",
+                    "instructions_type": instructions_type,
+                    "event": "instructions_not_found"
+                }
+            )
+            # Industry standard: Update span with error status
+            if load_span:
+                _update_span_with_error(
+                    load_span,
+                    error=ValueError(error_msg),
+                    error_message=error_msg,
+                    instructions_type=instructions_type
+                )
             error_payload = {
-                "error": f"Metadata instructions not found for type: {instructions_type}",
+                "error": error_msg,
                 "question": question
             }
             return json.dumps(error_payload, default=str, indent=2)
@@ -799,7 +1150,14 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
             claude_duration = time.time() - claude_start
             
             # Log response type for debugging
-            logger.info(f"Agent response type: {type(response)}")
+            logger.info(
+                "Agent response received",
+                extra={
+                    "component": "metadata",
+                    "response_type": str(type(response)),
+                    "event": "agent_response_received"
+                }
+            )
             
             # Extract metrics from AgentResult
             agent_metrics = _extract_agent_metrics(response)
@@ -848,7 +1206,14 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                         })
                     claude_span.update(metadata=span_metadata)
                 except Exception as update_err:
-                    logger.warning(f"Failed to update Langfuse generation with usage/cost: {update_err}")
+                    logger.warning(
+                        "Failed to update Langfuse generation with usage/cost",
+                        extra={
+                            "component": "metadata",
+                            "error": str(update_err),
+                            "event": "langfuse_update_failed"
+                        }
+                    )
                     # Fallback to original update without usage/cost
                     span_metadata = {"duration_seconds": claude_duration}
                     if agent_metrics:
@@ -862,8 +1227,8 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                         })
                     claude_span.update(
                         output=response_text,
-                    metadata=span_metadata
-                )
+                        metadata=span_metadata
+                    )
         
         # Step 5: metadata_parse_response - parse grounding payload
         with _child_span(obs, "metadata_parse_response", span_type="event") as parse_span:
@@ -901,17 +1266,63 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
         return result
         
     except ValueError as e:
-        logger.error("Validation error in metadata agent tool: %s", str(e))
+        error_msg = f"Validation error: {str(e)}"
+        logger.error(
+            "Validation error in metadata agent tool",
+            extra={
+                "component": "metadata",
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "validation_error"
+            },
+            exc_info=True
+        )
+        # Industry standard: Update span with error status if available
+        if obs:
+            try:
+                _update_span_with_error(
+                    obs,
+                    error=e,
+                    error_message=error_msg,
+                    error_category="validation"
+                )
+            except Exception:
+                pass  # Don't fail on span update error
         error_payload = {
-            "error": f"Validation error: {str(e)}",
+            "error": error_msg,
             "question": question if question else ""
         }
+        # Industry standard: Flush with timeout before returning
+        _flush_langfuse_with_timeout(timeout=2.0)
         return json.dumps(error_payload, default=str, indent=2)
     except Exception as e:
-        logger.exception("Error in metadata agent tool: %s", str(e))
+        error_msg = f"Metadata grounding failed: {str(e)}"
+        logger.error(
+            "Error in metadata agent tool",
+            extra={
+                "component": "metadata",
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "metadata_grounding_failed"
+            },
+            exc_info=True
+        )
+        # Industry standard: Update span with error status if available
+        if obs:
+            try:
+                _update_span_with_error(
+                    obs,
+                    error=e,
+                    error_message=error_msg,
+                    error_category="execution"
+                )
+            except Exception:
+                pass  # Don't fail on span update error
         error_payload = {
-            "error": f"Metadata grounding failed: {str(e)}",
+            "error": error_msg,
             "question": question if question else ""
         }
+        # Industry standard: Flush with timeout before returning
+        _flush_langfuse_with_timeout(timeout=2.0)
         return json.dumps(error_payload, default=str, indent=2)
 
