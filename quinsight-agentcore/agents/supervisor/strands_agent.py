@@ -3717,11 +3717,6 @@ async def handler(payload: Dict[str, Any], context):
 
                                                 # Removed tool_execution_start event - not needed by frontend
                                                 # Tool execution progress is already tracked via pipeline_progress events
-                                                        "request_id": request_id,
-                                                        "session_id": session_id or request_id,
-                                                        "parent_tool_use_id": tool_use_id
-                                                    }
-                                                }
 
                                             # Handle dict events that might contain final message or text deltas
                                             elif isinstance(event, dict):
@@ -3834,7 +3829,7 @@ async def handler(payload: Dict[str, Any], context):
                                                                                 "event": "supervisor_message_extraction_failed"
                                                                             }
                                                                         )
-                                    
+                                                    
                                                     # Yield converted event (if not filtered and not a text delta)
                                                     if converted_event and converted_event.get("event_type") != "supervisor_text_delta":
                                                         yield converted_event
