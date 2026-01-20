@@ -2666,9 +2666,11 @@ async def handler(payload: Dict[str, Any], context):
                                                     request_id, stop_reason, chunk_count
                                                 )
 
-                                                # Extract text from final message ONLY if we haven't received it from deltas
-                                                # This prevents double accumulation (text from deltas + text from final_message)
-                                                if final_message and not text_received_from_deltas:
+                                                # Extract text from final message - use as authoritative source
+                                                # final_message.content contains the complete response, while accumulated_text
+                                                # from streaming deltas may be incomplete due to batching/timing issues
+                                                if final_message:
+                                                    final_message_text = ""
                                                     if isinstance(final_message, dict):
                                                         content = final_message.get(
                                                             "content", [])
@@ -2682,7 +2684,15 @@ async def handler(payload: Dict[str, Any], context):
                                                         if isinstance(content_block, dict) and "text" in content_block:
                                                             text_content = content_block["text"]
                                                             if text_content:
-                                                                accumulated_text += text_content
+                                                                final_message_text += text_content
+
+                                                    # Use final_message content if it's longer/more complete than accumulated deltas
+                                                    if len(final_message_text) > len(accumulated_text):
+                                                        logger.info(
+                                                            "[STREAM] Using final_message content (length=%d) over accumulated deltas (length=%d) - id=%s",
+                                                            len(final_message_text), len(accumulated_text), request_id
+                                                        )
+                                                        accumulated_text = final_message_text
 
                                                 # Yield converted AgentResult event
                                                 if converted_event:
