@@ -2576,24 +2576,6 @@ async def handler(payload: Dict[str, Any], context):
                     # The Supervisor Agent LLM will orchestrate the specialized agents (metadata, queryexec, viz)
                     with _child_span(obs, "execute_non_faq_path", span_type="chain") as nonfaq_path_span:
 
-                        # Validate Supervisor Agent is available
-                        if not supervisor_agent:
-                            logger.error(
-                                f"Supervisor Agent not available: id={request_id}")
-                            yield _emit_pipeline_progress("supervisor", "error", error="Supervisor Agent not available")
-                            result = {
-                                "event_type": "final_response",
-                                "query": None,
-                                "data": [],
-                                "error": "Supervisor Agent not available"
-                            }
-                            total_duration = time.time() - request_start
-                            logger.info(
-                                f"Request completed: id={request_id}, path=non-faq, duration={total_duration:.2f}s, status=error")
-                            _update_trace_output(obs, result, request_id)
-                            yield result
-                            return
-
                         # Stage: Supervisor - Invoke Supervisor Agent LLM for orchestration
                         yield _emit_pipeline_progress("supervisor", "in_progress", message="Supervisor Agent orchestrating specialized agents")
 
