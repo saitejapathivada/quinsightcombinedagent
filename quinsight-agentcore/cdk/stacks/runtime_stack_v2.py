@@ -922,61 +922,36 @@ def handler(event, context):
             f"arn:aws:bedrock:::inference-profile/{non_global_claude_sonnet4_model_id}"
         )
 
-        # Add Claude 3.7 Sonnet model ARNs (both with and without us. prefix, all regions)
-        # AWS may route to different regions and may strip the us. prefix
-        claude_37_sonnet_with_us = "us.anthropic.claude-3-7-sonnet-20250219-v1:0"
-        claude_37_sonnet_without_us = "anthropic.claude-3-7-sonnet-20250219-v1:0"
-        
-        for region in regions_to_try:
-            # Foundation model ARNs (with us. prefix)
-            model_arns.append(
-                f"arn:aws:bedrock:{region}::foundation-model/{claude_37_sonnet_with_us}")
-            # Inference profile ARNs (with us. prefix)
-            model_arns.append(
-                f"arn:aws:bedrock:{region}::inference-profile/{claude_37_sonnet_with_us}")
-            # Foundation model ARNs (without us. prefix - AWS sometimes strips it)
-            model_arns.append(
-                f"arn:aws:bedrock:{region}::foundation-model/{claude_37_sonnet_without_us}")
-            # Inference profile ARNs (without us. prefix)
-            model_arns.append(
-                f"arn:aws:bedrock:{region}::inference-profile/{claude_37_sonnet_without_us}")
-            # Account-specific inference profile (only for primary region to save space)
-            if region == self.region:
-                model_arns.append(
-                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{claude_37_sonnet_with_us}")
-                model_arns.append(
-                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{claude_37_sonnet_without_us}")
-
         # Add Claude Opus 4.5 model ARNs (global model - requires inference profiles)
-        # This model requires inference profile access (not direct foundation model access)
+        # OPTIMIZED: Only add primary region + regionless ARNs to save policy space
+        # Global models can be accessed via regionless ARNs, so we don't need all regions
         global_claude_opus45_model_id = "global.anthropic.claude-opus-4-5-20251101-v1:0"
-        # Also handle the non-global version in case SDK strips the prefix
         non_global_claude_opus45_model_id = "anthropic.claude-opus-4-5-20251101-v1:0"
 
-        for region in regions_to_try:
-            # Global inference profile ARN format (for model ID with global. prefix)
-            model_arns.append(
-                f"arn:aws:bedrock:{region}::inference-profile/{global_claude_opus45_model_id}"
-            )
-            # Inference profile ARN for non-global version (in case SDK strips global. prefix)
-            model_arns.append(
-                f"arn:aws:bedrock:{region}::inference-profile/{non_global_claude_opus45_model_id}"
-            )
-            # Foundation model ARN for non-global version (in case SDK tries to use it as foundation model)
-            # Note: This may fail with "on-demand not supported" but we need IAM permission to try
-            model_arns.append(
-                f"arn:aws:bedrock:{region}::foundation-model/{non_global_claude_opus45_model_id}"
-            )
-            # Account-specific inference profile (only for primary region to save space)
-            if region == self.region:
-                model_arns.append(
-                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{global_claude_opus45_model_id}"
-                )
-                model_arns.append(
-                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{non_global_claude_opus45_model_id}"
-                )
+        # Primary region only (to save policy space - global models work via regionless ARNs)
+        region = self.region
+        # Global inference profile ARN format (for model ID with global. prefix)
+        model_arns.append(
+            f"arn:aws:bedrock:{region}::inference-profile/{global_claude_opus45_model_id}"
+        )
+        # Inference profile ARN for non-global version (in case SDK strips global. prefix)
+        model_arns.append(
+            f"arn:aws:bedrock:{region}::inference-profile/{non_global_claude_opus45_model_id}"
+        )
+        # Foundation model ARN for non-global version (in case SDK tries to use it as foundation model)
+        # Note: This may fail with "on-demand not supported" but we need IAM permission to try
+        model_arns.append(
+            f"arn:aws:bedrock:{region}::foundation-model/{non_global_claude_opus45_model_id}"
+        )
+        # Account-specific inference profile (primary region only)
+        model_arns.append(
+            f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{global_claude_opus45_model_id}"
+        )
+        model_arns.append(
+            f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{non_global_claude_opus45_model_id}"
+        )
 
-        # Add regionless ARNs (for global/wildcard access patterns)
+        # Add regionless ARNs (for global/wildcard access patterns - these cover all regions)
         # AWS Bedrock may use regionless ARNs (arn:aws:bedrock:::) for global resources
         model_arns.append(
             f"arn:aws:bedrock:::foundation-model/{non_global_claude_opus45_model_id}"
