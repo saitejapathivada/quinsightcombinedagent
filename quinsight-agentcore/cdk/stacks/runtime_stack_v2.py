@@ -797,16 +797,27 @@ def handler(event, context):
             "us-east-2",
         ]
 
-        # Models that require inference profiles (Nova and Llama models)
+        # Models that require inference profiles (Nova, Llama, and Claude models with us.anthropic. prefix)
         inference_profile_models = {
             "us.amazon.nova-micro-v1:0", "us.amazon.nova-lite-v1:0", "us.amazon.nova-pro-v1:0",
             "amazon.nova-micro-v1:0", "amazon.nova-lite-v1:0", "amazon.nova-pro-v1:0",
             "us.meta.llama4-scout-17b-instruct-v1:0", "us.meta.llama4-maverick-17b-instruct-v1:0",
             "meta.llama4-scout-17b-instruct-v1:0", "meta.llama4-maverick-17b-instruct-v1:0",
         }
+        
+        # Helper function to check if a model needs inference profile ARN
+        def needs_inference_profile(model_id):
+            """Check if model requires inference profile ARN."""
+            # Models explicitly in the list
+            if model_id in inference_profile_models:
+                return True
+            # Claude models with us.anthropic. prefix need inference profiles
+            if model_id.startswith("us.anthropic."):
+                return True
+            return False
 
         for model_id in all_priority_models:
-            # Handle model ID variations (e.g., us.meta.llama4-* vs meta.llama4-*, us.amazon.nova-* vs amazon.nova-*)
+            # Handle model ID variations (e.g., us.meta.llama4-* vs meta.llama4-*, us.amazon.nova-* vs amazon.nova-*, us.anthropic.* vs anthropic.*)
             # Only add variants for models that actually have the us.* prefix to reduce policy size
             model_variants = [model_id]
             if model_id.startswith("us.meta."):
@@ -816,6 +827,10 @@ def handler(event, context):
                 # Also add variant without 'us.' prefix (AWS sometimes strips it)
                 model_variants.append(
                     model_id.replace("us.amazon.", "amazon.", 1))
+            elif model_id.startswith("us.anthropic."):
+                # Also add variant without 'us.' prefix (AWS sometimes strips it)
+                model_variants.append(
+                    model_id.replace("us.anthropic.", "anthropic.", 1))
             # Note: We don't add 'us.' prefix for models that don't have it, to reduce policy size
             # If a model without 'us.' prefix is used, it will work with the original model_id
 
@@ -825,15 +840,15 @@ def handler(event, context):
                     model_arns.append(
                         f"arn:aws:bedrock:{region}::foundation-model/{variant_model_id}")
 
-                    # Only add inference profile ARNs for models that actually need them (Nova, Llama)
-                    if variant_model_id in inference_profile_models:
-                        # Inference profile ARN format (needed for Nova and Llama models)
+                    # Only add inference profile ARNs for models that actually need them (Nova, Llama, Claude with us.anthropic.)
+                    if needs_inference_profile(variant_model_id):
+                        # Inference profile ARN format (needed for Nova, Llama, and Claude models with us.anthropic. prefix)
                         model_arns.append(
                             f"arn:aws:bedrock:{region}::inference-profile/{variant_model_id}")
                         # Account-specific inference profile (only for primary region to save space)
-                    if region == self.region:
-                        model_arns.append(
-                            f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
+                        if region == self.region:
+                            model_arns.append(
+                                f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{variant_model_id}")
 
         # Also include models from model_config.py if available (for backward compatibility)
         # Only add for primary region to avoid policy size issues
@@ -841,12 +856,12 @@ def handler(event, context):
             try:
                 config_model_arns = get_model_arns(self.region)
                 model_arns.extend(config_model_arns)
-                # Only add inference-profile versions for models that need them (Nova, Llama)
+                # Only add inference-profile versions for models that need them (Nova, Llama, Claude with us.anthropic.)
                 for arn in config_model_arns:
                     if "foundation-model" in arn:
                         model_id = arn.split("/")[-1]
-                        # Only add inference profiles for Nova/Llama models
-                        if any(nova_or_llama in model_id for nova_or_llama in ["nova", "llama4"]):
+                        # Add inference profiles for Nova/Llama models or Claude models with us.anthropic. prefix
+                        if any(nova_or_llama in model_id for nova_or_llama in ["nova", "llama4"]) or model_id.startswith("us.anthropic."):
                             model_arns.append(
                                 f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
                             model_arns.append(
@@ -900,7 +915,32 @@ def handler(event, context):
             f"arn:aws:bedrock:::inference-profile/{non_global_claude_sonnet4_model_id}"
         )
 
-        # Remove duplicates again after adding global Claude Sonnet 4 ARNs
+        # Add Claude 3.7 Sonnet model ARNs (both with and without us. prefix, all regions)
+        # AWS may route to different regions and may strip the us. prefix
+        claude_37_sonnet_with_us = "us.anthropic.claude-3-7-sonnet-20250219-v1:0"
+        claude_37_sonnet_without_us = "anthropic.claude-3-7-sonnet-20250219-v1:0"
+        
+        for region in regions_to_try:
+            # Foundation model ARNs (with us. prefix)
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::foundation-model/{claude_37_sonnet_with_us}")
+            # Inference profile ARNs (with us. prefix)
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::inference-profile/{claude_37_sonnet_with_us}")
+            # Foundation model ARNs (without us. prefix - AWS sometimes strips it)
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::foundation-model/{claude_37_sonnet_without_us}")
+            # Inference profile ARNs (without us. prefix)
+            model_arns.append(
+                f"arn:aws:bedrock:{region}::inference-profile/{claude_37_sonnet_without_us}")
+            # Account-specific inference profile (only for primary region to save space)
+            if region == self.region:
+                model_arns.append(
+                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{claude_37_sonnet_with_us}")
+                model_arns.append(
+                    f"arn:aws:bedrock:{region}:{self.account}:inference-profile/{claude_37_sonnet_without_us}")
+
+        # Remove duplicates again after adding Claude 3.7 Sonnet ARNs
         model_arns = list(dict.fromkeys(model_arns))
 
         agentcore_role.add_to_policy(

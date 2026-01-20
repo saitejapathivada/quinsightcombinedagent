@@ -12,12 +12,19 @@ import os
 # =============================================================================
 
 MODELS = {
-    "supervisor": "global.anthropic.claude-sonnet-4-20250514-v1:0",
-    "sql_generation": "global.anthropic.claude-sonnet-4-20250514-v1:0",
-    "sql_authorization": "global.anthropic.claude-sonnet-4-20250514-v1:0",
-    "metadata": "global.anthropic.claude-sonnet-4-20250514-v1:0",
-    "visualization": "global.anthropic.claude-sonnet-4-20250514-v1:0",
+    "supervisor": "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
+    "sql_generation": "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
+    "sql_authorization": "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
+    "metadata": "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
+    "visualization": "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
 }
+# MODELS = {
+#     "supervisor": "global.anthropic.claude-sonnet-4-20250514-v1:0",
+#     "sql_generation": "global.anthropic.claude-sonnet-4-20250514-v1:0",
+#     "sql_authorization": "global.anthropic.claude-sonnet-4-20250514-v1:0",
+#     "metadata": "global.anthropic.claude-sonnet-4-20250514-v1:0",
+#     "visualization": "global.anthropic.claude-sonnet-4-20250514-v1:0",
+# }
 
 # Alternative models (for easy switching)
 ALTERNATIVES = {

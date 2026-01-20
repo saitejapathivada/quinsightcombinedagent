@@ -703,6 +703,39 @@ def handler(event, context):
             description="Execution role for Supervisor AgentCore Runtime",
         )
 
+        # Build model ARNs including inference profiles for models that need them
+        model_arns = []
+        if MODELS_IMPORTED:
+            # Get foundation model ARNs from config
+            foundation_model_arns = get_model_arns(self.region)
+            model_arns.extend(foundation_model_arns)
+            
+            # Add inference profile ARNs for Claude models with us.anthropic. prefix
+            # These models are accessed via inference profiles, not just foundation models
+            for arn in foundation_model_arns:
+                if "foundation-model" in arn:
+                    model_id = arn.split("/")[-1]
+                    # Add inference profiles for Claude models with us.anthropic. prefix
+                    if model_id.startswith("us.anthropic."):
+                        model_arns.append(
+                            f"arn:aws:bedrock:{self.region}::inference-profile/{model_id}")
+                        model_arns.append(
+                            f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{model_id}")
+        else:
+            # Fallback: Hardcoded model ARNs if shared config not available
+            model_arns = [
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2407-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2402-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mixtral-8x7b-instruct-v0:1",
+                f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-7b-instruct-v0:2",
+                f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-70b-instruct-v1:0",
+                f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-8b-instruct-v1:0",
+            ]
+        
         # Grant permissions for AgentCore
         agentcore_role.add_to_policy(
             iam.PolicyStatement(
@@ -714,24 +747,7 @@ def handler(event, context):
                     "bedrock:ConverseStream",
                     "bedrock:Converse",
                 ],
-                # Model ARNs loaded from config file (shared/model_config.json)
-                resources=(
-                    get_model_arns(self.region)
-                    if MODELS_IMPORTED
-                    else [
-                        # Fallback: Hardcoded model ARNs if shared config not available
-                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-sonnet-20240229-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2407-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-large-2402-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mixtral-8x7b-instruct-v0:1",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/mistral.mistral-7b-instruct-v0:2",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-70b-instruct-v1:0",
-                        f"arn:aws:bedrock:{self.region}::foundation-model/meta.llama3-1-8b-instruct-v1:0",
-                    ]
-                ),
+                resources=model_arns,
             )
         )
 
