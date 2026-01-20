@@ -3447,6 +3447,7 @@ async def handler(payload: Dict[str, Any], context):
                                 extracted_data = []
                                 extracted_viz = {}
                                 supervisor_message_parsed_data = None  # Store parsed JSON from supervisor_message
+                                supervisor_message_raw_content = None  # Store raw supervisor_message content (1:1 passthrough)
                                 stream_completed_successfully = False  # Track if stream completed with end_turn
                                 # Track if we received text from deltas (to avoid double accumulation from final_message)
                                 text_received_from_deltas = False
@@ -3784,8 +3785,29 @@ async def handler(payload: Dict[str, Any], context):
                                                     # Check both converted_event and raw event for supervisor_message
                                                     should_extract = False
                                                     message_data = None
-                                                    
+
+                                                    # DEBUG: Log all event types we're receiving
+                                                    if converted_event:
+                                                        logger.debug(
+                                                            "[EVENT_DEBUG] Received converted event",
+                                                            extra={
+                                                                "component": "supervisor",
+                                                                "request_id": request_id,
+                                                                "event_type": converted_event.get("event_type"),
+                                                                "has_data": "data" in converted_event,
+                                                                "event": "event_received"
+                                                            }
+                                                        )
+
                                                     if converted_event and converted_event.get("event_type") == "supervisor_message":
+                                                        logger.info(
+                                                            "[EVENT_DEBUG] Found supervisor_message event!",
+                                                            extra={
+                                                                "component": "supervisor",
+                                                                "request_id": request_id,
+                                                                "event": "supervisor_message_found"
+                                                            }
+                                                        )
                                                         should_extract = True
                                                         message_data = converted_event.get("data", {})
                                                     elif isinstance(event, dict) and "message" in event:
@@ -3801,6 +3823,17 @@ async def handler(payload: Dict[str, Any], context):
                                                             if content_blocks and len(content_blocks) > 0:
                                                                 text_content = content_blocks[0].get("text", "")
                                                                 if text_content:
+                                                                    # Store raw supervisor_message content for 1:1 passthrough to final_response
+                                                                    supervisor_message_raw_content = text_content
+                                                                    logger.info(
+                                                                        "Captured raw supervisor_message content",
+                                                                        extra={
+                                                                            "component": "supervisor",
+                                                                            "request_id": request_id,
+                                                                            "text_length": len(text_content),
+                                                                            "event": "supervisor_message_raw_captured"
+                                                                        }
+                                                                    )
                                                                     logger.info(
                                                                         "Attempting to extract JSON from supervisor_message",
                                                                         extra={
@@ -4265,6 +4298,26 @@ async def handler(payload: Dict[str, Any], context):
                                         request_id, batch_size
                                     )
 
+                                # DEBUG: Log stream completion state
+                                logger.info(
+                                    "[STREAM_DEBUG] Stream ended - checking captured data",
+                                    extra={
+                                        "component": "supervisor",
+                                        "request_id": request_id,
+                                        "chunk_count": chunk_count,
+                                        "stream_completed_successfully": stream_completed_successfully,
+                                        "has_final_message": final_message is not None,
+                                        "final_message_length": len(final_message) if final_message else 0,
+                                        "has_supervisor_message_raw": bool(supervisor_message_raw_content),
+                                        "supervisor_message_raw_length": len(supervisor_message_raw_content) if supervisor_message_raw_content else 0,
+                                        "has_accumulated_text": bool(accumulated_text),
+                                        "accumulated_text_length": len(accumulated_text) if accumulated_text else 0,
+                                        "has_supervisor_parsed_data": bool(supervisor_message_parsed_data),
+                                        "text_received_from_deltas": text_received_from_deltas,
+                                        "event": "stream_completion_debug"
+                                    }
+                                )
+
                                 # Handle stream completion - check if we got a final_message OR successful completion
                                 # If we have accumulated_text with content OR stream_completed_successfully, treat as success
                                 if final_message is None and not stream_completed_successfully:
@@ -4639,14 +4692,68 @@ async def handler(payload: Dict[str, Any], context):
                                                     }
                                                 )
 
-                                            # Fallback logic for empty query/data - try to extract from accumulated_text
+                                            # Primary source: Use supervisor_message_raw_content (1:1 passthrough)
+                                            # This ensures we capture the full LLM response regardless of JSON parsing success
                                             final_query = data_source.get("query") if data_source else None
                                             final_data = truncated_data
-                                            final_message = data_source.get("message", "") if data_source else ""
+                                            final_message = ""
+                                            final_visualization = visualization
 
-                                            # If query is empty, try to extract from accumulated_text
-                                            if not final_query and accumulated_text:
-                                                # Try to parse JSON from accumulated_text as last resort
+                                            # If we have raw supervisor_message content, use it as primary source
+                                            if supervisor_message_raw_content:
+                                                logger.info(
+                                                    "Using supervisor_message_raw_content as primary source",
+                                                    extra={
+                                                        "component": "supervisor",
+                                                        "request_id": request_id,
+                                                        "raw_content_length": len(supervisor_message_raw_content),
+                                                        "event": "using_raw_supervisor_message"
+                                                    }
+                                                )
+                                                # Try to parse the raw content as JSON for structured data
+                                                raw_json = _extract_json_from_text(supervisor_message_raw_content)
+                                                if raw_json and isinstance(raw_json, dict):
+                                                    # Extract structured data from raw content
+                                                    if not final_query:
+                                                        final_query = raw_json.get("query")
+                                                    if not final_data or len(final_data) == 0:
+                                                        raw_data = raw_json.get("data", [])
+                                                        if isinstance(raw_data, list) and len(raw_data) > 0:
+                                                            final_data = raw_data[:MAX_RESPONSE_DATA_ROWS]
+                                                            data_total_rows = len(raw_data)
+                                                            data_truncated = len(raw_data) > MAX_RESPONSE_DATA_ROWS
+                                                    if not final_visualization or final_visualization == {}:
+                                                        final_visualization = raw_json.get("visualization", {})
+                                                    final_message = raw_json.get("message", "")
+                                                    logger.info(
+                                                        "Extracted structured data from supervisor_message_raw_content",
+                                                        extra={
+                                                            "component": "supervisor",
+                                                            "request_id": request_id,
+                                                            "has_query": bool(final_query),
+                                                            "has_data": bool(final_data),
+                                                            "data_rows": len(final_data) if final_data else 0,
+                                                            "has_visualization": bool(final_visualization),
+                                                            "event": "raw_content_json_extracted"
+                                                        }
+                                                    )
+                                                else:
+                                                    # JSON parsing failed - use raw content as message
+                                                    final_message = supervisor_message_raw_content
+                                                    logger.info(
+                                                        "JSON parsing failed, using raw content as message",
+                                                        extra={
+                                                            "component": "supervisor",
+                                                            "request_id": request_id,
+                                                            "raw_content_length": len(supervisor_message_raw_content),
+                                                            "event": "raw_content_as_message"
+                                                        }
+                                                    )
+                                            # Fallback to data_source (parsed supervisor_message_parsed_data)
+                                            elif data_source:
+                                                final_message = data_source.get("message", "")
+                                            # Last resort: use accumulated_text
+                                            elif accumulated_text:
                                                 fallback_json = _extract_json_from_text(accumulated_text)
                                                 if fallback_json and isinstance(fallback_json, dict):
                                                     if not final_query:
@@ -4654,32 +4761,51 @@ async def handler(payload: Dict[str, Any], context):
                                                     if not final_data or len(final_data) == 0:
                                                         fallback_data = fallback_json.get("data", [])
                                                         if isinstance(fallback_data, list) and len(fallback_data) > 0:
-                                                            # Apply truncation to fallback data too
                                                             final_data = fallback_data[:MAX_RESPONSE_DATA_ROWS]
                                                             data_total_rows = len(fallback_data)
                                                             data_truncated = len(fallback_data) > MAX_RESPONSE_DATA_ROWS
-                                                    if not final_message:
-                                                        final_message = fallback_json.get("message", "")
-                                                    logger.info(
-                                                        "Used fallback JSON extraction from accumulated_text",
-                                                        extra={
-                                                            "component": "supervisor",
-                                                            "request_id": request_id,
-                                                            "has_query": bool(final_query),
-                                                            "has_data": bool(final_data),
-                                                            "has_message": bool(final_message),
-                                                            "event": "fallback_extraction_used"
-                                                        }
-                                                    )
-
-                                            # If message is still empty, use accumulated_text as the message
-                                            if not final_message and accumulated_text:
-                                                # Use accumulated_text but truncate if too long (max 10KB for message)
-                                                MAX_MESSAGE_LENGTH = 10000
-                                                if len(accumulated_text) > MAX_MESSAGE_LENGTH:
-                                                    final_message = accumulated_text[:MAX_MESSAGE_LENGTH] + "... [truncated]"
+                                                    if not final_visualization or final_visualization == {}:
+                                                        final_visualization = fallback_json.get("visualization", {})
+                                                    final_message = fallback_json.get("message", "")
                                                 else:
                                                     final_message = accumulated_text
+
+                                            # Truncate message if too long (max 10KB)
+                                            MAX_MESSAGE_LENGTH = 10000
+                                            if final_message and len(final_message) > MAX_MESSAGE_LENGTH:
+                                                final_message = final_message[:MAX_MESSAGE_LENGTH] + "... [truncated]"
+
+                                            # DEBUG: Log all sources and final values before creating response
+                                            logger.info(
+                                                "[FINAL_RESPONSE_DEBUG] Data sources available",
+                                                extra={
+                                                    "component": "supervisor",
+                                                    "request_id": request_id,
+                                                    "has_supervisor_message_raw": bool(supervisor_message_raw_content),
+                                                    "supervisor_message_raw_length": len(supervisor_message_raw_content) if supervisor_message_raw_content else 0,
+                                                    "supervisor_message_raw_preview": supervisor_message_raw_content[:500] if supervisor_message_raw_content else "NONE",
+                                                    "has_data_source": bool(data_source),
+                                                    "data_source_keys": list(data_source.keys()) if data_source else [],
+                                                    "has_accumulated_text": bool(accumulated_text),
+                                                    "accumulated_text_length": len(accumulated_text) if accumulated_text else 0,
+                                                    "accumulated_text_preview": accumulated_text[:500] if accumulated_text else "NONE",
+                                                    "event": "final_response_debug_sources"
+                                                }
+                                            )
+                                            logger.info(
+                                                "[FINAL_RESPONSE_DEBUG] Final values being used",
+                                                extra={
+                                                    "component": "supervisor",
+                                                    "request_id": request_id,
+                                                    "final_query": final_query[:200] if final_query else "NULL",
+                                                    "final_data_rows": len(final_data) if final_data else 0,
+                                                    "final_data_preview": str(final_data[:2]) if final_data and len(final_data) > 0 else "EMPTY",
+                                                    "final_visualization_keys": list(final_visualization.keys()) if isinstance(final_visualization, dict) else "NOT_DICT",
+                                                    "final_message_length": len(final_message) if final_message else 0,
+                                                    "final_message_preview": final_message[:300] if final_message else "EMPTY",
+                                                    "event": "final_response_debug_values"
+                                                }
+                                            )
 
                                             # Create final response with industry-standard format
                                             result = {
@@ -4691,7 +4817,7 @@ async def handler(payload: Dict[str, Any], context):
                                                     "data": final_data,  # Use truncated data
                                                     "data_total_rows": data_total_rows,  # Include original count
                                                     "data_truncated": data_truncated,  # Include truncation flag
-                                                    "visualization": visualization,  # May be truncated
+                                                    "visualization": final_visualization,  # From raw content or fallback
                                                     "message": final_message,  # Include full message content
                                                     "insights": data_source.get("insights", {}) if data_source else {},
                                                     "agent_metrics": agent_metrics_dict
