@@ -1051,6 +1051,63 @@ def _emit_pipeline_progress(stage: str, status: str, request_id: str = None, ses
     return event
 
 
+def _emit_agent_thinking(
+    agent: str,
+    thinking: str,
+    stage: str = None,
+    request_id: str = None,
+    session_id: str = None,
+    **kwargs
+) -> Dict[str, Any]:
+    """
+    Creates agent thinking events for streaming responses.
+
+    These events surface the reasoning/thinking process of agents to the frontend,
+    providing visibility into what the AI is doing at each step.
+
+    Args:
+        agent: Agent name (supervisor, metadata, sql, visualization)
+        thinking: Human-readable thinking/reasoning text
+        stage: Current pipeline stage (optional)
+        request_id: Request ID for metadata
+        session_id: Session ID for metadata
+        **kwargs: Optional fields:
+            - tool_name: Name of tool being called
+            - inputs: Input data being processed
+            - decision: Decision made by agent
+
+    Returns:
+        Dictionary with agent thinking event structure
+    """
+    timestamp = int(time.time() * 1000)
+
+    event = {
+        "event_type": "agent_thinking",
+        "source": f"{agent}_agent",
+        "timestamp": timestamp,
+        "data": {
+            "agent": agent,
+            "thinking": thinking,
+        },
+        "metadata": {
+            "request_id": request_id or "unknown",
+            "session_id": session_id or request_id or "unknown"
+        }
+    }
+
+    # Add optional fields
+    if stage:
+        event["data"]["stage"] = stage
+    if "tool_name" in kwargs:
+        event["data"]["tool_name"] = kwargs["tool_name"]
+    if "inputs" in kwargs:
+        event["data"]["inputs"] = kwargs["inputs"]
+    if "decision" in kwargs:
+        event["data"]["decision"] = kwargs["decision"]
+
+    return event
+
+
 def _extract_json_from_text(text: str) -> Optional[Dict[str, Any]]:
     """
     Extract JSON object from text that may contain markdown or other formatting.
@@ -2901,6 +2958,26 @@ async def handler(payload: Dict[str, Any], context):
 
         yield _emit_pipeline_progress("router", "completed", message=f"Request routed to {routing_decision}")
 
+        # Emit thinking event for routing decision
+        if question_id:
+            yield _emit_agent_thinking(
+                "supervisor",
+                f"Detected FAQ question (ID: {question_id}). Will retrieve pre-configured SQL and execute directly.",
+                stage="router",
+                request_id=request_id,
+                session_id=session_id,
+                decision=routing_decision
+            )
+        elif question:
+            yield _emit_agent_thinking(
+                "supervisor",
+                f"Analyzing question: '{question[:100]}{'...' if len(question) > 100 else ''}'. Routing to Supervisor Agent for orchestration.",
+                stage="router",
+                request_id=request_id,
+                session_id=session_id,
+                decision=routing_decision
+            )
+
         # Stage 2: Guardrails - Request validation
         # Note: Guardrails validation is skipped, but we still validate basic request parameters for error handling
         if not question_id and not question:
@@ -3355,6 +3432,13 @@ async def handler(payload: Dict[str, Any], context):
 
                         # Stage: Supervisor - Invoke Supervisor Agent LLM for orchestration
                         yield _emit_pipeline_progress("supervisor", "in_progress", message="Supervisor Agent orchestrating specialized agents")
+                        yield _emit_agent_thinking(
+                            "supervisor",
+                            f"Starting orchestration for question: '{question[:80]}{'...' if len(question) > 80 else ''}'. Will coordinate metadata discovery, SQL generation, and visualization creation.",
+                            stage="supervisor",
+                            request_id=request_id,
+                            session_id=session_id
+                        )
 
                         supervisor_start = time.time()
                         logger.info(
@@ -3929,17 +4013,21 @@ async def handler(payload: Dict[str, Any], context):
                                                     content = getattr(
                                                         final_message, 'content', [])
 
-                                                # Only extract text from final_message if we haven't received it from deltas
-                                                # This prevents double accumulation (text from deltas + text from ModelStopReason final_message)
-                                                if content and not text_received_from_deltas:
+                                                # Process content blocks from final_message
+                                                # - Text: Only extract if not already received from deltas (prevents double accumulation)
+                                                # - toolUse/toolResult: ALWAYS extract (needed for pipeline_progress events)
+                                                if content:
                                                     for content_block in content:
                                                         if isinstance(content_block, dict):
                                                             if "text" in content_block:
-                                                                text_content = content_block["text"]
-                                                                if text_content:
-                                                                    accumulated_text += text_content
-                                                                    text_received_from_deltas = True
+                                                                # Only extract text if not already received from deltas
+                                                                if not text_received_from_deltas:
+                                                                    text_content = content_block["text"]
+                                                                    if text_content:
+                                                                        accumulated_text += text_content
+                                                                        text_received_from_deltas = True
                                                             elif "toolUse" in content_block:
+                                                                # ALWAYS extract toolUse for pipeline_progress events
                                                                 tool_calls.append(
                                                                     content_block["toolUse"])
                                                             elif "toolResult" in content_block:
@@ -4034,21 +4122,45 @@ async def handler(payload: Dict[str, Any], context):
                                                         tool_name = tool_call.get(
                                                             "name", "")
 
-                                                        # Emit progress based on tool name
+                                                        # Emit progress and thinking based on tool name
                                                         if tool_name == "metadata_agent_tool":
                                                             yield _emit_pipeline_progress("metadata", "in_progress", request_id=request_id, session_id=session_id, message="Discovering relevant tables and columns")
+                                                            yield _emit_agent_thinking(
+                                                                "metadata",
+                                                                "Analyzing the question to identify relevant database tables, columns, and relationships. Examining schema metadata to build the grounding payload.",
+                                                                stage="metadata",
+                                                                request_id=request_id,
+                                                                session_id=session_id,
+                                                                tool_name=tool_name
+                                                            )
                                                             logger.info(
                                                                 "[STREAM] Metadata agent tool requested - id=%s",
                                                                 request_id
                                                             )
                                                         elif tool_name == "query_exec_agent_tool":
                                                             yield _emit_pipeline_progress("sql", "in_progress", request_id=request_id, session_id=session_id, message="Generating SQL query")
+                                                            yield _emit_agent_thinking(
+                                                                "sql",
+                                                                "Generating SQL query based on the grounding payload. Applying filters, aggregations, and joins to retrieve the requested data.",
+                                                                stage="sql",
+                                                                request_id=request_id,
+                                                                session_id=session_id,
+                                                                tool_name=tool_name
+                                                            )
                                                             logger.info(
                                                                 "[STREAM] QueryExec agent tool requested - id=%s",
                                                                 request_id
                                                             )
                                                         elif tool_name == "visualization_agent_tool":
                                                             yield _emit_pipeline_progress("results", "in_progress", request_id=request_id, session_id=session_id, message="Generating visualization")
+                                                            yield _emit_agent_thinking(
+                                                                "visualization",
+                                                                "Analyzing query results to determine the best visualization type. Creating charts, KPIs, and generating strategic insights.",
+                                                                stage="results",
+                                                                request_id=request_id,
+                                                                session_id=session_id,
+                                                                tool_name=tool_name
+                                                            )
                                                             logger.info(
                                                                 "[STREAM] Visualization agent tool requested - id=%s",
                                                                 request_id
