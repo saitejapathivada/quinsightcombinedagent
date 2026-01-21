@@ -4512,9 +4512,26 @@ async def handler(payload: Dict[str, Any], context):
                                     # Extract final response structure from Supervisor Agent result
                                     # Supervisor Agent should return: {query, data, visualization} or similar
                                     # Check for common response formats
+
+                                    # PRIORITY: Check supervisor_message_parsed_data FIRST (from supervisor_message events)
+                                    # This handles cases where accumulated_text is incomplete but supervisor_message has the full JSON
+                                    if supervisor_message_parsed_data and isinstance(supervisor_message_parsed_data, dict):
+                                        if "query" in supervisor_message_parsed_data or "data" in supervisor_message_parsed_data or "visualization" in supervisor_message_parsed_data or "type" in supervisor_message_parsed_data:
+                                            logger.info(
+                                                "Using supervisor_message_parsed_data as primary source (accumulated_text may be incomplete)",
+                                                extra={
+                                                    "component": "supervisor",
+                                                    "request_id": request_id,
+                                                    "accumulated_text_length": len(accumulated_text) if accumulated_text else 0,
+                                                    "supervisor_message_keys": list(supervisor_message_parsed_data.keys()),
+                                                    "event": "using_supervisor_message_data"
+                                                }
+                                            )
+                                            supervisor_result = supervisor_message_parsed_data
+
                                     if isinstance(supervisor_result, dict):
                                         # Check if Supervisor returned structured response
-                                        if "query" in supervisor_result or "data" in supervisor_result or "visualization" in supervisor_result:
+                                        if "query" in supervisor_result or "data" in supervisor_result or "visualization" in supervisor_result or "type" in supervisor_result:
                                             # Supervisor returned structured response - use it directly
                                             total_duration = time.time() - request_start
 
