@@ -42,6 +42,7 @@ import {
   type SupervisorTextDeltaEvent,
   type SupervisorMessageEvent,
   type ToolExecutionResultEvent,
+  type FinalResponseStreamEvent,
 } from "./services/api";
 // Pipeline progress utilities are now handled in DashboardView and ConversationView components
 import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
@@ -1053,10 +1054,18 @@ export default function App() {
     } else if (event.event_type === 'supervisor_message') {
       // Complete message received - use the clean text from this event
       const messageEvent = event as SupervisorMessageEvent;
-      const finalText = messageEvent.data.content[0]?.text || '';
+      const contentItem = messageEvent.data.content[0];
+
+      // Skip toolUse and toolResult messages - only process text messages
+      if (!contentItem?.text) {
+        console.log('[SUPERVISOR_STREAM_HANDLER] Skipping supervisor_message (toolUse/toolResult, no text content)');
+        return;
+      }
+
+      const finalText = contentItem.text;
       const currentMessageId = streamingMessageIdRef.current;
 
-      console.log('[SUPERVISOR_STREAM_HANDLER] Received supervisor message:', {
+      console.log('[SUPERVISOR_STREAM_HANDLER] Received supervisor message with text:', {
         messageId: currentMessageId,
         textLength: finalText.length,
         text: finalText.substring(0, 100),
@@ -1070,115 +1079,176 @@ export default function App() {
         return;
       }
 
+      // Mark as processed to prevent duplicate updates
       if (currentMessageId) {
-        // Mark as processed to prevent duplicate updates
         finalMessageProcessedRef.current.add(currentMessageId);
-
-        // Try to parse as JSON final_response
-        let parsedResponse = null;
-        try {
-          // Try to extract JSON from the text (may be wrapped in markdown code blocks)
-          let jsonText = finalText.trim();
-          // Remove markdown code blocks if present
-          if (jsonText.startsWith('```json')) {
-            jsonText = jsonText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-          } else if (jsonText.startsWith('```')) {
-            jsonText = jsonText.replace(/^```\s*/, '').replace(/\s*```$/, '');
-          }
-
-          const parsed = JSON.parse(jsonText);
-          // Check if it's a valid final_response structure
-          if ((parsed.type === 'final_response' || parsed.query !== undefined) &&
-              (Array.isArray(parsed.data) || parsed.visualization || parsed.insights)) {
-            parsedResponse = parsed;
-            console.log('[SUPERVISOR_STREAM_HANDLER] Parsed JSON final_response:', {
-              hasQuery: !!parsed.query,
-              hasData: !!parsed.data,
-              hasVisualization: !!parsed.visualization,
-              hasInsights: !!parsed.insights
-            });
-          }
-        } catch (e) {
-          // Not JSON or invalid JSON - will display as text
-          console.log('[SUPERVISOR_STREAM_HANDLER] Message is not JSON, displaying as text');
-        }
-
-        if (parsedResponse) {
-          // Remove the streaming message and add structured messages
-          setConversation(prev => prev.filter(msg => msg.id !== currentMessageId));
-
-          // Add pipeline completed message
-          addConversationMessage('assistant-pipeline', 'Pipeline', {});
-
-          // Add query message
-          if (parsedResponse.query && parsedResponse.query !== 'not_called') {
-            setTimeout(() => {
-              addConversationMessage('assistant-query', 'Query', { sql: parsedResponse.query });
-            }, 100);
-          }
-
-          // Add data message with KPIs
-          setTimeout(() => {
-            const tableData = parsedResponse.data === 'not_called' ? [] : (parsedResponse.data || []);
-            const kpis = parsedResponse.visualization?.kpis || [];
-            addConversationMessage('assistant-data', 'Data', {
-              tableData: tableData,
-              convertedData: tableData,
-              kpis: kpis
-            });
-          }, 200);
-
-          // Add visualization message
-          if (parsedResponse.visualization && parsedResponse.visualization !== 'not_called') {
-            setTimeout(() => {
-              const viz = parsedResponse.visualization.visualization || parsedResponse.visualization;
-              const chartData = viz.chart_data?.data || [];
-              addConversationMessage('assistant-visualization', 'Visualization', {
-                description: viz.title || 'Data visualization',
-                type: viz.type || 'bar_chart',
-                chartData: chartData,
-                config: viz.config || {}
-              });
-            }, 300);
-          }
-
-          // Add insights message
-          setTimeout(() => {
-            const insightsData = parsedResponse.insights === 'not_called' ? {} : (parsedResponse.insights || {});
-            const vizInsights = parsedResponse.visualization?.insights || {};
-            addConversationMessage('assistant-insights', 'Insights', {
-              key_findings: insightsData.key_findings || vizInsights.key_findings || [],
-              strategic_analysis: insightsData.strategic_analysis || [],
-              recommendations: insightsData.recommendations || vizInsights.recommendations || []
-            });
-            setIsProcessingConversation(false);
-          }, 400);
-        } else {
-          // Update with clean final text and mark as complete
-          // This message stays in conversation if no new message starts
-          setConversation(prev => {
-            const existingMsg = prev.find(msg => msg.id === currentMessageId);
-            if (existingMsg) {
-              return prev.map(msg =>
-                msg.id === currentMessageId
-                  ? { ...msg, content: finalText, isStreaming: false }
-                  : msg
-              );
-            } else {
-              console.warn('[SUPERVISOR_STREAM_HANDLER] supervisor_message received but message not found, creating it');
-              const newMessage: ConversationMessage = {
-                id: currentMessageId,
-                type: 'assistant-streaming',
-                content: finalText,
-                timestamp: new Date(),
-                isStreaming: false
-              };
-              return [...prev, newMessage];
-            }
-          });
-        }
-        accumulatedStreamTextRef.current = '';
       }
+
+      // Try to parse as JSON final_response
+      let parsedResponse = null;
+      try {
+        // Try to extract JSON from the text (may be wrapped in markdown code blocks)
+        let jsonText = finalText.trim();
+        // Remove markdown code blocks if present
+        if (jsonText.startsWith('```json')) {
+          jsonText = jsonText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+        } else if (jsonText.startsWith('```')) {
+          jsonText = jsonText.replace(/^```\s*/, '').replace(/\s*```$/, '');
+        }
+
+        console.log('[SUPERVISOR_STREAM_HANDLER] Attempting to parse JSON:', jsonText.substring(0, 200));
+
+        const parsed = JSON.parse(jsonText);
+        // Check if it's a valid final_response structure
+        if ((parsed.type === 'final_response' || parsed.query !== undefined) &&
+            (Array.isArray(parsed.data) || parsed.visualization || parsed.insights)) {
+          parsedResponse = parsed;
+          console.log('[SUPERVISOR_STREAM_HANDLER] Parsed JSON final_response:', {
+            hasQuery: !!parsed.query,
+            hasData: !!parsed.data,
+            dataLength: Array.isArray(parsed.data) ? parsed.data.length : 0,
+            hasVisualization: !!parsed.visualization,
+            hasInsights: !!parsed.insights
+          });
+        } else {
+          console.log('[SUPERVISOR_STREAM_HANDLER] JSON parsed but not a valid final_response structure');
+        }
+      } catch (e) {
+        // Not JSON or invalid JSON - will display as text
+        console.log('[SUPERVISOR_STREAM_HANDLER] Message is not JSON, displaying as text. Error:', e);
+      }
+
+      if (parsedResponse) {
+        // Remove the streaming message if exists
+        if (currentMessageId) {
+          setConversation(prev => prev.filter(msg => msg.id !== currentMessageId));
+        }
+
+        // Add pipeline completed message
+        addConversationMessage('assistant-pipeline', 'Pipeline', {});
+
+        // Add query message
+        if (parsedResponse.query && parsedResponse.query !== 'not_called') {
+          setTimeout(() => {
+            addConversationMessage('assistant-query', 'Query', { sql: parsedResponse.query });
+          }, 100);
+        }
+
+        // Add data message with KPIs
+        setTimeout(() => {
+          const tableData = parsedResponse.data === 'not_called' ? [] : (parsedResponse.data || []);
+          const kpis = parsedResponse.visualization?.kpis || [];
+          addConversationMessage('assistant-data', 'Data', {
+            tableData: tableData,
+            convertedData: tableData,
+            kpis: kpis
+          });
+        }, 200);
+
+        // Add visualization message
+        if (parsedResponse.visualization && parsedResponse.visualization !== 'not_called') {
+          setTimeout(() => {
+            const viz = parsedResponse.visualization;
+            let chartData: any[] = [];
+
+            // Get x-axis key from visualization config
+            const xAxisKey = viz.xAxisKey || 'week';
+
+            // Case 1: visualization.data is already an array of objects (new format)
+            // Format: { chartType: "bar", xAxisKey: "week", data: [{week: "...", revenue: 123}, ...] }
+            if (Array.isArray(viz.data) && viz.data.length > 0) {
+              chartData = viz.data.map((item: any) => {
+                // Map the x-axis key to 'name' for the chart component
+                const dataPoint: any = { name: item[xAxisKey] || item.name || item.label };
+                // Copy all other fields
+                Object.keys(item).forEach(key => {
+                  if (key !== xAxisKey) {
+                    dataPoint[key] = item[key];
+                  }
+                });
+                // Add 'value' for single-metric charts
+                const valueKeys = Object.keys(item).filter(k => k !== xAxisKey && typeof item[k] === 'number');
+                if (valueKeys.length === 1) {
+                  dataPoint.value = item[valueKeys[0]];
+                }
+                return dataPoint;
+              });
+            }
+            // Case 2: Nested visualization.visualization structure
+            else if (viz.visualization?.data && Array.isArray(viz.visualization.data)) {
+              const nestedViz = viz.visualization;
+              const nestedXKey = nestedViz.xAxisKey || 'week';
+              chartData = nestedViz.data.map((item: any) => ({
+                name: item[nestedXKey] || item.name,
+                ...item
+              }));
+            }
+            // Case 3: chart_data.data format
+            else if (viz.chart_data?.data && Array.isArray(viz.chart_data.data)) {
+              chartData = viz.chart_data.data;
+            }
+
+            // Determine chart type (handle both 'type' and 'chartType')
+            const chartType = viz.chartType || viz.type || viz.visualization?.type || 'bar';
+
+            console.log('[SUPERVISOR_STREAM_HANDLER] Visualization data transformed:', {
+              chartType,
+              chartDataLength: chartData.length,
+              chartDataSample: chartData.slice(0, 2),
+              xAxisKey,
+              rawVisualization: viz
+            });
+
+            addConversationMessage('assistant-visualization', 'Visualization', {
+              description: viz.title || viz.visualization?.title || 'Data visualization',
+              type: chartType,
+              chartData: chartData,
+              config: viz.config || viz.visualization?.config || {},
+              charts: viz.charts
+            });
+          }, 300);
+        }
+
+        // Add insights message
+        setTimeout(() => {
+          const insightsData = parsedResponse.insights === 'not_called' ? {} : (parsedResponse.insights || {});
+          const vizInsights = parsedResponse.visualization?.insights || {};
+          addConversationMessage('assistant-insights', 'Insights', {
+            key_findings: insightsData.key_findings || vizInsights.key_findings || [],
+            strategic_analysis: insightsData.strategic_analysis || [],
+            recommendations: insightsData.recommendations || vizInsights.recommendations || []
+          });
+          setIsProcessingConversation(false);
+        }, 400);
+      } else if (currentMessageId) {
+        // Not a structured JSON response - update with clean final text and mark as complete
+        setConversation(prev => {
+          const existingMsg = prev.find(msg => msg.id === currentMessageId);
+          if (existingMsg) {
+            return prev.map(msg =>
+              msg.id === currentMessageId
+                ? { ...msg, content: finalText, isStreaming: false }
+                : msg
+            );
+          } else {
+            console.warn('[SUPERVISOR_STREAM_HANDLER] supervisor_message received but message not found, creating it');
+            const newMessage: ConversationMessage = {
+              id: currentMessageId,
+              type: 'assistant-streaming',
+              content: finalText,
+              timestamp: new Date(),
+              isStreaming: false
+            };
+            return [...prev, newMessage];
+          }
+        });
+      }
+      accumulatedStreamTextRef.current = '';
+    } else if (event.event_type === 'final_response') {
+      // IGNORED: final_response from backend is empty/unreliable
+      // All data comes from supervisor_message (after supervisor_text_delta)
+      console.log('[SUPERVISOR_STREAM_HANDLER] Ignoring final_response event - using supervisor_message instead');
+      return;
     } else if (event.event_type === 'tool_execution_result') {
       // Handle tool execution results - add query, data, visualization to conversation
       const toolEvent = event as ToolExecutionResultEvent;
