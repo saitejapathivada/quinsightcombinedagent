@@ -101,7 +101,6 @@ import json
 import logging
 import asyncio
 import threading
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -355,340 +354,54 @@ def _run_async_in_thread(coro_func, *args, **kwargs):
 
 
 def _load_generation_prompts() -> tuple[str, str]:
-    """
-    Load SQL generation prompt templates from files.
-    
-    This function implements a singleton pattern with caching, loading prompts only once
-    per process. It tries multiple file paths to support both Docker container and local
-    development environments.
-    
-    Path Resolution Order:
-        1. /app/prompts/queryexec/system.md (Docker container path)
-        2. Relative path from tool.py location
-        3. prompts/queryexec/system.md (current working directory)
-        4. ./prompts/queryexec/system.md (relative to CWD)
-    
-    Returns:
-        Tuple containing:
-            - system_prompt: System prompt template string (or fallback if file not found)
-            - fewshots: Few-shot examples string (empty string if file not found)
-    
-    Note:
-        Prompts are cached after first load. Subsequent calls return cached values.
-        This matches the pattern used in the viz agent for consistency.
-    """
+    """Load SQL generation prompt templates from files."""
     global _generation_system_prompt, _generation_fewshots
-    
+
     if _generation_system_prompt is not None and _generation_fewshots is not None:
         return _generation_system_prompt, _generation_fewshots
-    
-    # Try multiple paths: Docker container path, then relative paths for local development
-    system_prompt_paths = [
-        Path('/app/prompts/queryexec/system.md'),  # Docker container path
-    ]
-    
-    # Add path relative to this file location
+
+    from shared.prompt_loader import load_prompt
+
+    # Load system prompt - fail if not found (no fallback)
+    system_prompt = load_prompt('queryexec', 'system.md')
+
+    # Load fewshots (optional - warn if missing but continue)
     try:
-        tool_file = Path(__file__).resolve()
-        relative_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'system.md'
-        system_prompt_paths.append(relative_path)
-        logger.debug(
-            "Trying relative path from tool.py",
-            extra={
-                "component": "queryexec",
-                "relative_path": str(relative_path),
-                "event": "trying_relative_path"
-            }
-        )
-    except Exception as e:
-        logger.debug(
-            "Could not resolve path from __file__",
-            extra={
-                "component": "queryexec",
-                "error": str(e),
-                "event": "path_resolution_failed"
-            }
-        )
-    
-    # Add paths relative to current working directory
-    system_prompt_paths.extend([
-        Path('prompts/queryexec/system.md'),
-        Path('./prompts/queryexec/system.md')
-    ])
-    
-    # Try to load system prompt from file
-    system_prompt = None
-    loaded = False
-    for prompt_path in system_prompt_paths:
-        try:
-            if prompt_path.exists() and prompt_path.is_file():
-                with open(prompt_path, 'r', encoding='utf-8') as f:
-                    system_prompt = f.read()
-                logger.info(
-                    "Loaded generation system prompt from file",
-                    extra={
-                        "component": "queryexec",
-                        "prompt_path": str(prompt_path),
-                        "event": "prompt_loaded"
-                    }
-                )
-                loaded = True
-                break
-        except Exception as e:
-            logger.debug(
-                "Failed to load prompt from file",
-                extra={
-                    "component": "queryexec",
-                    "prompt_path": str(prompt_path),
-                    "error": str(e),
-                    "event": "prompt_load_failed"
-                }
-            )
-            continue
-    
-    # If not loaded, use default prompt
-    if not loaded or not system_prompt:
-        logger.warning("Generation system prompt file not found in any location, using default prompt")
-        system_prompt = (
-            "Generate a safe SQL SELECT query for Amazon Redshift.\n"
-            "Only use allowed tables and columns.\n"
-            "Maximum rows: {max_rows}\n"
-            "Allowed tables:\n{allowed_tables_list}\n"
-            "Allowed columns:\n{allowed_columns_list}\n"
-            "Semantic context:\n{semantic_context}\n"
-        )
-    
-    # Load fewshots examples
-    fewshots_prompt = None
-    fewshots_paths = []
-    
-    # Try multiple paths for fewshots.md
-    try:
-        tool_file = Path(__file__).resolve()
-        relative_fewshots_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'fewshots.md'
-        fewshots_paths.append(relative_fewshots_path)
-    except Exception as e:
-        logger.debug(
-            "Could not resolve fewshots path from __file__",
-            extra={
-                "component": "queryexec",
-                "error": str(e),
-                "event": "fewshots_path_resolution_failed"
-            }
-        )
-    
-    # Add Docker and relative paths
-    fewshots_paths.extend([
-        Path('/app/prompts/queryexec/fewshots.md'),  # Docker container path
-        Path('prompts/queryexec/fewshots.md'),
-        Path('./prompts/queryexec/fewshots.md')
-    ])
-    
-    # Try to load fewshots from file
-    for fewshots_path in fewshots_paths:
-        try:
-            if fewshots_path.exists() and fewshots_path.is_file():
-                with open(fewshots_path, 'r', encoding='utf-8') as f:
-                    fewshots_prompt = f.read()
-                logger.info(
-                    "Loaded generation fewshots from file",
-                    extra={
-                        "component": "queryexec",
-                        "fewshots_path": str(fewshots_path),
-                        "event": "fewshots_loaded"
-                    }
-                )
-                break
-        except Exception as e:
-            logger.debug(
-                "Failed to load fewshots from file",
-                extra={
-                    "component": "queryexec",
-                    "fewshots_path": str(fewshots_path),
-                    "error": str(e),
-                    "event": "fewshots_load_failed"
-                }
-            )
-            continue
-    
-    if not fewshots_prompt:
-        logger.warning("Generation fewshots file not found in any location - continuing without examples")
-        fewshots_prompt = ""
-    
+        fewshots = load_prompt('queryexec', 'fewshots.md')
+    except FileNotFoundError:
+        logger.warning("fewshots.md not found, using system prompt only")
+        fewshots = ""
+
     # Cache prompts
     _generation_system_prompt = system_prompt
-    _generation_fewshots = fewshots_prompt
-    
+    _generation_fewshots = fewshots
+
     return _generation_system_prompt, _generation_fewshots
 
 
 def _load_validation_prompts() -> tuple[str, str]:
-    """
-    Load SQL validation prompt templates from files.
-    
-    This function implements a singleton pattern with caching, loading prompts only once
-    per process. It tries multiple file paths to support both Docker container and local
-    development environments.
-    
-    Path Resolution Order:
-        1. /app/prompts/queryexec/validation_system.md (Docker container path)
-        2. Relative path from tool.py location
-        3. prompts/queryexec/validation_system.md (current working directory)
-        4. ./prompts/queryexec/validation_system.md (relative to CWD)
-    
-    Returns:
-        Tuple containing:
-            - system_prompt: Validation system prompt template string (or fallback if file not found)
-            - fewshots: Validation few-shot examples string (empty string if file not found)
-    
-    Note:
-        Prompts are cached after first load. Subsequent calls return cached values.
-        This matches the pattern used in the viz agent for consistency.
-    """
+    """Load SQL validation prompt templates from files."""
     global _validation_system_prompt, _validation_fewshots
-    
+
     if _validation_system_prompt is not None and _validation_fewshots is not None:
         return _validation_system_prompt, _validation_fewshots
-    
-    # Try multiple paths: Docker container path, then relative paths for local development
-    system_prompt_paths = [
-        Path('/app/prompts/queryexec/validation_system.md'),  # Docker container path
-    ]
-    
-    # Add path relative to this file location
+
+    from shared.prompt_loader import load_prompt
+
+    # Load system prompt - fail if not found (no fallback)
+    system_prompt = load_prompt('queryexec', 'validation_system.md')
+
+    # Load fewshots (optional - warn if missing but continue)
     try:
-        tool_file = Path(__file__).resolve()
-        relative_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'validation_system.md'
-        system_prompt_paths.append(relative_path)
-        logger.debug(
-            "Trying relative path from tool.py",
-            extra={
-                "component": "queryexec",
-                "relative_path": str(relative_path),
-                "event": "trying_relative_path"
-            }
-        )
-    except Exception as e:
-        logger.debug(
-            "Could not resolve path from __file__",
-            extra={
-                "component": "queryexec",
-                "error": str(e),
-                "event": "path_resolution_failed"
-            }
-        )
-    
-    # Add paths relative to current working directory
-    system_prompt_paths.extend([
-        Path('prompts/queryexec/validation_system.md'),
-        Path('./prompts/queryexec/validation_system.md')
-    ])
-    
-    # Try to load system prompt from file
-    system_prompt = None
-    loaded = False
-    for prompt_path in system_prompt_paths:
-        try:
-            if prompt_path.exists() and prompt_path.is_file():
-                with open(prompt_path, 'r', encoding='utf-8') as f:
-                    system_prompt = f.read()
-                logger.info(
-                    "Loaded validation system prompt from file",
-                    extra={
-                        "component": "queryexec",
-                        "prompt_path": str(prompt_path),
-                        "event": "validation_prompt_loaded"
-                    }
-                )
-                loaded = True
-                break
-        except Exception as e:
-            logger.debug(
-                "Failed to load prompt from file",
-                extra={
-                    "component": "queryexec",
-                    "prompt_path": str(prompt_path),
-                    "error": str(e),
-                    "event": "prompt_load_failed"
-                }
-            )
-            continue
-    
-    # If not loaded, use default prompt
-    if not loaded or not system_prompt:
-        logger.warning("Validation system prompt file not found in any location, using default prompt")
-        system_prompt = (
-            "Validate the SQL query against the user's question and authorized tables.\n"
-            "Respond with JSON: {{\"authorized\": true/false, \"authorization_message\": \"...\"}}\n"
-            "User question: {user_question}\n"
-            "SQL query: {sql_query}\n"
-            "Allowed tables:\n{allowed_tables_list}\n"
-            "Allowed columns:\n{allowed_columns_list}\n"
-            "Semantic context:\n{semantic_context}\n"
-            "Max rows: {max_rows}\n"
-        )
-    
-    # Load fewshots examples
-    fewshots_prompt = None
-    fewshots_paths = []
-    
-    # Try multiple paths for validation_fewshots.md
-    try:
-        tool_file = Path(__file__).resolve()
-        relative_fewshots_path = tool_file.parent.parent.parent / 'prompts' / 'queryexec' / 'validation_fewshots.md'
-        fewshots_paths.append(relative_fewshots_path)
-    except Exception as e:
-        logger.debug(
-            "Could not resolve validation fewshots path from __file__",
-            extra={
-                "component": "queryexec",
-                "error": str(e),
-                "event": "validation_fewshots_path_resolution_failed"
-            }
-        )
-    
-    # Add Docker and relative paths
-    fewshots_paths.extend([
-        Path('/app/prompts/queryexec/validation_fewshots.md'),  # Docker container path
-        Path('prompts/queryexec/validation_fewshots.md'),
-        Path('./prompts/queryexec/validation_fewshots.md')
-    ])
-    
-    # Try to load fewshots from file
-    for fewshots_path in fewshots_paths:
-        try:
-            if fewshots_path.exists() and fewshots_path.is_file():
-                with open(fewshots_path, 'r', encoding='utf-8') as f:
-                    fewshots_prompt = f.read()
-                logger.info(
-                    "Loaded validation fewshots from file",
-                    extra={
-                        "component": "queryexec",
-                        "fewshots_path": str(fewshots_path),
-                        "event": "validation_fewshots_loaded"
-                    }
-                )
-                break
-        except Exception as e:
-            logger.debug(
-                "Failed to load fewshots from file",
-                extra={
-                    "component": "queryexec",
-                    "fewshots_path": str(fewshots_path),
-                    "error": str(e),
-                    "event": "fewshots_load_failed"
-                }
-            )
-            continue
-    
-    if not fewshots_prompt:
-        logger.warning("Validation fewshots file not found in any location - continuing without examples")
-        fewshots_prompt = ""
-    
+        fewshots = load_prompt('queryexec', 'validation_fewshots.md')
+    except FileNotFoundError:
+        logger.warning("validation_fewshots.md not found, using system prompt only")
+        fewshots = ""
+
     # Cache prompts
     _validation_system_prompt = system_prompt
-    _validation_fewshots = fewshots_prompt
-    
+    _validation_fewshots = fewshots
+
     return _validation_system_prompt, _validation_fewshots
 
 

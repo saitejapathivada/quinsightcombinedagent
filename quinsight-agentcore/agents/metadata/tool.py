@@ -618,87 +618,11 @@ def _create_metadata_agent(instructions_type: str = "default") -> Agent:
         }
     )
     try:
-        # Try multiple paths for system prompt
-        prompt_paths = [
-            Path('/app/prompts/metadata/system.md'),  # Docker container path
-        ]
-        
-        # Add path relative to this file location
-        try:
-            tool_file = Path(__file__).resolve()
-            relative_path = tool_file.parent.parent.parent / 'prompts' / 'metadata' / 'system.md'
-            prompt_paths.append(relative_path)
-            logger.debug(
-                "Trying relative path from tool.py",
-                extra={
-                    "component": "metadata",
-                    "relative_path": str(relative_path),
-                    "event": "trying_relative_path"
-                }
-            )
-        except Exception as e:
-            logger.debug(
-                "Could not resolve path from __file__",
-                extra={
-                    "component": "metadata",
-                    "error": str(e),
-                    "event": "path_resolution_failed"
-                }
-            )
-        
-        # Add paths relative to current working directory
-        prompt_paths.extend([
-            Path('prompts/metadata/system.md'),
-            Path('./prompts/metadata/system.md')
-        ])
-        
-        # Try to load system prompt from file
-        system_prompt = None
-        loaded = False
-        for prompt_path in prompt_paths:
-            try:
-                if prompt_path.exists() and prompt_path.is_file():
-                    with open(prompt_path, 'r', encoding='utf-8') as f:
-                        system_prompt = f.read()
-                    logger.info(
-                        "Loaded system prompt from file",
-                        extra={
-                            "component": "metadata",
-                            "prompt_path": str(prompt_path),
-                            "event": "prompt_loaded"
-                        }
-                    )
-                    loaded = True
-                    break
-            except Exception as e:
-                logger.debug(
-                    "Failed to load prompt from file",
-                    extra={
-                        "component": "metadata",
-                        "prompt_path": str(prompt_path),
-                        "error": str(e),
-                        "event": "prompt_load_failed"
-                    }
-                )
-                continue
-        
-        # If not loaded, use default prompt
-        if not loaded or not system_prompt:
-            logger.warning("System prompt file not found in any location, using default prompt")
-            system_prompt = """You are a metadata grounding agent. Convert natural language questions to structured grounding payloads.
+        from shared.prompt_loader import load_prompt
 
-Your role is to analyze the user's question and extract structured information about:
-- Tables involved
-- Columns needed
-- Joins required
-- Filters to apply
-- Grouping and aggregations
-- Calculated formulas
+        # Load system prompt - fail if not found (no fallback)
+        system_prompt = load_prompt('metadata', 'system.md')
 
-Use the metadata instructions provided below to understand the available schema, columns, tables, joins, and formulas.
-
-Return ONLY valid JSON matching the grounding payload structure - no explanations or text outside the JSON."""
-        
         # Load instructions from DynamoDB for THIS instructions_type
         db_instructions = _load_metadata_instructions(instructions_type)
         
@@ -722,11 +646,7 @@ Return ONLY valid JSON matching the grounding payload structure - no explanation
                     "event": "using_system_prompt_only"
                 }
             )
-        
-        # Ensure system_prompt is set
-        if not system_prompt:
-            raise ValueError("system_prompt is not set - this should never happen")
-        
+
         # Load model ID from config file
         config = _load_config()
         try:

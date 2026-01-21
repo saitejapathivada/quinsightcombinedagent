@@ -16,7 +16,6 @@ import os
 import time
 import threading
 import boto3
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from contextlib import contextmanager
 
@@ -285,7 +284,6 @@ except Exception as e:
     CLAUDE_MODEL_ID = os.getenv('CLAUDE_MODEL_ID', 'mistral.mistral-large-2407-v1:0')
     ENABLE_HEURISTICS = os.getenv('ENABLE_VIZ_HEURISTICS', 'true').lower() in ('true', '1', 'yes', 'on')
 BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
-PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v4')
 
 # Constants
 MAX_LOG_RESPONSE_LENGTH = float('inf')
@@ -296,55 +294,10 @@ MAX_JSON_SIZE_FOR_AGENT = float('inf')
 _viz_agent_singleton = None
 
 
-def _load_file_from_paths(filename: str, base_paths: List[Path]) -> Optional[str]:
-    """Load a file by trying multiple paths."""
-    for base_path in base_paths:
-        try:
-            file_path = base_path / filename if isinstance(base_path, Path) else Path(base_path) / filename
-            if file_path.exists() and file_path.is_file():
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                logger.info(
-                    "Loaded file",
-                    extra={
-                        "component": "viz",
-                        "filename": filename,
-                        "file_path": str(file_path),
-                        "event": "file_loaded"
-                    }
-                )
-                return content
-        except Exception as e:
-            logger.debug(
-                "Failed to load file",
-                extra={
-                    "component": "viz",
-                    "filename": filename,
-                    "file_path": str(file_path),
-                    "error": str(e),
-                    "event": "file_load_failed"
-                }
-            )
-            continue
-    return None
-
-
-def _get_prompt_filenames() -> Tuple[str, str]:
-    """Get prompt filenames based on PROMPT_VERSION."""
-    if PROMPT_VERSION == 'v4':
-        return 'system_v4.md', 'fewshots_v4.md'
-    elif PROMPT_VERSION == 'v3':
-        return 'system_v3.md', 'fewshots.md'
-    elif PROMPT_VERSION == 'v2':
-        return 'system_v2.md', 'fewshots.md'
-    else:
-        return 'system.md', 'fewshots.md'
-
-
 def _create_viz_agent() -> Agent:
     """Create and initialize Strands Agent for visualization generation."""
     global _viz_agent_singleton
-    
+
     if _viz_agent_singleton is None:
         logger.info("Initializing Visualization Agent (singleton)")
         logger.info(
@@ -356,56 +309,19 @@ def _create_viz_agent() -> Agent:
             }
         )
         try:
-            prompt_paths = [Path('/app/prompts/viz')]
+            from shared.prompt_loader import load_prompt
+
+            # Load system prompt - fail if not found (no fallback)
+            system_prompt = load_prompt('viz', 'system_v4.md')
+
+            # Load fewshots (optional - warn if missing but continue)
             try:
-                tool_file = Path(__file__).resolve()
-                relative_path = tool_file.parent.parent.parent / 'prompts' / 'viz'
-                prompt_paths.append(relative_path)
-            except Exception:
-                pass
-            prompt_paths.extend([Path('prompts/viz'), Path('./prompts/viz')])
-            
-            prompt_filename, fewshots_filename = _get_prompt_filenames()
-            system_prompt = _load_file_from_paths(prompt_filename, prompt_paths)
-            
-            if not system_prompt:
-                logger.warning("System prompt file not found, using default prompt")
-                system_prompt = """You are a data visualization expert. Analyze SQL query results and generate visualizations.
+                fewshots = load_prompt('viz', 'fewshots_v4.md')
+                system_prompt = f"{system_prompt}\n\n{fewshots}"
+                logger.info("Loaded system_v4.md and fewshots_v4.md")
+            except FileNotFoundError:
+                logger.warning("fewshots_v4.md not found, using system prompt only")
 
-CRITICAL OUTPUT FORMAT: Your response MUST be a single JSON object with this exact structure:
-{
-  "query": "<the original SQL query from the input message>",
-  "result": [<the original query results array from the input message>],
-  "visualization": {
-    "status": "complete",
-    "kpis": [...],
-    "data": {...},
-    "visualization": {...},
-    "insights": {...},
-    "metadata": {...}
-  }
-}
-
-You MUST extract the SQL query and query results from the input message and include them in your response. The visualization field contains the visualization JSON.
-
-Return ONLY valid JSON - no explanations or text outside the JSON."""
-            
-            fewshots_prompt = _load_file_from_paths(fewshots_filename, prompt_paths)
-            if fewshots_prompt:
-                system_prompt = system_prompt + "\n\n" + fewshots_prompt
-                logger.info("Fewshots examples appended to system prompt")
-            
-            logger.info(
-                "Using prompt version",
-                extra={
-                    "component": "viz",
-                    "prompt_version": PROMPT_VERSION,
-                    "system_filename": prompt_filename,
-                    "fewshots_filename": fewshots_filename,
-                    "event": "prompt_version_selected"
-                }
-            )
-            
             _viz_agent_singleton = Agent(
                 model=CLAUDE_MODEL_ID,
                 name="quinsight_viz_agent",
@@ -425,7 +341,7 @@ Return ONLY valid JSON - no explanations or text outside the JSON."""
                 exc_info=True
             )
             raise
-    
+
     return _viz_agent_singleton
 
 
@@ -1057,51 +973,15 @@ def _invoke_viz_agent(enhanced_message: str, system_prompt: str) -> Tuple[str, A
 
 
 def _build_enhanced_message(sql_query: str, result_json: str, row_count: int, row_count_note: str, heuristics_context: str) -> str:
-    """Build enhanced message for Claude based on prompt version."""
-    if PROMPT_VERSION == 'v4':
-        message = f"""SQL Query:
+    """Build enhanced message for Claude."""
+    message = f"""SQL Query:
 {sql_query}
 
 Query Results ({row_count} rows{row_count_note}):
 {result_json}"""
-        if heuristics_context:
-            message += f"\n\nData Analysis Context:\n{heuristics_context}"
-        message += "\n\nGenerate the visualization JSON following the structure and guidelines in your system prompt."
-    else:
-        message = f"""Analyze the following SQL query results and generate a complete visualization.
-
-SQL Query:
-{sql_query}
-
-Query Results ({row_count} rows{row_count_note}):
-{result_json}"""
-        if heuristics_context:
-            message += f"\n\nData Analysis Context:\n{heuristics_context}"
-        message += """
-
-Generate a structured visualization response with:
-- chart_type: The most appropriate chart type (bar, line, pie, etc.)
-- chart_data: Recharts compatible data structure (array of objects with named properties)
-- kpis: Key performance indicators extracted from the data
-- insights: Data-driven insights
-- recommendations: Actionable recommendations
-
-Return the response as valid JSON matching the VisualizationOutput schema.
-Your response MUST be a single JSON object with this exact structure:
-{
-  "query": "<the original SQL query from above>",
-  "result": [<the original query results array from above>],
-  "visualization": {
-    "status": "complete",
-    "kpis": [...],
-    "data": {...},
-    "visualization": {...},
-    "insights": {...},
-    "metadata": {...}
-  }
-}
-
-Return ONLY valid JSON - no explanations or text outside the JSON."""
+    if heuristics_context:
+        message += f"\n\nData Analysis Context:\n{heuristics_context}"
+    message += "\n\nGenerate the visualization JSON following the structure and guidelines in your system prompt."
     return message
 
 
@@ -1321,7 +1201,7 @@ def visualization_agent_tool(
                 "enhanced_message_length": len(enhanced_message),
                 "metadata": parsed_metadata,
                 "model_id": CLAUDE_MODEL_ID,
-                "prompt_version": PROMPT_VERSION
+                "prompt_version": "v4"
             }
             logger.info(
                 "VIZ_AGENT_REQUEST",

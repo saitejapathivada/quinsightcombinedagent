@@ -79,7 +79,6 @@ from strands.types._events import (
 )
 import strands.telemetry.tracer as strands_tracer
 from typing import Dict, Any, Optional, List, Tuple
-from pathlib import Path
 from contextlib import contextmanager
 import json
 import re
@@ -1863,59 +1862,27 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
 
 # Load system prompt from file for Supervisor Agent
 # The system prompt defines the Supervisor's role, available tools, and routing logic
-# Path resolution supports both Docker container (/app/prompts/...) and local development
-_prompt_path = Path(__file__).parent.parent.parent / \
-    'prompts' / 'supervisor' / 'system.md'
-_system_prompt = ""
-if _prompt_path.exists():
+from shared.prompt_loader import load_prompt
+
+try:
+    _system_prompt = load_prompt('supervisor', 'system.md')
     logger.info(
-        "Loading system prompt from file",
+        "Loaded supervisor system prompt",
         extra={
             "component": "supervisor",
-            "prompt_path": str(_prompt_path),
-            "event": "prompt_load"
+            "event": "prompt_loaded"
         }
     )
-    with open(_prompt_path, 'r') as f:
-        _system_prompt = f.read()
-else:
-    logger.warning(
-        "System prompt file not found, using default prompt",
+except FileNotFoundError as e:
+    logger.error(
+        "Supervisor system prompt not found",
         extra={
             "component": "supervisor",
-            "prompt_path": str(_prompt_path),
+            "error": str(e),
             "event": "prompt_not_found"
         }
     )
-    _system_prompt = """You are the Supervisor Agent for Quinstreet data analytics platform.
-
-Available Tools:
-1. fetch_faq_data: Fetch FAQ data from DynamoDB and execute SQL query on Redshift
-   - Use when: question_id is provided
-   - Returns: {"sql_query": str, "results": List[Dict], "question_id": str}
-
-2. visualization_agent_tool: Generate visualizations, charts, KPIs, and insights from query results
-   - Use when: You have SQL query results that need visualization
-   - Returns: JSON string with {"query": str, "result": List[Dict], "visualization": Dict}
-
-3. query_exec_agent_tool: Generate SQL from natural language and execute on Redshift
-   - Use when: User asks a natural language question about data (when question_id is NOT provided)
-   - Args: user_question (required), metadata_context (optional), execution_context (optional)
-   - Returns: JSON string with query execution results including SQL, data, and status
-
-Workflow for FAQ Path:
-1. When question_id is provided:
-   - Call fetch_faq_data(question_id) to get SQL query and results
-   - If results are returned successfully, call visualization_agent_tool(sql_query, results, {"question_id": question_id})
-   - Return the visualization response
-
-Workflow for Custom Data Questions:
-1. When question is provided (without question_id):
-   - Call query_exec_agent_tool(user_question=question, metadata_context={...}, execution_context={...})
-   - The tool will generate SQL, authorize it, and execute if authorized
-   - Optionally call visualization_agent_tool if visualization is needed
-   - Return the structured response with query results
-"""
+    raise
 
 # Collect tools list for Supervisor Agent
 # Tools are registered with the Strands Agent so they can be invoked by the LLM
