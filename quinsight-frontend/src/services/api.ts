@@ -1303,7 +1303,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
       method: 'POST',
         headers,
         body: requestBody,
-      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
+        signal: AbortSignal.timeout(300000), // 5 minute timeout for SSE streams
     });
 
       const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -2299,7 +2299,7 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
         method: 'POST',
         headers,
         body: requestBody,
-        signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
+        signal: AbortSignal.timeout(300000), // 5 minute timeout for SSE streams
       });
 
       console.log('FAQ Response received:', {
