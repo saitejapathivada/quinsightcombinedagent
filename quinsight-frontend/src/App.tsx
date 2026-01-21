@@ -46,6 +46,7 @@ import {
 } from "./services/api";
 // Pipeline progress utilities are now handled in DashboardView and ConversationView components
 import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
+import { transformVisualization } from "./utils/visualizationTransformer";
 import { 
   extractMetricsFromAgentMetrics, 
   createEmptySessionMetrics 
@@ -1119,6 +1120,73 @@ export default function App() {
       }
 
       if (parsedResponse) {
+        // Check if this is a simple message (all pipeline fields are "not_called")
+        const isConversationalResponse =
+          parsedResponse.query === 'not_called' &&
+          parsedResponse.data === 'not_called' &&
+          parsedResponse.visualization === 'not_called' &&
+          parsedResponse.insights === 'not_called';
+
+        if (isConversationalResponse) {
+          // Build message from explicit message field OR from non-standard fields
+          let messageText = parsedResponse.message || '';
+
+          // If no explicit message, build from other fields in the response
+          if (!messageText) {
+            const standardFields = ['type', 'query', 'data', 'visualization', 'insights', 'message'];
+            const extraFields = Object.keys(parsedResponse).filter(k => !standardFields.includes(k));
+
+            if (extraFields.length > 0) {
+              const messageParts: string[] = [];
+              for (const key of extraFields) {
+                const value = parsedResponse[key];
+                const formattedKey = key.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+
+                if (Array.isArray(value)) {
+                  const items = value.map((item: any) => {
+                    if (typeof item === 'object' && item !== null) {
+                      // Format object items (like conversation_history entries)
+                      return '  - ' + Object.entries(item).map(([k, v]) => `${k}: ${v}`).join(', ');
+                    }
+                    return `  - ${item}`;
+                  });
+                  messageParts.push(`**${formattedKey}:**\n${items.join('\n')}`);
+                } else if (typeof value === 'string') {
+                  messageParts.push(`**${formattedKey}:** ${value}`);
+                }
+              }
+              messageText = messageParts.join('\n\n');
+            }
+          }
+
+          // Only display if we have message content
+          if (messageText) {
+            console.log('[SUPERVISOR_STREAM_HANDLER] Conversational response detected, displaying as text:', messageText?.substring(0, 200));
+
+            // Remove the streaming message and add a clean completed message
+            setIsProcessingConversation(false);
+            setConversation(prev => {
+              // Remove the streaming message if exists
+              const filtered = currentMessageId
+                ? prev.filter(msg => msg.id !== currentMessageId)
+                : prev;
+              // Add the completed message
+              const newMessage: ConversationMessage = {
+                id: `simple-msg-${Date.now()}`,
+                type: 'assistant-streaming',
+                content: messageText,
+                timestamp: new Date(),
+                isStreaming: false
+              };
+              return [...filtered, newMessage];
+            });
+            accumulatedStreamTextRef.current = '';
+            return;
+          } else {
+            console.log('[SUPERVISOR_STREAM_HANDLER] Conversational response with no content, skipping display');
+          }
+        }
+
         // Remove the streaming message if exists
         if (currentMessageId) {
           setConversation(prev => prev.filter(msg => msg.id !== currentMessageId));
@@ -1145,66 +1213,34 @@ export default function App() {
           });
         }, 200);
 
-        // Add visualization message
+        // Add visualization message using universal transformer
         if (parsedResponse.visualization && parsedResponse.visualization !== 'not_called') {
           setTimeout(() => {
             const viz = parsedResponse.visualization;
-            let chartData: any[] = [];
 
-            // Get x-axis key from visualization config
-            const xAxisKey = viz.xAxisKey || 'week';
+            // Use the universal visualization transformer
+            // Canonical format: visualization.chart.chart_data.data
+            const transformed = transformVisualization(viz);
 
-            // Case 1: visualization.data is already an array of objects (new format)
-            // Format: { chartType: "bar", xAxisKey: "week", data: [{week: "...", revenue: 123}, ...] }
-            if (Array.isArray(viz.data) && viz.data.length > 0) {
-              chartData = viz.data.map((item: any) => {
-                // Map the x-axis key to 'name' for the chart component
-                const dataPoint: any = { name: item[xAxisKey] || item.name || item.label };
-                // Copy all other fields
-                Object.keys(item).forEach(key => {
-                  if (key !== xAxisKey) {
-                    dataPoint[key] = item[key];
-                  }
-                });
-                // Add 'value' for single-metric charts
-                const valueKeys = Object.keys(item).filter(k => k !== xAxisKey && typeof item[k] === 'number');
-                if (valueKeys.length === 1) {
-                  dataPoint.value = item[valueKeys[0]];
-                }
-                return dataPoint;
-              });
-            }
-            // Case 2: Nested visualization.visualization structure
-            else if (viz.visualization?.data && Array.isArray(viz.visualization.data)) {
-              const nestedViz = viz.visualization;
-              const nestedXKey = nestedViz.xAxisKey || 'week';
-              chartData = nestedViz.data.map((item: any) => ({
-                name: item[nestedXKey] || item.name,
-                ...item
-              }));
-            }
-            // Case 3: chart_data.data format
-            else if (viz.chart_data?.data && Array.isArray(viz.chart_data.data)) {
-              chartData = viz.chart_data.data;
-            }
-
-            // Determine chart type (handle both 'type' and 'chartType')
-            const chartType = viz.chartType || viz.type || viz.visualization?.type || 'bar';
-
-            console.log('[SUPERVISOR_STREAM_HANDLER] Visualization data transformed:', {
-              chartType,
-              chartDataLength: chartData.length,
-              chartDataSample: chartData.slice(0, 2),
-              xAxisKey,
+            console.log('[SUPERVISOR_STREAM_HANDLER] Visualization transformed:', {
+              chartType: transformed.chartType,
+              chartDataLength: transformed.chartData.length,
+              chartDataSample: transformed.chartData.slice(0, 2),
+              dataKeys: transformed.dataKeys,
               rawVisualization: viz
             });
 
             addConversationMessage('assistant-visualization', 'Visualization', {
-              description: viz.title || viz.visualization?.title || 'Data visualization',
-              type: chartType,
-              chartData: chartData,
-              config: viz.config || viz.visualization?.config || {},
-              charts: viz.charts
+              description: transformed.title,
+              type: transformed.chartType,
+              chartData: transformed.chartData,
+              config: transformed.config,
+              dataKeys: transformed.dataKeys,
+              xAxisLabel: transformed.xAxisLabel,
+              yAxisLabel: transformed.yAxisLabel,
+              referenceLines: transformed.referenceLines,
+              gradients: transformed.gradients,
+              alternativeViews: transformed.alternativeViews
             });
           }, 300);
         }
