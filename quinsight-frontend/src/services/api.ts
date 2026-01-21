@@ -860,7 +860,19 @@ export interface SupervisorMessageEvent {
   timestamp: number;
   data: {
     role: string;
-    content: Array<{ text: string }>;
+    content: Array<{
+      text?: string;
+      toolUse?: {
+        toolUseId: string;
+        name: string;
+        input: Record<string, any>;
+      };
+      toolResult?: {
+        toolUseId: string;
+        status: string;
+        content: Array<{ text: string }>;
+      };
+    }>;
   };
   metadata: {
     request_id: string;

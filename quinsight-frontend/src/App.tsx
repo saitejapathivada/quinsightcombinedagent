@@ -1057,9 +1057,60 @@ export default function App() {
       const messageEvent = event as SupervisorMessageEvent;
       const contentItem = messageEvent.data.content[0];
 
-      // Skip toolUse and toolResult messages - only process text messages
+      // Handle toolUse messages - add to thinking indicator
+      if (contentItem?.toolUse) {
+        const toolName = contentItem.toolUse.name;
+        const toolId = contentItem.toolUse.toolUseId;
+
+        // Map tool names to friendly display names
+        const toolDisplayNames: Record<string, string> = {
+          'metadata_agent_tool': 'Analyzing metadata and schema...',
+          'query_exec_agent_tool': 'Generating and executing SQL query...',
+          'visualization_agent_tool': 'Creating visualization and insights...',
+        };
+
+        const displayMessage = toolDisplayNames[toolName] || `Running ${toolName}...`;
+
+        console.log('[SUPERVISOR_STREAM_HANDLER] Tool called:', toolName);
+
+        // Add to session logs
+        setSessionLogs(prevLogs => {
+          const logId = `tool_${toolId}`;
+          // Check if already exists
+          if (prevLogs.find(log => log.id === logId)) {
+            return prevLogs;
+          }
+          return [...prevLogs, {
+            id: logId,
+            message: displayMessage,
+            status: 'running' as const,
+            timestamp: new Date()
+          }];
+        });
+        return;
+      }
+
+      // Handle toolResult messages - mark tool as completed
+      if (contentItem?.toolResult) {
+        const toolId = contentItem.toolResult.toolUseId;
+        const status = contentItem.toolResult.status;
+
+        console.log('[SUPERVISOR_STREAM_HANDLER] Tool result:', toolId, status);
+
+        // Update the tool log entry to completed
+        setSessionLogs(prevLogs =>
+          prevLogs.map(log =>
+            log.id === `tool_${toolId}`
+              ? { ...log, status: 'completed' as const, duration: (new Date().getTime() - log.timestamp.getTime()) / 1000 }
+              : log
+          )
+        );
+        return;
+      }
+
+      // Skip messages without text content
       if (!contentItem?.text) {
-        console.log('[SUPERVISOR_STREAM_HANDLER] Skipping supervisor_message (toolUse/toolResult, no text content)');
+        console.log('[SUPERVISOR_STREAM_HANDLER] Skipping supervisor_message (no text content)');
         return;
       }
 
@@ -1329,7 +1380,8 @@ export default function App() {
       setIsProcessingConversation(true);
       setCurrentQuery(queryText);
       setApiError(null);
-      
+      setSessionLogs([]); // Clear previous session logs for new query
+
       // Clear any existing timers
       clearConversationTimers();
       
@@ -1549,7 +1601,8 @@ export default function App() {
         setIsProcessingConversation(true);
         setCurrentQuery(questionText);
         setApiError(null);
-        
+        setSessionLogs([]); // Clear previous session logs for new query
+
         // Clear any existing timers
         clearConversationTimers();
         
