@@ -41,6 +41,7 @@ export interface TransformedVisualization {
 /**
  * Transforms visualization data from backend format to canonical frontend format
  * Handles multiple backend formats:
+ * - Supervisor message format: visualization.chart.chart_data
  * - v2 format: visualization.visualization.chart_data
  * - v1 format: visualization.chart_data
  * - Legacy format: visualization.data
@@ -68,8 +69,22 @@ export function transformVisualization(viz: any): TransformedVisualization {
   let gradients: any[] | undefined;
   let alternativeViews: any[] | undefined;
 
+  // Try format: visualization.chart.chart_data (from supervisor_message events)
+  if (viz.chart?.chart_data) {
+    const chartDataObj = viz.chart.chart_data;
+    chartType = viz.chart.type || chartType;
+    title = viz.chart.title || title;
+    chartData = chartDataObj.data || [];
+    dataKeys = chartDataObj.dataKeys || [];
+    config = viz.chart.config || {};
+    xAxisLabel = chartDataObj.xAxisLabel;
+    yAxisLabel = chartDataObj.yAxisLabel;
+    referenceLines = viz.chart.referenceLines;
+    gradients = viz.chart.gradients;
+    alternativeViews = viz.chart.alternative_views;
+  }
   // Try v2 format: visualization.visualization.chart_data
-  if (viz.visualization?.chart_data) {
+  else if (viz.visualization?.chart_data) {
     const chartDataObj = viz.visualization.chart_data;
     chartType = viz.visualization.type || chartType;
     title = viz.visualization.title || title;
