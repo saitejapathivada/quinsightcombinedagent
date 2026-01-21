@@ -42,7 +42,6 @@ import {
   type SupervisorTextDeltaEvent,
   type SupervisorMessageEvent,
   type ToolExecutionResultEvent,
-  type FinalResponseStreamEvent,
 } from "./services/api";
 // Pipeline progress utilities are now handled in DashboardView and ConversationView components
 import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
