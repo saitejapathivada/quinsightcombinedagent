@@ -35,7 +35,7 @@ def load_prompt(prompt_dir: str, filename: str) -> str:
             "Loaded prompt from Docker path",
             extra={
                 "prompt_dir": prompt_dir,
-                "filename": filename,
+                "prompt_file": filename,
                 "path": str(docker_path),
                 "event": "prompt_loaded"
             }
@@ -57,7 +57,7 @@ def load_prompt(prompt_dir: str, filename: str) -> str:
                 "Loaded prompt from relative path",
                 extra={
                     "prompt_dir": prompt_dir,
-                    "filename": filename,
+                    "prompt_file": filename,
                     "path": str(relative_path),
                     "event": "prompt_loaded"
                 }
@@ -68,7 +68,7 @@ def load_prompt(prompt_dir: str, filename: str) -> str:
             "Could not resolve relative path",
             extra={
                 "prompt_dir": prompt_dir,
-                "filename": filename,
+                "prompt_file": filename,
                 "error": str(e),
                 "event": "path_resolution_failed"
             }
@@ -83,7 +83,7 @@ def load_prompt(prompt_dir: str, filename: str) -> str:
         "Prompt file not found",
         extra={
             "prompt_dir": prompt_dir,
-            "filename": filename,
+            "prompt_file": filename,
             "tried_paths": tried_paths,
             "event": "prompt_not_found"
         }
