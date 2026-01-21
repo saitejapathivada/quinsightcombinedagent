@@ -1306,28 +1306,47 @@ export default function App() {
           });
           setIsProcessingConversation(false);
         }, 400);
-      } else if (currentMessageId) {
-        // Not a structured JSON response - update with clean final text and mark as complete
-        setConversation(prev => {
-          const existingMsg = prev.find(msg => msg.id === currentMessageId);
-          if (existingMsg) {
-            return prev.map(msg =>
-              msg.id === currentMessageId
-                ? { ...msg, content: finalText, isStreaming: false }
-                : msg
-            );
-          } else {
-            console.warn('[SUPERVISOR_STREAM_HANDLER] supervisor_message received but message not found, creating it');
-            const newMessage: ConversationMessage = {
-              id: currentMessageId,
-              type: 'assistant-streaming',
-              content: finalText,
-              timestamp: new Date(),
-              isStreaming: false
-            };
-            return [...prev, newMessage];
-          }
-        });
+      } else {
+        // Not a structured JSON response - display as plain text message
+        console.log('[SUPERVISOR_STREAM_HANDLER] Plain text response, displaying as message:', finalText.substring(0, 100));
+
+        if (currentMessageId) {
+          // Update existing streaming message
+          setConversation(prev => {
+            const existingMsg = prev.find(msg => msg.id === currentMessageId);
+            if (existingMsg) {
+              return prev.map(msg =>
+                msg.id === currentMessageId
+                  ? { ...msg, content: finalText, isStreaming: false }
+                  : msg
+              );
+            } else {
+              console.warn('[SUPERVISOR_STREAM_HANDLER] supervisor_message received but message not found, creating it');
+              const newMessage: ConversationMessage = {
+                id: currentMessageId,
+                type: 'assistant-streaming',
+                content: finalText,
+                timestamp: new Date(),
+                isStreaming: false
+              };
+              return [...prev, newMessage];
+            }
+          });
+        } else {
+          // No existing message (no message_start event) - create new message directly
+          console.log('[SUPERVISOR_STREAM_HANDLER] No current message ID, creating new message for plain text');
+          const newMessageId = `msg-${Date.now()}-${Math.random()}`;
+          const newMessage: ConversationMessage = {
+            id: newMessageId,
+            type: 'assistant-streaming',
+            content: finalText,
+            timestamp: new Date(),
+            isStreaming: false
+          };
+          setConversation(prev => [...prev, newMessage]);
+        }
+
+        setIsProcessingConversation(false);
       }
       accumulatedStreamTextRef.current = '';
     } else if (event.event_type === 'final_response') {
