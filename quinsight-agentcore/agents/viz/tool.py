@@ -285,7 +285,7 @@ except Exception as e:
     CLAUDE_MODEL_ID = os.getenv('CLAUDE_MODEL_ID', 'mistral.mistral-large-2407-v1:0')
     ENABLE_HEURISTICS = os.getenv('ENABLE_VIZ_HEURISTICS', 'true').lower() in ('true', '1', 'yes', 'on')
 BEDROCK_REGION = os.getenv('BEDROCK_REGION', 'us-west-2')
-PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v1')
+PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v4')
 
 # Constants
 MAX_LOG_RESPONSE_LENGTH = float('inf')
