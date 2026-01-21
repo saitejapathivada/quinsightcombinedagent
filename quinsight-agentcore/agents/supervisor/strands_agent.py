@@ -3904,16 +3904,24 @@ async def handler(payload: Dict[str, Any], context):
                                                                                 }
                                                                             )
                                                     
-                                                    # Yield only essential events to reduce response size
-                                                    # Filter out: supervisor_message, supervisor_message_start, supervisor_message_stop, streaming_event
-                                                    # Keep only: pipeline_progress (and supervisor_text_delta is handled separately for streaming UI)
+                                                    # Yield essential events to client
+                                                    # - pipeline_progress: for stage updates
+                                                    # - supervisor_message: contains the final complete response from LLM (1:1 passthrough)
                                                     if converted_event:
                                                         event_type = converted_event.get("event_type")
-                                                        # Only yield pipeline_progress events during streaming
-                                                        # supervisor_text_delta is handled separately with batching
-                                                        # supervisor_message data is captured in supervisor_message_parsed_data for final_response
-                                                        if event_type == "pipeline_progress":
+                                                        # Yield pipeline_progress and supervisor_message events
+                                                        # supervisor_message contains the complete final response - pass it through directly
+                                                        if event_type in ["pipeline_progress", "supervisor_message"]:
                                                             yield converted_event
+                                                            if event_type == "supervisor_message":
+                                                                logger.info(
+                                                                    "[EVENT] Yielding supervisor_message event to client",
+                                                                    extra={
+                                                                        "component": "supervisor",
+                                                                        "request_id": request_id,
+                                                                        "event": "supervisor_message_yielded"
+                                                                    }
+                                                                )
 
                                             # Handle ModelStopReason - final event with complete message
                                             elif isinstance(event, ModelStopReason):
