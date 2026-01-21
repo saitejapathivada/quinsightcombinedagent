@@ -53,7 +53,6 @@ Time grouping guidance:
 * Daily: use COALESCE(be_conversion_created_date, traffic_day)
 * Monthly: use DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
 * Yearly: use EXTRACT(YEAR FROM COALESCE(be_conversion_created_date, traffic_day))
-* “By commission month” or “by payout month”: use publisher_commission_month or qmp_commissionable_month when explicitly mentioned.
 
 3. Column Reference
 
