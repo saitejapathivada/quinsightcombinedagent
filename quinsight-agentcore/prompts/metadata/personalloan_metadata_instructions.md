@@ -50,7 +50,7 @@ Unified transaction date (trx_Date):
 
 Time grouping guidance:
 
-* Daily: use the COALESCE expression directly
+* Daily: use COALESCE(be_conversion_created_date, traffic_day)
 * Monthly: use DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
 * Yearly: use EXTRACT(YEAR FROM COALESCE(be_conversion_created_date, traffic_day))
 * “By commission month” or “by payout month”: use publisher_commission_month or qmp_commissionable_month when explicitly mentioned.
@@ -159,10 +159,11 @@ All columns in this table organized by category:
 
 **3.2 Publisher Table: quinstreet_publisher_data**
 
-* ld_publisher (varchar): publisher identifier (join key to bt_pl_summary_13mo_ctas.ld_publisher)
-* publisher_category (varchar): publisher category classification
+* ld_publisher (varchar): publisher identifier (join key to bt_pl_summary_13mo_ctas.ld_publisher) Identifies individual publishers
+* publisher_category (varchar): publisher category classification, Defines the publisher type
   - Valid values: "Growth and MMP", "Turndown", "All Media", "New BD Media", "Marketing and Internal"
   - Use this column when user asks for publisher category or media type analysis
+Note: Always use only the above names for the publishers category while generating the query. Even though the user gives you half name, consider full name of that category and use that in the query
 
 4. SQL and calculation rules
 
@@ -289,7 +290,6 @@ The agent should map natural language terms to columns as follows:
 * “pass underwriting”, “passed CRM” → crm_is_passed
 * “matched only lender / aggregator / solution center” → is_matched_only_lender, is_matched_only_aggregator, is_matched_only_solution_center
 * “robot traffic”, “bots” → quad_is_robot
-* “commission month”, “payout month” → publisher_commission_month, qmp_commissionable_month
 
 6. Grouping and filtering guidance
 
@@ -297,8 +297,8 @@ When the user asks for breakdowns like “by X”, the agent should pick suitabl
 
 Examples:
 
-* “by month” → DATE_TRUNC('month', trx_Date) or publisher_commission_month if specifically about commission.
-* “by year” → EXTRACT(YEAR FROM trx_Date).
+* “by month” → DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) .
+* “by year” → EXTRACT(YEAR FROM COALESCE(be_conversion_created_date, traffic_day)).
 * “by publisher” → ld_publisher and/or publisher_company_name.
 * “by lender” / “by client” → be_lead_buyer_name.
 * “by client type” → client_type, and optionally client_type_detail.
