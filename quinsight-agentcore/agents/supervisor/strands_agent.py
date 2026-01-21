@@ -2958,25 +2958,8 @@ async def handler(payload: Dict[str, Any], context):
 
         yield _emit_pipeline_progress("router", "completed", message=f"Request routed to {routing_decision}")
 
-        # Emit thinking event for routing decision
-        if question_id:
-            yield _emit_agent_thinking(
-                "supervisor",
-                f"Detected FAQ question (ID: {question_id}). Will retrieve pre-configured SQL and execute directly.",
-                stage="router",
-                request_id=request_id,
-                session_id=session_id,
-                decision=routing_decision
-            )
-        elif question:
-            yield _emit_agent_thinking(
-                "supervisor",
-                f"Analyzing question: '{question[:100]}{'...' if len(question) > 100 else ''}'. Routing to Supervisor Agent for orchestration.",
-                stage="router",
-                request_id=request_id,
-                session_id=session_id,
-                decision=routing_decision
-            )
+        # Note: Template thinking events removed - organic thinking is now captured from model's actual text output
+        # in the streaming handler. This provides real AI reasoning instead of hardcoded templates.
 
         # Stage 2: Guardrails - Request validation
         # Note: Guardrails validation is skipped, but we still validate basic request parameters for error handling
@@ -3432,13 +3415,7 @@ async def handler(payload: Dict[str, Any], context):
 
                         # Stage: Supervisor - Invoke Supervisor Agent LLM for orchestration
                         yield _emit_pipeline_progress("supervisor", "in_progress", message="Supervisor Agent orchestrating specialized agents")
-                        yield _emit_agent_thinking(
-                            "supervisor",
-                            f"Starting orchestration for question: '{question[:80]}{'...' if len(question) > 80 else ''}'. Will coordinate metadata discovery, SQL generation, and visualization creation.",
-                            stage="supervisor",
-                            request_id=request_id,
-                            session_id=session_id
-                        )
+                        # Note: Template thinking removed - organic thinking is captured from model's actual text output
 
                         supervisor_start = time.time()
                         logger.info(
@@ -3508,6 +3485,11 @@ async def handler(payload: Dict[str, Any], context):
                                 last_batch_time = None
                                 BATCH_CHAR_THRESHOLD = 500  # Send batch every 500 characters (reduced from 100 for less events)
                                 BATCH_TIME_THRESHOLD_MS = 500  # Send batch every 500ms (reduced from 200 for less events)
+
+                                # Organic thinking capture - captures model's conversational text before JSON output
+                                organic_thinking_buffer = ""
+                                organic_thinking_emitted = False
+                                json_output_started = False  # Track when JSON output begins
                                 
                                 # Response size optimization constants
                                 MAX_RESPONSE_DATA_ROWS = 1000  # Maximum rows in data array
@@ -3666,6 +3648,43 @@ async def handler(payload: Dict[str, Any], context):
                                                     text_batch_buffer += deduplicated_delta
                                                     text_received_from_deltas = True  # Mark that we received text from deltas
 
+                                                    # Organic thinking capture: Detect if this is conversational text or JSON
+                                                    # JSON indicators: starts with {, ```, contains "type":, "query":, "data":
+                                                    json_indicators = ['{', '```', '"type":', '"query":', '"data":', '"final_response"']
+                                                    text_to_check = accumulated_text.strip()
+
+                                                    # Check if JSON output is starting
+                                                    if not json_output_started:
+                                                        is_json_starting = any(
+                                                            text_to_check.startswith(ind) or ind in deduplicated_delta
+                                                            for ind in json_indicators
+                                                        )
+
+                                                        if is_json_starting:
+                                                            json_output_started = True
+
+                                                            # Emit any accumulated organic thinking before JSON starts
+                                                            if organic_thinking_buffer.strip() and not organic_thinking_emitted:
+                                                                logger.info(
+                                                                    "[ORGANIC_THINKING] Emitting captured thinking before JSON - id=%s, length=%d",
+                                                                    request_id, len(organic_thinking_buffer)
+                                                                )
+                                                                yield _emit_agent_thinking(
+                                                                    "supervisor",
+                                                                    organic_thinking_buffer.strip(),
+                                                                    stage="supervisor",
+                                                                    request_id=request_id,
+                                                                    session_id=session_id
+                                                                )
+                                                                organic_thinking_emitted = True
+                                                        else:
+                                                            # Not JSON yet - accumulate as organic thinking
+                                                            organic_thinking_buffer += deduplicated_delta
+                                                            logger.debug(
+                                                                "[ORGANIC_THINKING] Accumulating thinking text - id=%s, buffer_length=%d",
+                                                                request_id, len(organic_thinking_buffer)
+                                                            )
+
                                                     logger.debug(
                                                         "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
                                                         request_id, len(delta_text), len(
@@ -3705,14 +3724,31 @@ async def handler(payload: Dict[str, Any], context):
                                                 if should_flush:
                                                     # Check if response is likely JSON (structured response)
                                                     is_likely_json = (
-                                                        text_batch_buffer.strip().startswith('{') or 
+                                                        text_batch_buffer.strip().startswith('{') or
                                                         accumulated_text.strip().startswith('{') or
+                                                        text_batch_buffer.strip().startswith('```') or
+                                                        accumulated_text.strip().startswith('```') or
                                                         '"query"' in text_batch_buffer or
                                                         '"data"' in text_batch_buffer
                                                     )
-                                                    
+
                                                     # Only send text deltas for conversational responses (not structured JSON)
                                                     if not is_likely_json:
+                                                        # Also emit as organic thinking if not already emitted
+                                                        if not organic_thinking_emitted and text_batch_buffer.strip():
+                                                            logger.info(
+                                                                "[ORGANIC_THINKING] Emitting conversational text as thinking - id=%s, length=%d",
+                                                                request_id, len(text_batch_buffer)
+                                                            )
+                                                            yield _emit_agent_thinking(
+                                                                "supervisor",
+                                                                text_batch_buffer.strip(),
+                                                                stage="supervisor",
+                                                                request_id=request_id,
+                                                                session_id=session_id
+                                                            )
+                                                            organic_thinking_emitted = True
+
                                                         yield {
                                                             "event_type": "supervisor_text_delta",
                                                             "source": "supervisor_agent",
