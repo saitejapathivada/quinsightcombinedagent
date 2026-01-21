@@ -45,6 +45,7 @@ import {
 } from "./services/api";
 // Pipeline progress utilities are now handled in DashboardView and ConversationView components
 import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
+import { transformVisualization } from "./utils/visualizationTransformer";
 import { 
   extractMetricsFromAgentMetrics, 
   createEmptySessionMetrics 
@@ -1053,10 +1054,69 @@ export default function App() {
     } else if (event.event_type === 'supervisor_message') {
       // Complete message received - use the clean text from this event
       const messageEvent = event as SupervisorMessageEvent;
-      const finalText = messageEvent.data.content[0]?.text || '';
+      const contentItem = messageEvent.data.content[0];
+
+      // Handle toolUse messages - add to thinking indicator
+      if (contentItem?.toolUse) {
+        const toolName = contentItem.toolUse.name;
+        const toolId = contentItem.toolUse.toolUseId;
+
+        // Map tool names to friendly display names
+        const toolDisplayNames: Record<string, string> = {
+          'metadata_agent_tool': 'Analyzing metadata and schema...',
+          'query_exec_agent_tool': 'Generating and executing SQL query...',
+          'visualization_agent_tool': 'Creating visualization and insights...',
+        };
+
+        const displayMessage = toolDisplayNames[toolName] || `Running ${toolName}...`;
+
+        console.log('[SUPERVISOR_STREAM_HANDLER] Tool called:', toolName);
+
+        // Add to session logs
+        setSessionLogs(prevLogs => {
+          const logId = `tool_${toolId}`;
+          // Check if already exists
+          if (prevLogs.find(log => log.id === logId)) {
+            return prevLogs;
+          }
+          return [...prevLogs, {
+            id: logId,
+            message: displayMessage,
+            status: 'running' as const,
+            timestamp: new Date()
+          }];
+        });
+        return;
+      }
+
+      // Handle toolResult messages - mark tool as completed
+      if (contentItem?.toolResult) {
+        const toolId = contentItem.toolResult.toolUseId;
+        const status = contentItem.toolResult.status;
+
+        console.log('[SUPERVISOR_STREAM_HANDLER] Tool result:', toolId, status);
+
+        // Update the tool log entry to completed
+        setSessionLogs(prevLogs =>
+          prevLogs.map(log =>
+            log.id === `tool_${toolId}`
+              ? { ...log, status: 'completed' as const, duration: (new Date().getTime() - log.timestamp.getTime()) / 1000 }
+              : log
+          )
+        );
+        return;
+      }
+
+      // Skip messages without text content
+      if (!contentItem?.text) {
+        console.log('[SUPERVISOR_STREAM_HANDLER] Skipping supervisor_message (no text content)');
+        return;
+      }
+
+      const finalText = contentItem.text;
       const currentMessageId = streamingMessageIdRef.current;
 
-      console.log('[SUPERVISOR_STREAM_HANDLER] Received supervisor message:', {
+      console.log('[SUPERVISOR_STREAM_HANDLER] Received supervisor message with text:', {
         messageId: currentMessageId,
         textLength: finalText.length,
         text: finalText.substring(0, 100),
@@ -1070,115 +1130,211 @@ export default function App() {
         return;
       }
 
+      // Mark as processed to prevent duplicate updates
       if (currentMessageId) {
-        // Mark as processed to prevent duplicate updates
         finalMessageProcessedRef.current.add(currentMessageId);
+      }
 
-        // Try to parse as JSON final_response
-        let parsedResponse = null;
-        try {
-          // Try to extract JSON from the text (may be wrapped in markdown code blocks)
-          let jsonText = finalText.trim();
-          // Remove markdown code blocks if present
-          if (jsonText.startsWith('```json')) {
-            jsonText = jsonText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-          } else if (jsonText.startsWith('```')) {
-            jsonText = jsonText.replace(/^```\s*/, '').replace(/\s*```$/, '');
-          }
-
-          const parsed = JSON.parse(jsonText);
-          // Check if it's a valid final_response structure
-          if ((parsed.type === 'final_response' || parsed.query !== undefined) &&
-              (Array.isArray(parsed.data) || parsed.visualization || parsed.insights)) {
-            parsedResponse = parsed;
-            console.log('[SUPERVISOR_STREAM_HANDLER] Parsed JSON final_response:', {
-              hasQuery: !!parsed.query,
-              hasData: !!parsed.data,
-              hasVisualization: !!parsed.visualization,
-              hasInsights: !!parsed.insights
-            });
-          }
-        } catch (e) {
-          // Not JSON or invalid JSON - will display as text
-          console.log('[SUPERVISOR_STREAM_HANDLER] Message is not JSON, displaying as text');
+      // Try to parse as JSON final_response
+      let parsedResponse = null;
+      try {
+        // Try to extract JSON from the text (may be wrapped in markdown code blocks)
+        let jsonText = finalText.trim();
+        // Remove markdown code blocks if present
+        if (jsonText.startsWith('```json')) {
+          jsonText = jsonText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+        } else if (jsonText.startsWith('```')) {
+          jsonText = jsonText.replace(/^```\s*/, '').replace(/\s*```$/, '');
         }
 
-        if (parsedResponse) {
-          // Remove the streaming message and add structured messages
-          setConversation(prev => prev.filter(msg => msg.id !== currentMessageId));
+        console.log('[SUPERVISOR_STREAM_HANDLER] Attempting to parse JSON:', jsonText.substring(0, 200));
 
-          // Add pipeline completed message
-          addConversationMessage('assistant-pipeline', 'Pipeline', {});
-
-          // Add query message
-          if (parsedResponse.query && parsedResponse.query !== 'not_called') {
-            setTimeout(() => {
-              addConversationMessage('assistant-query', 'Query', { sql: parsedResponse.query });
-            }, 100);
-          }
-
-          // Add data message with KPIs
-          setTimeout(() => {
-            const tableData = parsedResponse.data === 'not_called' ? [] : (parsedResponse.data || []);
-            const kpis = parsedResponse.visualization?.kpis || [];
-            addConversationMessage('assistant-data', 'Data', {
-              tableData: tableData,
-              convertedData: tableData,
-              kpis: kpis
-            });
-          }, 200);
-
-          // Add visualization message
-          if (parsedResponse.visualization && parsedResponse.visualization !== 'not_called') {
-            setTimeout(() => {
-              const viz = parsedResponse.visualization.visualization || parsedResponse.visualization;
-              const chartData = viz.chart_data?.data || [];
-              addConversationMessage('assistant-visualization', 'Visualization', {
-                description: viz.title || 'Data visualization',
-                type: viz.type || 'bar_chart',
-                chartData: chartData,
-                config: viz.config || {}
-              });
-            }, 300);
-          }
-
-          // Add insights message
-          setTimeout(() => {
-            const insightsData = parsedResponse.insights === 'not_called' ? {} : (parsedResponse.insights || {});
-            const vizInsights = parsedResponse.visualization?.insights || {};
-            addConversationMessage('assistant-insights', 'Insights', {
-              key_findings: insightsData.key_findings || vizInsights.key_findings || [],
-              strategic_analysis: insightsData.strategic_analysis || [],
-              recommendations: insightsData.recommendations || vizInsights.recommendations || []
-            });
-            setIsProcessingConversation(false);
-          }, 400);
+        const parsed = JSON.parse(jsonText);
+        // Check if it's a valid final_response structure
+        if ((parsed.type === 'final_response' || parsed.query !== undefined) &&
+            (Array.isArray(parsed.data) || parsed.visualization || parsed.insights)) {
+          parsedResponse = parsed;
+          console.log('[SUPERVISOR_STREAM_HANDLER] Parsed JSON final_response:', {
+            hasQuery: !!parsed.query,
+            hasData: !!parsed.data,
+            dataLength: Array.isArray(parsed.data) ? parsed.data.length : 0,
+            hasVisualization: !!parsed.visualization,
+            hasInsights: !!parsed.insights
+          });
         } else {
-          // Update with clean final text and mark as complete
-          // This message stays in conversation if no new message starts
-          setConversation(prev => {
-            const existingMsg = prev.find(msg => msg.id === currentMessageId);
-            if (existingMsg) {
-              return prev.map(msg =>
-                msg.id === currentMessageId
-                  ? { ...msg, content: finalText, isStreaming: false }
-                  : msg
-              );
-            } else {
-              console.warn('[SUPERVISOR_STREAM_HANDLER] supervisor_message received but message not found, creating it');
+          console.log('[SUPERVISOR_STREAM_HANDLER] JSON parsed but not a valid final_response structure');
+        }
+      } catch (e) {
+        // Not JSON or invalid JSON - will display as text
+        console.log('[SUPERVISOR_STREAM_HANDLER] Message is not JSON, displaying as text. Error:', e);
+      }
+
+      if (parsedResponse) {
+        // Check if this is a simple message (all pipeline fields are "not_called")
+        const isConversationalResponse =
+          parsedResponse.query === 'not_called' &&
+          parsedResponse.data === 'not_called' &&
+          parsedResponse.visualization === 'not_called' &&
+          parsedResponse.insights === 'not_called';
+
+        if (isConversationalResponse) {
+          // Build message from explicit message field OR from non-standard fields
+          let messageText = parsedResponse.message || '';
+
+          // If no explicit message, build from other fields in the response
+          if (!messageText) {
+            const standardFields = ['type', 'query', 'data', 'visualization', 'insights', 'message'];
+            const extraFields = Object.keys(parsedResponse).filter(k => !standardFields.includes(k));
+
+            if (extraFields.length > 0) {
+              const messageParts: string[] = [];
+              for (const key of extraFields) {
+                const value = parsedResponse[key];
+                const formattedKey = key.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+
+                if (Array.isArray(value)) {
+                  const items = value.map((item: any) => {
+                    if (typeof item === 'object' && item !== null) {
+                      // Format object items (like conversation_history entries)
+                      return '  - ' + Object.entries(item).map(([k, v]) => `${k}: ${v}`).join(', ');
+                    }
+                    return `  - ${item}`;
+                  });
+                  messageParts.push(`**${formattedKey}:**\n${items.join('\n')}`);
+                } else if (typeof value === 'string') {
+                  messageParts.push(`**${formattedKey}:** ${value}`);
+                }
+              }
+              messageText = messageParts.join('\n\n');
+            }
+          }
+
+          // Only display if we have message content
+          if (messageText) {
+            console.log('[SUPERVISOR_STREAM_HANDLER] Conversational response detected, displaying as text:', messageText?.substring(0, 200));
+
+            // Remove the streaming message and add a clean completed message
+            setIsProcessingConversation(false);
+            setConversation(prev => {
+              // Remove the streaming message if exists
+              const filtered = currentMessageId
+                ? prev.filter(msg => msg.id !== currentMessageId)
+                : prev;
+              // Add the completed message
               const newMessage: ConversationMessage = {
-                id: currentMessageId,
+                id: `simple-msg-${Date.now()}`,
                 type: 'assistant-streaming',
-                content: finalText,
+                content: messageText,
                 timestamp: new Date(),
                 isStreaming: false
               };
-              return [...prev, newMessage];
-            }
-          });
+              return [...filtered, newMessage];
+            });
+            accumulatedStreamTextRef.current = '';
+            return;
+          } else {
+            console.log('[SUPERVISOR_STREAM_HANDLER] Conversational response with no content, skipping display');
+          }
         }
-        accumulatedStreamTextRef.current = '';
+
+        // Remove the streaming message if exists
+        if (currentMessageId) {
+          setConversation(prev => prev.filter(msg => msg.id !== currentMessageId));
+        }
+
+        // Add pipeline completed message
+        addConversationMessage('assistant-pipeline', 'Pipeline', {});
+
+        // Add query message
+        if (parsedResponse.query && parsedResponse.query !== 'not_called') {
+          setTimeout(() => {
+            addConversationMessage('assistant-query', 'Query', { sql: parsedResponse.query });
+          }, 100);
+        }
+
+        // Add data message with KPIs
+        setTimeout(() => {
+          const tableData = parsedResponse.data === 'not_called' ? [] : (parsedResponse.data || []);
+          const kpis = parsedResponse.visualization?.kpis || [];
+          addConversationMessage('assistant-data', 'Data', {
+            tableData: tableData,
+            convertedData: tableData,
+            kpis: kpis
+          });
+        }, 200);
+
+        // Add visualization message using universal transformer
+        if (parsedResponse.visualization && parsedResponse.visualization !== 'not_called') {
+          setTimeout(() => {
+            const viz = parsedResponse.visualization;
+
+            // Use the universal visualization transformer
+            // Canonical format: visualization.chart.chart_data.data
+            const transformed = transformVisualization(viz);
+
+            console.log('[SUPERVISOR_STREAM_HANDLER] Visualization transformed:', {
+              chartType: transformed.chartType,
+              chartDataLength: transformed.chartData.length,
+              chartDataSample: transformed.chartData.slice(0, 2),
+              dataKeys: transformed.dataKeys,
+              rawVisualization: viz
+            });
+
+            addConversationMessage('assistant-visualization', 'Visualization', {
+              description: transformed.title,
+              type: transformed.chartType,
+              chartData: transformed.chartData,
+              config: transformed.config,
+              dataKeys: transformed.dataKeys,
+              xAxisLabel: transformed.xAxisLabel,
+              yAxisLabel: transformed.yAxisLabel,
+              referenceLines: transformed.referenceLines,
+              gradients: transformed.gradients,
+              alternativeViews: transformed.alternativeViews
+            });
+          }, 300);
+        }
+
+        // Add insights message
+        setTimeout(() => {
+          const insightsData = parsedResponse.insights === 'not_called' ? {} : (parsedResponse.insights || {});
+          const vizInsights = parsedResponse.visualization?.insights || {};
+          addConversationMessage('assistant-insights', 'Insights', {
+            key_findings: insightsData.key_findings || vizInsights.key_findings || [],
+            strategic_analysis: insightsData.strategic_analysis || [],
+            recommendations: insightsData.recommendations || vizInsights.recommendations || []
+          });
+          setIsProcessingConversation(false);
+        }, 400);
+      } else if (currentMessageId) {
+        // Not a structured JSON response - update with clean final text and mark as complete
+        setConversation(prev => {
+          const existingMsg = prev.find(msg => msg.id === currentMessageId);
+          if (existingMsg) {
+            return prev.map(msg =>
+              msg.id === currentMessageId
+                ? { ...msg, content: finalText, isStreaming: false }
+                : msg
+            );
+          } else {
+            console.warn('[SUPERVISOR_STREAM_HANDLER] supervisor_message received but message not found, creating it');
+            const newMessage: ConversationMessage = {
+              id: currentMessageId,
+              type: 'assistant-streaming',
+              content: finalText,
+              timestamp: new Date(),
+              isStreaming: false
+            };
+            return [...prev, newMessage];
+          }
+        });
       }
+      accumulatedStreamTextRef.current = '';
+    } else if (event.event_type === 'final_response') {
+      // IGNORED: final_response from backend is empty/unreliable
+      // All data comes from supervisor_message (after supervisor_text_delta)
+      console.log('[SUPERVISOR_STREAM_HANDLER] Ignoring final_response event - using supervisor_message instead');
+      return;
     } else if (event.event_type === 'tool_execution_result') {
       // Handle tool execution results - add query, data, visualization to conversation
       const toolEvent = event as ToolExecutionResultEvent;
@@ -1223,7 +1379,8 @@ export default function App() {
       setIsProcessingConversation(true);
       setCurrentQuery(queryText);
       setApiError(null);
-      
+      setSessionLogs([]); // Clear previous session logs for new query
+
       // Clear any existing timers
       clearConversationTimers();
       
@@ -1443,7 +1600,8 @@ export default function App() {
         setIsProcessingConversation(true);
         setCurrentQuery(questionText);
         setApiError(null);
-        
+        setSessionLogs([]); // Clear previous session logs for new query
+
         // Clear any existing timers
         clearConversationTimers();
         

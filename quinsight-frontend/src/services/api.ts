@@ -363,6 +363,20 @@ async function readSSEStream(
                   hasAgentMetrics: !!responseData.agent_metrics_combined,
                   isNested: responseData !== parsed,
                 });
+                // Send final_response through onSupervisorStream callback for UI to display structured messages
+                // This replaces the supervisor_message event which is no longer sent by the backend
+                if (onSupervisorStream) {
+                  console.log('[FINAL_RESPONSE] Sending final_response through supervisor stream callback for UI display');
+                  const finalResponseEvent: FinalResponseStreamEvent = {
+                    event_type: 'final_response',
+                    source: 'orchestrator',
+                    timestamp: responseData.timestamp || Date.now(),
+                    data: responseData,
+                    metadata: parsed.metadata || {}
+                  };
+                  onSupervisorStream(finalResponseEvent);
+                }
+
                 // Transform the final response to QueryResponse format
                 const bedrockResponse: BedrockAgentCoreResponse = {
                   query: responseData.query,
@@ -370,6 +384,7 @@ async function readSSEStream(
                   agent_metrics_combined: responseData.agent_metrics_combined,
                   insights: responseData.insights,
                   visualization: responseData.visualization,
+                  message: responseData.message,  // Include message field from backend
                 };
                 const transformed = transformBedrockResponse(bedrockResponse);
                 console.log('Transformed Response:', transformed);
@@ -845,7 +860,19 @@ export interface SupervisorMessageEvent {
   timestamp: number;
   data: {
     role: string;
-    content: Array<{ text: string }>;
+    content: Array<{
+      text?: string;
+      toolUse?: {
+        toolUseId: string;
+        name: string;
+        input: Record<string, any>;
+      };
+      toolResult?: {
+        toolUseId: string;
+        status: string;
+        content: Array<{ text: string }>;
+      };
+    }>;
   };
   metadata: {
     request_id: string;
@@ -914,13 +941,37 @@ export interface ToolExecutionResultEvent {
   };
 }
 
-export type SupervisorStreamEvent = 
-  | SupervisorMessageStartEvent 
-  | SupervisorTextDeltaEvent 
-  | SupervisorMessageStopEvent 
+// Final Response Stream Event (sent through supervisor stream callback)
+export interface FinalResponseStreamEvent {
+  event_type: "final_response";
+  source: string;
+  timestamp: number;
+  data: {
+    query?: string | null | 'not_called';
+    data?: any[] | 'not_called';
+    visualization?: any | 'not_called';
+    insights?: any | 'not_called';
+    message?: string;
+    data_total_rows?: number;
+    data_truncated?: boolean;
+    agent_metrics?: any;
+  };
+  metadata?: {
+    request_id?: string;
+    session_id?: string;
+    total_duration_ms?: number;
+    status?: string;
+  };
+}
+
+export type SupervisorStreamEvent =
+  | SupervisorMessageStartEvent
+  | SupervisorTextDeltaEvent
+  | SupervisorMessageStopEvent
   | SupervisorMessageEvent
   | StreamingEvent
-  | ToolExecutionResultEvent;
+  | ToolExecutionResultEvent
+  | FinalResponseStreamEvent;
 
 // Agent Metrics Combined Type
 export interface AgentMetricsCombined {
@@ -1264,7 +1315,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
       method: 'POST',
         headers,
         body: requestBody,
-      signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
+        signal: AbortSignal.timeout(300000), // 5 minute timeout for SSE streams
     });
 
       const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -2025,6 +2076,11 @@ interface BedrockAgentCoreResponse {
       visualization_rows?: number;
     };
   };
+  // Message field containing full response text (added in backend optimization)
+  message?: string;
+  // Data truncation info (when data array exceeds 1000 rows)
+  data_total_rows?: number;
+  data_truncated?: boolean;
 }
 
 /**
@@ -2255,7 +2311,7 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
         method: 'POST',
         headers,
         body: requestBody,
-        signal: AbortSignal.timeout(APP_CONFIG.API_TIMEOUT),
+        signal: AbortSignal.timeout(300000), // 5 minute timeout for SSE streams
       });
 
       console.log('FAQ Response received:', {

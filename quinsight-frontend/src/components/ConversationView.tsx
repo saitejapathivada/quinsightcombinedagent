@@ -162,24 +162,11 @@ export function ConversationView({
 
             {message.type === 'assistant-streaming' && (
               <div>
-                {/* Only show ThinkingIndicator for the LATEST message while processing */}
-                {isProcessingConversation && message.id === conversation[conversation.length - 1]?.id && (
-                  <ThinkingIndicator
-                    isVisible={true}
-                    isProcessing={true}
-                    logs={sessionLogs}
-                    thinkingText={message.content || ""}
-                  />
-                )}
-                {/* Show completed thinking for old messages or when done processing */}
-                {(!isProcessingConversation || message.id !== conversation[conversation.length - 1]?.id) && (
-                  <div>
-                    {message.content && (
-                      <p className="whitespace-pre-wrap">
-                        <TypewriterText text={message.content} speed={8} />
-                      </p>
-                    )}
-                  </div>
+                {/* Show completed message content when done processing */}
+                {message.content && (
+                  <p className="whitespace-pre-wrap">
+                    <TypewriterText text={message.content} speed={8} />
+                  </p>
                 )}
               </div>
             )}
@@ -515,7 +502,23 @@ export function ConversationView({
             ) : (
               <div>
                 {conversation.map(renderConversationMessage)}
-                {/* ThinkingIndicator is now shown inside assistant-streaming messages */}
+                {/* Show ThinkingIndicator immediately when processing */}
+                {isProcessingConversation && (
+                  <div className="flex gap-3 mb-6 justify-start">
+                    <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
+                      <Bot className="w-4 h-4 text-primary-foreground" />
+                    </div>
+                    <div className="max-w-[80%]">
+                      <Card className="p-4 bg-card">
+                        <ThinkingIndicator
+                          isVisible={true}
+                          isProcessing={true}
+                          logs={sessionLogs}
+                        />
+                      </Card>
+                    </div>
+                  </div>
+                )}
                 <div ref={conversationEndRef} />
               </div>
             )}
