@@ -3483,13 +3483,10 @@ async def handler(payload: Dict[str, Any], context):
                                 # Text batching buffer for reducing event count
                                 text_batch_buffer = ""
                                 last_batch_time = None
-                                BATCH_CHAR_THRESHOLD = 500  # Send batch every 500 characters (reduced from 100 for less events)
-                                BATCH_TIME_THRESHOLD_MS = 500  # Send batch every 500ms (reduced from 200 for less events)
-
-                                # Organic thinking capture - captures model's conversational text before JSON output
-                                organic_thinking_buffer = ""
-                                organic_thinking_emitted = False
-                                json_output_started = False  # Track when JSON output begins
+                                BATCH_CHAR_THRESHOLD = 100  # Send batch every 100 characters for real-time streaming
+                                BATCH_TIME_THRESHOLD_MS = 200  # Send batch every 200ms for responsiveness
+                                IMMEDIATE_SEND_THRESHOLD = 10  # Send small deltas immediately (< 10 chars)
+                                previous_delta = ""  # Track previous delta to detect consecutive duplicates
                                 
                                 # Response size optimization constants
                                 MAX_RESPONSE_DATA_ROWS = 1000  # Maximum rows in data array
@@ -3644,52 +3641,50 @@ async def handler(payload: Dict[str, Any], context):
                                                     else:
                                                         deduplicated_delta = delta_text
 
-                                                    accumulated_text += deduplicated_delta
-                                                    text_batch_buffer += deduplicated_delta
-                                                    text_received_from_deltas = True  # Mark that we received text from deltas
+                                                    # Skip if this delta is identical to previous (SDK sends duplicates)
+                                                    if deduplicated_delta != previous_delta:
+                                                        accumulated_text += deduplicated_delta
+                                                        previous_delta = deduplicated_delta
+                                                        text_received_from_deltas = True
 
-                                                    # Organic thinking capture: Detect if this is conversational text or JSON
-                                                    # JSON indicators: starts with {, ```, contains "type":, "query":, "data":
-                                                    json_indicators = ['{', '```', '"type":', '"query":', '"data":', '"final_response"']
-                                                    text_to_check = accumulated_text.strip()
+                                                        # Hybrid Approach: Send small deltas immediately for real-time streaming
+                                                        delta_length = len(deduplicated_delta)
 
-                                                    # Check if JSON output is starting
-                                                    if not json_output_started:
-                                                        is_json_starting = any(
-                                                            text_to_check.startswith(ind) or ind in deduplicated_delta
-                                                            for ind in json_indicators
-                                                        )
-
-                                                        if is_json_starting:
-                                                            json_output_started = True
-
-                                                            # Emit any accumulated organic thinking before JSON starts
-                                                            if organic_thinking_buffer.strip() and not organic_thinking_emitted:
-                                                                logger.info(
-                                                                    "[ORGANIC_THINKING] Emitting captured thinking before JSON - id=%s, length=%d",
-                                                                    request_id, len(organic_thinking_buffer)
-                                                                )
-                                                                yield _emit_agent_thinking(
-                                                                    "supervisor",
-                                                                    organic_thinking_buffer.strip(),
-                                                                    stage="supervisor",
-                                                                    request_id=request_id,
-                                                                    session_id=session_id
-                                                                )
-                                                                organic_thinking_emitted = True
-                                                        else:
-                                                            # Not JSON yet - accumulate as organic thinking
-                                                            organic_thinking_buffer += deduplicated_delta
-                                                            logger.debug(
-                                                                "[ORGANIC_THINKING] Accumulating thinking text - id=%s, buffer_length=%d",
-                                                                request_id, len(organic_thinking_buffer)
+                                                        if delta_length < IMMEDIATE_SEND_THRESHOLD:
+                                                            # Small delta - send immediately for real-time streaming
+                                                            # Also emit as agent_thinking for frontend ThinkingIndicator
+                                                            yield _emit_agent_thinking(
+                                                                "supervisor",
+                                                                deduplicated_delta,
+                                                                stage="supervisor",
+                                                                request_id=request_id,
+                                                                session_id=session_id
                                                             )
+                                                            yield {
+                                                                "event_type": "supervisor_text_delta",
+                                                                "source": "supervisor_agent",
+                                                                "timestamp": int(time.time() * 1000),
+                                                                "data": {
+                                                                    "delta": deduplicated_delta,
+                                                                    "content_block_index": 0,
+                                                                    "accumulated_length": len(accumulated_text),
+                                                                    "batched": False,
+                                                                    "batch_size": delta_length
+                                                                },
+                                                                "metadata": {
+                                                                    "request_id": request_id,
+                                                                    "session_id": session_id or request_id
+                                                                }
+                                                            }
+                                                            last_batch_time = time.time()
+                                                        else:
+                                                            # Larger delta - add to buffer for batching
+                                                            text_batch_buffer += deduplicated_delta
 
-                                                    logger.debug(
-                                                        "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d, batch_buffer=%d",
-                                                        request_id, len(delta_text), len(
-                                                            accumulated_text), len(text_batch_buffer)
-                                                    )
+                                                        logger.debug(
+                                                            "[STREAM] Text delta received - id=%s, delta_length=%d, total_length=%d",
+                                                            request_id, delta_length, len(accumulated_text)
+                                                        )
 
                                                 # Check if we should flush the batch
                                                 current_time = time.time()
@@ -3698,74 +3693,43 @@ async def handler(payload: Dict[str, Any], context):
                                                 # Flush if buffer exceeds character threshold
                                                 if len(text_batch_buffer) >= BATCH_CHAR_THRESHOLD:
                                                     should_flush = True
-                                                    logger.debug(
-                                                        "[STREAM] Flushing text batch - character threshold reached: id=%s, batch_size=%d",
-                                                        request_id, len(
-                                                            text_batch_buffer)
-                                                    )
 
                                                 # Flush if time threshold exceeded
                                                 elif last_batch_time is not None:
-                                                    time_since_last_batch = (
-                                                        current_time - last_batch_time) * 1000
+                                                    time_since_last_batch = (current_time - last_batch_time) * 1000
                                                     if time_since_last_batch >= BATCH_TIME_THRESHOLD_MS and text_batch_buffer:
                                                         should_flush = True
-                                                        logger.debug(
-                                                            "[STREAM] Flushing text batch - time threshold reached: id=%s, batch_size=%d, time_ms=%.1f",
-                                                            request_id, len(
-                                                                text_batch_buffer), time_since_last_batch
-                                                        )
 
                                                 # Initialize last_batch_time on first delta
                                                 if last_batch_time is None:
                                                     last_batch_time = current_time
 
-                                                # Flush batch if threshold reached
-                                                if should_flush:
-                                                    # Check if response is likely JSON (structured response)
-                                                    is_likely_json = (
-                                                        text_batch_buffer.strip().startswith('{') or
-                                                        accumulated_text.strip().startswith('{') or
-                                                        text_batch_buffer.strip().startswith('```') or
-                                                        accumulated_text.strip().startswith('```') or
-                                                        '"query"' in text_batch_buffer or
-                                                        '"data"' in text_batch_buffer
+                                                # Flush batch if threshold reached - send ALL text (no JSON filtering)
+                                                if should_flush and text_batch_buffer:
+                                                    # Emit as agent_thinking for frontend ThinkingIndicator
+                                                    yield _emit_agent_thinking(
+                                                        "supervisor",
+                                                        text_batch_buffer,
+                                                        stage="supervisor",
+                                                        request_id=request_id,
+                                                        session_id=session_id
                                                     )
-
-                                                    # Only send text deltas for conversational responses (not structured JSON)
-                                                    if not is_likely_json:
-                                                        # Also emit as organic thinking if not already emitted
-                                                        if not organic_thinking_emitted and text_batch_buffer.strip():
-                                                            logger.info(
-                                                                "[ORGANIC_THINKING] Emitting conversational text as thinking - id=%s, length=%d",
-                                                                request_id, len(text_batch_buffer)
-                                                            )
-                                                            yield _emit_agent_thinking(
-                                                                "supervisor",
-                                                                text_batch_buffer.strip(),
-                                                                stage="supervisor",
-                                                                request_id=request_id,
-                                                                session_id=session_id
-                                                            )
-                                                            organic_thinking_emitted = True
-
-                                                        yield {
-                                                            "event_type": "supervisor_text_delta",
-                                                            "source": "supervisor_agent",
-                                                            "timestamp": int(current_time * 1000),
-                                                            "data": {
-                                                                "delta": text_batch_buffer,
-                                                                "content_block_index": 0,
-                                                                "accumulated_length": len(accumulated_text),
-                                                                "batched": True,
-                                                                "batch_size": len(text_batch_buffer)
-                                                            },
-                                                            "metadata": {
-                                                                "request_id": request_id,
-                                                                "session_id": session_id or request_id
-                                                            }
+                                                    yield {
+                                                        "event_type": "supervisor_text_delta",
+                                                        "source": "supervisor_agent",
+                                                        "timestamp": int(current_time * 1000),
+                                                        "data": {
+                                                            "delta": text_batch_buffer,
+                                                            "content_block_index": 0,
+                                                            "accumulated_length": len(accumulated_text),
+                                                            "batched": True,
+                                                            "batch_size": len(text_batch_buffer)
+                                                        },
+                                                        "metadata": {
+                                                            "request_id": request_id,
+                                                            "session_id": session_id or request_id
                                                         }
-                                                    # If JSON, don't send deltas - wait for supervisor_message (complete)
+                                                    }
                                                     text_batch_buffer = ""
                                                     last_batch_time = current_time
 
@@ -4158,45 +4122,22 @@ async def handler(payload: Dict[str, Any], context):
                                                         tool_name = tool_call.get(
                                                             "name", "")
 
-                                                        # Emit progress and thinking based on tool name
+                                                        # Emit pipeline progress based on tool name
+                                                        # Note: Template thinking removed - organic thinking comes from model's text stream
                                                         if tool_name == "metadata_agent_tool":
                                                             yield _emit_pipeline_progress("metadata", "in_progress", request_id=request_id, session_id=session_id, message="Discovering relevant tables and columns")
-                                                            yield _emit_agent_thinking(
-                                                                "metadata",
-                                                                "Analyzing the question to identify relevant database tables, columns, and relationships. Examining schema metadata to build the grounding payload.",
-                                                                stage="metadata",
-                                                                request_id=request_id,
-                                                                session_id=session_id,
-                                                                tool_name=tool_name
-                                                            )
                                                             logger.info(
                                                                 "[STREAM] Metadata agent tool requested - id=%s",
                                                                 request_id
                                                             )
                                                         elif tool_name == "query_exec_agent_tool":
                                                             yield _emit_pipeline_progress("sql", "in_progress", request_id=request_id, session_id=session_id, message="Generating SQL query")
-                                                            yield _emit_agent_thinking(
-                                                                "sql",
-                                                                "Generating SQL query based on the grounding payload. Applying filters, aggregations, and joins to retrieve the requested data.",
-                                                                stage="sql",
-                                                                request_id=request_id,
-                                                                session_id=session_id,
-                                                                tool_name=tool_name
-                                                            )
                                                             logger.info(
                                                                 "[STREAM] QueryExec agent tool requested - id=%s",
                                                                 request_id
                                                             )
                                                         elif tool_name == "visualization_agent_tool":
                                                             yield _emit_pipeline_progress("results", "in_progress", request_id=request_id, session_id=session_id, message="Generating visualization")
-                                                            yield _emit_agent_thinking(
-                                                                "visualization",
-                                                                "Analyzing query results to determine the best visualization type. Creating charts, KPIs, and generating strategic insights.",
-                                                                stage="results",
-                                                                request_id=request_id,
-                                                                session_id=session_id,
-                                                                tool_name=tool_name
-                                                            )
                                                             logger.info(
                                                                 "[STREAM] Visualization agent tool requested - id=%s",
                                                                 request_id
