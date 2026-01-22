@@ -2040,6 +2040,7 @@ export default function App() {
           infrastructureSpend={infrastructureSpend}
           steps={steps}
           thinkingText={currentThinking}
+          showPipelineProgress={showPipelineProgress}
           onQueryChange={setQuery}
           onQuerySubmit={handleQuerySubmit}
           onRetry={handleRetry}
