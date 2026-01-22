@@ -22,9 +22,9 @@ import {
 import { type ApplicationRole, getRoleById } from "./config/roles";
 import { formatCurrency, formatNumber, formatPercentage } from "./components/utils/formatters";
 import { useAppData } from "./hooks/useAppData";
-import { 
-  executeQuery as apiExecuteQuery, 
-  createSession, 
+import {
+  executeQuery as apiExecuteQuery,
+  createSession,
   saveQuery as apiSaveQuery,
   getSavedQueries,
   deleteSavedQuery,
@@ -42,6 +42,9 @@ import {
   type SupervisorTextDeltaEvent,
   type SupervisorMessageEvent,
   type ToolExecutionResultEvent,
+  type FinalResponseStreamEvent,
+  type AgentThinkingEvent,
+  type AgentThinkingCallback,
 } from "./services/api";
 // Pipeline progress utilities are now handled in DashboardView and ConversationView components
 import { saveSessionMetrics, getSessionMetrics, clearSessionMetrics } from "./utils/sessionMetricsStorage";
@@ -57,13 +60,14 @@ import {
 type AppState = 'empty' | 'tracing' | 'running' | 'results';
 type ViewMode = 'dashboard' | 'conversation';
 
-// Execution steps for pipeline visualization
+// Execution steps for pipeline visualization (7 stages matching backend)
 const executionSteps: ExecutionStep[] = [
   { id: 'router', label: 'Router', status: 'pending' },
   { id: 'guardrails', label: 'Guardrails', status: 'pending' },
   { id: 'supervisor', label: 'Supervisor', status: 'pending' },
   { id: 'metadata', label: 'Metadata', status: 'pending' },
   { id: 'sql', label: 'SQL', status: 'pending' },
+  { id: 'execution', label: 'Execution', status: 'pending' },
   { id: 'results', label: 'Results', status: 'pending' },
 ];
 
@@ -116,6 +120,7 @@ export default function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [sessionLogs, setSessionLogs] = useState<LogEntry[]>([]);
+  const [currentThinking, setCurrentThinking] = useState<string>("");
   const [_isLoading, setIsLoading] = useState(false);
   // questionsAsked is now tracked in accumulatedSessionMetrics
   const [isViewingRecentQuery, setIsViewingRecentQuery] = useState(false);
@@ -417,6 +422,8 @@ export default function App() {
   const [conversationSessionKey, _setConversationSessionKey] = useState(0);
   const [savedConversations, setSavedConversations] = useState<{id: string, title: string, messages: ConversationMessage[], timestamp: Date}[]>([]);
   const [_thinkingMessages, setThinkingMessages] = useState<ConversationMessage[]>([]); // Store intermediate thinking messages
+  const [isQueryFlow, setIsQueryFlow] = useState(false); // Track if current request is a query (not conversational)
+  const [showPipelineProgress, setShowPipelineProgress] = useState(false); // Show pipeline progress for query flows
   
   // Use refs for streaming to avoid closure issues
   const streamingMessageIdRef = useRef<string | null>(null);
@@ -530,24 +537,47 @@ export default function App() {
     resetSteps();
     setApiError(null);
     setSessionLogs([]); // Clear session logs
+    setCurrentThinking(""); // Clear current thinking message
   };
 
   // Handle pipeline progress events from backend
   const handlePipelineProgress: PipelineProgressCallback = (progress: PipelineProgressEvent) => {
     console.log('Pipeline progress received:', progress);
-    
+
+    // Detect query vs conversational flow from the router event
+    // Show pipeline only when router confirms it's a query flow (Non-FAQ or FAQ path)
+    if (progress.stage === 'router' && progress.status === 'completed') {
+      const messageText = progress.message?.toLowerCase() || '';
+      // Query flows contain "non-faq" or "faq" in the routing message
+      const isQueryFlow = messageText.includes('non-faq') || messageText.includes('faq');
+
+      console.log('[PIPELINE_PROGRESS] Router detected, isQueryFlow:', isQueryFlow, 'message:', progress.message);
+
+      // Show pipeline only for query flows
+      if (isQueryFlow) {
+        setIsQueryFlow(true);
+        setShowPipelineProgress(true);
+      }
+      // For conversational flows, pipeline stays hidden (default state)
+    }
+
     // Update steps sequentially (forward-only progression)
     setSteps(prevSteps => {
       const updated = updateStepsSequentially(prevSteps, progress);
       console.log('Updated steps:', updated.map((s: ExecutionStep) => `${s.id}:${s.status}`).join(', '));
       return updated;
     });
-    
+
     // Also update conversation steps if in conversation mode
     if (viewMode === 'conversation') {
       setConversationSteps(prevSteps => updateStepsSequentially(prevSteps, progress));
     }
-    
+
+    // NOTE: Don't set thinking from pipeline progress messages here
+    // The actual reasoning content comes from agent_thinking events (handleAgentThinking)
+    // which extracts reasoningContent.reasoningText.text from supervisor_message events
+    // Pipeline progress messages are already shown in the session logs below
+
     // Update session logs with pipeline progress message (for AI Assistant Session panel)
     setSessionLogs(prevLogs => {
       // Map pipeline stage to a log entry ID
@@ -617,7 +647,7 @@ export default function App() {
         return updated;
       } else {
         // Add new log (maintain order by stage)
-        const stageOrder = ['router', 'guardrails', 'metadata', 'sql', 'execution', 'results'];
+        const stageOrder = ['router', 'guardrails', 'supervisor', 'metadata', 'sql', 'execution', 'results'];
         const newLogStageIndex = stageOrder.indexOf(progress.stage);
         const insertIndex = prevLogs.findIndex(log => {
           const logStage = log.id.replace('log_', '');
@@ -640,6 +670,15 @@ export default function App() {
     if (appState === 'tracing' || appState === 'empty') {
       setAppState('running');
     }
+  };
+
+  // Handle agent thinking events from backend - surfaces AI reasoning to the UI
+  const handleAgentThinking: AgentThinkingCallback = (event: AgentThinkingEvent) => {
+    console.log('[AGENT_THINKING] Received thinking event:', event);
+
+    // Set the current thinking message (replaces previous, no stacking)
+    const thinkingData = event.data;
+    setCurrentThinking(thinkingData.thinking);
   };
 
   // Toggle sidebar functions
@@ -958,47 +997,14 @@ export default function App() {
     console.log('[SUPERVISOR_STREAM_HANDLER] Handling supervisor stream event:', event.event_type);
     
     if (event.event_type === 'supervisor_message_start') {
-      // When a new message starts, check if there's a previous message in conversation
-      // If yes, move it to thinking messages (it was intermediate)
-      const previousMessageId = streamingMessageIdRef.current;
-      
-      // Start a new streaming message
+      // Track message ID for reference, but don't create streaming message
+      // Content will be rendered from final_response event
       const messageId = `msg-${Date.now()}-${Math.random()}`;
       streamingMessageIdRef.current = messageId;
       accumulatedStreamTextRef.current = '';
-      
-      console.log('[SUPERVISOR_STREAM_HANDLER] Starting new streaming message:', messageId, 'Previous:', previousMessageId);
-      
-      const newMessage: ConversationMessage = {
-        id: messageId,
-        type: 'assistant-streaming',
-        content: '',
-        timestamp: new Date(),
-        isStreaming: true
-      };
-      
-      // Combine both operations in a single state update to avoid race conditions
-      setConversation(prev => {
-        // Find and move previous message to thinking if it exists
-        if (previousMessageId) {
-          const previousMessage = prev.find(msg => msg.id === previousMessageId);
-          if (previousMessage && previousMessage.type === 'assistant-streaming') {
-            console.log('[SUPERVISOR_STREAM_HANDLER] Moving previous message to thinking:', previousMessageId);
-            // Move to thinking messages
-            setThinkingMessages(thinkingPrev => [...thinkingPrev, {
-              ...previousMessage,
-              isStreaming: false
-            }]);
-            // Track this as an intermediate message
-            previousMessageIdsRef.current.push(previousMessageId);
-            // Remove from conversation and add new message
-            return prev.filter(msg => msg.id !== previousMessageId).concat(newMessage);
-          }
-        }
-        // No previous message, just add new message
-        return [...prev, newMessage];
-      });
-      
+
+      console.log('[SUPERVISOR_STREAM_HANDLER] Message start tracked:', messageId);
+
       // Reset final message flag for new message
       finalMessageProcessedRef.current.delete(messageId);
     } else if (event.event_type === 'supervisor_text_delta') {
@@ -1013,50 +1019,26 @@ export default function App() {
         return;
       }
       
-      // Update accumulated text in ref
+      // Update accumulated text in ref (used for final message fallback, not for thinking display)
       accumulatedStreamTextRef.current += delta;
-      
+
       console.log('[SUPERVISOR_STREAM_HANDLER] Delta received:', {
         delta: delta.substring(0, 50),
         totalLength: accumulatedStreamTextRef.current.length,
         messageId: currentMessageId
       });
-      
-      // Update the streaming message with accumulated text
-      const currentText = accumulatedStreamTextRef.current;
-      
-      if (currentMessageId) {
-        setConversation(prev => 
-          prev.map(msg => 
-            msg.id === currentMessageId 
-              ? { ...msg, content: currentText }
-              : msg
-          )
-        );
-      }
+
+      // Note: Don't display supervisor_text_delta in ThinkingIndicator - it contains JSON response
+      // Human-readable thinking comes from agent_thinking events instead
     } else if (event.event_type === 'supervisor_message_stop') {
-      // Message stream stopped - just mark as not streaming
-      // The final content will come from supervisor_message event
-      const currentMessageId = streamingMessageIdRef.current;
-      
-      console.log('[SUPERVISOR_STREAM_HANDLER] Stopping streaming message:', currentMessageId);
-      
-      if (currentMessageId) {
-        // Mark as not streaming - content will be updated by supervisor_message event
-        setConversation(prev => 
-          prev.map(msg => 
-            msg.id === currentMessageId 
-              ? { ...msg, isStreaming: false }
-              : msg
-          )
-        );
-      }
+      // Message stream stopped - content will come from final_response event
+      console.log('[SUPERVISOR_STREAM_HANDLER] Message stop received');
     } else if (event.event_type === 'supervisor_message') {
       // Complete message received - use the clean text from this event
       const messageEvent = event as SupervisorMessageEvent;
       const contentItem = messageEvent.data.content[0];
 
-      // Handle toolUse messages - add to thinking indicator
+      // Handle toolUse messages - add to thinking indicator and update pipeline steps
       if (contentItem?.toolUse) {
         const toolName = contentItem.toolUse.name;
         const toolId = contentItem.toolUse.toolUseId;
@@ -1068,9 +1050,27 @@ export default function App() {
           'visualization_agent_tool': 'Creating visualization and insights...',
         };
 
-        const displayMessage = toolDisplayNames[toolName] || `Running ${toolName}...`;
+        // Map tool names to pipeline stages
+        const toolToStage: Record<string, string> = {
+          'metadata_agent_tool': 'metadata',
+          'query_exec_agent_tool': 'sql',
+          'visualization_agent_tool': 'results',
+        };
 
-        console.log('[SUPERVISOR_STREAM_HANDLER] Tool called:', toolName);
+        const displayMessage = toolDisplayNames[toolName] || `Running ${toolName}...`;
+        const stageId = toolToStage[toolName];
+
+        console.log('[SUPERVISOR_STREAM_HANDLER] Tool called:', toolName, 'stage:', stageId);
+
+        // Clear thinking text when moving to a new tool - thinking has been shown, now tool is executing
+        setCurrentThinking("");
+
+        // Update pipeline steps to show this stage as running
+        if (stageId) {
+          setSteps(prevSteps => prevSteps.map(step =>
+            step.id === stageId ? { ...step, status: 'running' as const } : step
+          ));
+        }
 
         // Add to session logs
         setSessionLogs(prevLogs => {
@@ -1089,270 +1089,194 @@ export default function App() {
         return;
       }
 
-      // Handle toolResult messages - mark tool as completed
+      // Handle toolResult messages - mark tool as completed and update pipeline steps
       if (contentItem?.toolResult) {
         const toolId = contentItem.toolResult.toolUseId;
         const status = contentItem.toolResult.status;
 
         console.log('[SUPERVISOR_STREAM_HANDLER] Tool result:', toolId, status);
 
-        // Update the tool log entry to completed
-        setSessionLogs(prevLogs =>
-          prevLogs.map(log =>
+        // Find the tool name from the log entry to determine which stage to update
+        setSessionLogs(prevLogs => {
+          const logEntry = prevLogs.find(log => log.id === `tool_${toolId}`);
+          if (logEntry) {
+            // Determine stage from the log message
+            // Note: 'results' stage is NOT marked completed here - it's marked completed when final_response arrives
+            let stageId: string | null = null;
+            if (logEntry.message.includes('metadata')) stageId = 'metadata';
+            else if (logEntry.message.includes('SQL') || logEntry.message.includes('query')) stageId = 'sql';
+            // Don't mark 'results' as completed here - wait for final_response
+            // else if (logEntry.message.includes('visualization')) stageId = 'results';
+
+            // Update pipeline steps to mark this stage as completed (except 'results')
+            if (stageId) {
+              setSteps(prevSteps => prevSteps.map(step =>
+                step.id === stageId ? { ...step, status: 'completed' as const } : step
+              ));
+            }
+          }
+
+          // Update the log entry
+          return prevLogs.map(log =>
             log.id === `tool_${toolId}`
               ? { ...log, status: 'completed' as const, duration: (new Date().getTime() - log.timestamp.getTime()) / 1000 }
               : log
-          )
-        );
+          );
+        });
         return;
       }
 
-      // Skip messages without text content
-      if (!contentItem?.text) {
-        console.log('[SUPERVISOR_STREAM_HANDLER] Skipping supervisor_message (no text content)');
-        return;
+      // Text content in supervisor_message is intermediate thinking text (Step 1, Step 2, etc.)
+      // This is now handled by the ThinkingIndicator and final content comes from final_response
+      // So we just log it and skip rendering
+      if (contentItem?.text) {
+        console.log('[SUPERVISOR_STREAM_HANDLER] Skipping supervisor_message text (handled by final_response):', contentItem.text.substring(0, 100));
       }
+    } else if (event.event_type === 'final_response') {
+      // Process final_response to render query, data, visualization, insights
+      const finalEvent = event as FinalResponseStreamEvent;
+      const responseData = finalEvent.data;
 
-      const finalText = contentItem.text;
-      const currentMessageId = streamingMessageIdRef.current;
+      // Helper to check if a value indicates "not called" or empty
+      const isNotCalledOrEmpty = (value: any): boolean => {
+        if (value === 'not_called' || value === null || value === undefined) return true;
+        if (Array.isArray(value) && value.length === 0) return true;
+        if (typeof value === 'object' && Object.keys(value).length === 0) return true;
+        return false;
+      };
 
-      console.log('[SUPERVISOR_STREAM_HANDLER] Received supervisor message with text:', {
-        messageId: currentMessageId,
-        textLength: finalText.length,
-        text: finalText.substring(0, 100),
-        hasPreviousMessages: previousMessageIdsRef.current.length > 0,
-        alreadyProcessed: currentMessageId ? finalMessageProcessedRef.current.has(currentMessageId) : false
+      console.log('[SUPERVISOR_STREAM_HANDLER] Processing final_response event:', {
+        hasQuery: !!responseData.query && responseData.query !== 'not_called',
+        hasData: !!responseData.data && !isNotCalledOrEmpty(responseData.data),
+        hasVisualization: !!responseData.visualization && !isNotCalledOrEmpty(responseData.visualization),
+        hasInsights: !!responseData.insights && !isNotCalledOrEmpty(responseData.insights),
+        hasMessage: !!responseData.message
       });
 
-      // Prevent duplicate processing of final message
-      if (currentMessageId && finalMessageProcessedRef.current.has(currentMessageId)) {
-        console.log('[SUPERVISOR_STREAM_HANDLER] Final message already processed for:', currentMessageId, '- skipping');
-        return;
-      }
+      // Check if this is a conversational response (all pipeline fields are "not_called" or empty)
+      const isConversationalResponse =
+        isNotCalledOrEmpty(responseData.query) &&
+        isNotCalledOrEmpty(responseData.data) &&
+        isNotCalledOrEmpty(responseData.visualization) &&
+        isNotCalledOrEmpty(responseData.insights);
 
-      // Mark as processed to prevent duplicate updates
-      if (currentMessageId) {
-        finalMessageProcessedRef.current.add(currentMessageId);
-      }
+      if (isConversationalResponse) {
+        // Build message from explicit message field OR from non-standard fields OR from accumulated stream text
+        let messageText = responseData.message || '';
 
-      // Try to parse as JSON final_response
-      let parsedResponse = null;
-      try {
-        // Try to extract JSON from the text (may be wrapped in markdown code blocks)
-        let jsonText = finalText.trim();
-        // Remove markdown code blocks if present
-        if (jsonText.startsWith('```json')) {
-          jsonText = jsonText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-        } else if (jsonText.startsWith('```')) {
-          jsonText = jsonText.replace(/^```\s*/, '').replace(/\s*```$/, '');
-        }
+        // If no explicit message, build from other fields in the response
+        if (!messageText) {
+          const standardFields = ['type', 'query', 'data', 'visualization', 'insights', 'message', 'data_total_rows', 'data_truncated', 'agent_metrics'];
+          const extraFields = Object.keys(responseData).filter(k => !standardFields.includes(k));
 
-        console.log('[SUPERVISOR_STREAM_HANDLER] Attempting to parse JSON:', jsonText.substring(0, 200));
+          if (extraFields.length > 0) {
+            const messageParts: string[] = [];
+            for (const key of extraFields) {
+              const value = (responseData as any)[key];
+              const formattedKey = key.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
 
-        const parsed = JSON.parse(jsonText);
-        // Check if it's a valid final_response structure
-        if ((parsed.type === 'final_response' || parsed.query !== undefined) &&
-            (Array.isArray(parsed.data) || parsed.visualization || parsed.insights)) {
-          parsedResponse = parsed;
-          console.log('[SUPERVISOR_STREAM_HANDLER] Parsed JSON final_response:', {
-            hasQuery: !!parsed.query,
-            hasData: !!parsed.data,
-            dataLength: Array.isArray(parsed.data) ? parsed.data.length : 0,
-            hasVisualization: !!parsed.visualization,
-            hasInsights: !!parsed.insights
-          });
-        } else {
-          console.log('[SUPERVISOR_STREAM_HANDLER] JSON parsed but not a valid final_response structure');
-        }
-      } catch (e) {
-        // Not JSON or invalid JSON - will display as text
-        console.log('[SUPERVISOR_STREAM_HANDLER] Message is not JSON, displaying as text. Error:', e);
-      }
-
-      if (parsedResponse) {
-        // Check if this is a simple message (all pipeline fields are "not_called")
-        const isConversationalResponse =
-          parsedResponse.query === 'not_called' &&
-          parsedResponse.data === 'not_called' &&
-          parsedResponse.visualization === 'not_called' &&
-          parsedResponse.insights === 'not_called';
-
-        if (isConversationalResponse) {
-          // Build message from explicit message field OR from non-standard fields
-          let messageText = parsedResponse.message || '';
-
-          // If no explicit message, build from other fields in the response
-          if (!messageText) {
-            const standardFields = ['type', 'query', 'data', 'visualization', 'insights', 'message'];
-            const extraFields = Object.keys(parsedResponse).filter(k => !standardFields.includes(k));
-
-            if (extraFields.length > 0) {
-              const messageParts: string[] = [];
-              for (const key of extraFields) {
-                const value = parsedResponse[key];
-                const formattedKey = key.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
-
-                if (Array.isArray(value)) {
-                  const items = value.map((item: any) => {
-                    if (typeof item === 'object' && item !== null) {
-                      // Format object items (like conversation_history entries)
-                      return '  - ' + Object.entries(item).map(([k, v]) => `${k}: ${v}`).join(', ');
-                    }
-                    return `  - ${item}`;
-                  });
-                  messageParts.push(`**${formattedKey}:**\n${items.join('\n')}`);
-                } else if (typeof value === 'string') {
-                  messageParts.push(`**${formattedKey}:** ${value}`);
-                }
+              if (Array.isArray(value)) {
+                const items = value.map((item: any) => {
+                  if (typeof item === 'object' && item !== null) {
+                    return '  - ' + Object.entries(item).map(([k, v]) => `${k}: ${v}`).join(', ');
+                  }
+                  return `  - ${item}`;
+                }).join('\n');
+                messageParts.push(`**${formattedKey}:**\n${items}`);
+              } else if (typeof value === 'string' && value.trim()) {
+                messageParts.push(`**${formattedKey}:** ${value}`);
               }
-              messageText = messageParts.join('\n\n');
             }
-          }
-
-          // Only display if we have message content
-          if (messageText) {
-            console.log('[SUPERVISOR_STREAM_HANDLER] Conversational response detected, displaying as text:', messageText?.substring(0, 200));
-
-            // Remove the streaming message and add a clean completed message
-            setIsProcessingConversation(false);
-            setConversation(prev => {
-              // Remove the streaming message if exists
-              const filtered = currentMessageId
-                ? prev.filter(msg => msg.id !== currentMessageId)
-                : prev;
-              // Add the completed message
-              const newMessage: ConversationMessage = {
-                id: `simple-msg-${Date.now()}`,
-                type: 'assistant-streaming',
-                content: messageText,
-                timestamp: new Date(),
-                isStreaming: false
-              };
-              return [...filtered, newMessage];
-            });
-            accumulatedStreamTextRef.current = '';
-            return;
-          } else {
-            console.log('[SUPERVISOR_STREAM_HANDLER] Conversational response with no content, skipping display');
+            messageText = messageParts.join('\n\n');
           }
         }
 
-        // Remove the streaming message if exists
-        if (currentMessageId) {
-          setConversation(prev => prev.filter(msg => msg.id !== currentMessageId));
+        // If still no message, use the accumulated stream text (the actual response from supervisor)
+        if (!messageText && accumulatedStreamTextRef.current.trim()) {
+          messageText = accumulatedStreamTextRef.current.trim();
+          console.log('[SUPERVISOR_STREAM_HANDLER] Using accumulated stream text for conversational message:', messageText.substring(0, 100));
         }
 
-        // Add pipeline completed message
-        addConversationMessage('assistant-pipeline', 'Pipeline', {});
-
-        // Add query message
-        if (parsedResponse.query && parsedResponse.query !== 'not_called') {
-          setTimeout(() => {
-            addConversationMessage('assistant-query', 'Query', { sql: parsedResponse.query });
-          }, 100);
-        }
-
-        // Add data message with KPIs
-        setTimeout(() => {
-          const tableData = parsedResponse.data === 'not_called' ? [] : (parsedResponse.data || []);
-          const kpis = parsedResponse.visualization?.kpis || [];
-          addConversationMessage('assistant-data', 'Data', {
-            tableData: tableData,
-            convertedData: tableData,
-            kpis: kpis
-          });
-        }, 200);
-
-        // Add visualization message using universal transformer
-        if (parsedResponse.visualization && parsedResponse.visualization !== 'not_called') {
-          setTimeout(() => {
-            const viz = parsedResponse.visualization;
-
-            // Use the universal visualization transformer
-            // Canonical format: visualization.chart.chart_data.data
-            const transformed = transformVisualization(viz);
-
-            console.log('[SUPERVISOR_STREAM_HANDLER] Visualization transformed:', {
-              chartType: transformed.chartType,
-              chartDataLength: transformed.chartData.length,
-              chartDataSample: transformed.chartData.slice(0, 2),
-              dataKeys: transformed.dataKeys,
-              rawVisualization: viz
-            });
-
-            addConversationMessage('assistant-visualization', 'Visualization', {
-              description: transformed.title,
-              type: transformed.chartType,
-              chartData: transformed.chartData,
-              config: transformed.config,
-              dataKeys: transformed.dataKeys,
-              xAxisLabel: transformed.xAxisLabel,
-              yAxisLabel: transformed.yAxisLabel,
-              referenceLines: transformed.referenceLines,
-              gradients: transformed.gradients,
-              alternativeViews: transformed.alternativeViews
-            });
-          }, 300);
-        }
-
-        // Add insights message
-        setTimeout(() => {
-          const insightsData = parsedResponse.insights === 'not_called' ? {} : (parsedResponse.insights || {});
-          const vizInsights = parsedResponse.visualization?.insights || {};
-          addConversationMessage('assistant-insights', 'Insights', {
-            key_findings: insightsData.key_findings || vizInsights.key_findings || [],
-            strategic_analysis: insightsData.strategic_analysis || [],
-            recommendations: insightsData.recommendations || vizInsights.recommendations || []
-          });
-          setIsProcessingConversation(false);
-        }, 400);
-      } else {
-        // Not a structured JSON response - display as plain text message
-        console.log('[SUPERVISOR_STREAM_HANDLER] Plain text response, displaying as message:', finalText.substring(0, 100));
-
-        if (currentMessageId) {
-          // Update existing streaming message
-          setConversation(prev => {
-            const existingMsg = prev.find(msg => msg.id === currentMessageId);
-            if (existingMsg) {
-              return prev.map(msg =>
-                msg.id === currentMessageId
-                  ? { ...msg, content: finalText, isStreaming: false }
-                  : msg
-              );
-            } else {
-              console.warn('[SUPERVISOR_STREAM_HANDLER] supervisor_message received but message not found, creating it');
-              const newMessage: ConversationMessage = {
-                id: currentMessageId,
-                type: 'assistant-streaming',
-                content: finalText,
-                timestamp: new Date(),
-                isStreaming: false
-              };
-              return [...prev, newMessage];
-            }
-          });
-        } else {
-          // No existing message (no message_start event) - create new message directly
-          console.log('[SUPERVISOR_STREAM_HANDLER] No current message ID, creating new message for plain text');
+        if (messageText) {
           const newMessageId = `msg-${Date.now()}-${Math.random()}`;
           const newMessage: ConversationMessage = {
             id: newMessageId,
             type: 'assistant-streaming',
-            content: finalText,
+            content: messageText,
             timestamp: new Date(),
             isStreaming: false
           };
           setConversation(prev => [...prev, newMessage]);
+        } else {
+          console.warn('[SUPERVISOR_STREAM_HANDLER] Conversational response with no message content');
+        }
+      } else {
+        // Structured response with query/data/visualization/insights
+        // Add SQL query message
+        if (responseData.query && responseData.query !== 'not_called') {
+          addConversationMessage('assistant-query', 'Query', { sql: responseData.query });
         }
 
-        setIsProcessingConversation(false);
+        // Add data message (only if there's actual data)
+        if (responseData.data && responseData.data !== 'not_called' && Array.isArray(responseData.data) && responseData.data.length > 0) {
+          addConversationMessage('assistant-data', 'Data', {
+            tableData: responseData.data,
+            convertedData: responseData.data,
+            kpis: responseData.visualization?.kpis || []
+          });
+        }
+
+        // Add visualization message using universal transformer (only if valid visualization data)
+        if (responseData.visualization && responseData.visualization !== 'not_called' && typeof responseData.visualization === 'object') {
+          const viz = responseData.visualization;
+          const transformed = transformVisualization(viz);
+
+          console.log('[FINAL_RESPONSE] Visualization transformed:', {
+            chartType: transformed.chartType,
+            chartDataLength: transformed.chartData.length,
+            chartDataSample: transformed.chartData.slice(0, 2),
+            dataKeys: transformed.dataKeys
+          });
+
+          addConversationMessage('assistant-visualization', 'Visualization', {
+            description: transformed.title,
+            type: transformed.chartType,
+            chartData: transformed.chartData,
+            config: transformed.config,
+            dataKeys: transformed.dataKeys,
+            xAxisLabel: transformed.xAxisLabel,
+            yAxisLabel: transformed.yAxisLabel,
+            referenceLines: transformed.referenceLines,
+            gradients: transformed.gradients,
+            alternativeViews: transformed.alternativeViews
+          });
+        }
+
+        // Add insights message (only if there are actual insights)
+        if (responseData.insights && responseData.insights !== 'not_called' && typeof responseData.insights === 'object') {
+          const hasFindings = responseData.insights.key_findings && responseData.insights.key_findings.length > 0;
+          const hasAnalysis = responseData.insights.strategic_analysis && responseData.insights.strategic_analysis.length > 0;
+          const hasRecommendations = responseData.insights.recommendations && responseData.insights.recommendations.length > 0;
+
+          if (hasFindings || hasAnalysis || hasRecommendations) {
+            addConversationMessage('assistant-insights', 'Insights', {
+              key_findings: responseData.insights.key_findings || [],
+              strategic_analysis: responseData.insights.strategic_analysis || [],
+              recommendations: responseData.insights.recommendations || []
+            });
+          }
+        }
       }
+
+      // Mark 'results' step as completed now that final_response has arrived
+      setSteps(prevSteps => prevSteps.map(step =>
+        step.id === 'results' ? { ...step, status: 'completed' as const } : step
+      ));
+
+      // Clear thinking text and accumulated text, mark processing as done
+      setCurrentThinking("");
       accumulatedStreamTextRef.current = '';
-    } else if (event.event_type === 'final_response') {
-      // IGNORED: final_response from backend is empty/unreliable
-      // All data comes from supervisor_message (after supervisor_text_delta)
-      console.log('[SUPERVISOR_STREAM_HANDLER] Ignoring final_response event - using supervisor_message instead');
+      setIsProcessingConversation(false);
       return;
     } else if (event.event_type === 'tool_execution_result') {
       // Handle tool execution results - add query, data, visualization to conversation
@@ -1399,6 +1323,10 @@ export default function App() {
       setCurrentQuery(queryText);
       setApiError(null);
       setSessionLogs([]); // Clear previous session logs for new query
+    setCurrentThinking(""); // Clear current thinking message
+      resetSteps(); // Reset pipeline steps for new query
+      setIsQueryFlow(false); // Will be set to true when router confirms query flow
+      setShowPipelineProgress(false); // Hidden by default - will be shown when router confirms query flow
 
       // Clear any existing timers
       clearConversationTimers();
@@ -1433,12 +1361,13 @@ export default function App() {
         setSessionId(currentSessionId);
       }
       
-      // Call API with supervisor stream handler and progress callback
-      await apiExecuteQuery({ 
-        query: queryText, 
+      // Call API with supervisor stream handler, progress callback, and thinking callback
+      await apiExecuteQuery({
+        query: queryText,
         sessionId: currentSessionId,
         onProgress: handlePipelineProgress,  // Track pipeline stages in conversation mode
-        onSupervisorStream: handleSupervisorStream
+        onSupervisorStream: handleSupervisorStream,
+        onAgentThinking: handleAgentThinking
       });
       
       // If we get a response with data, we can optionally display it
@@ -1555,10 +1484,11 @@ export default function App() {
 
     // Call API to execute query with the session ID and progress callback
     try {
-      const response = await apiExecuteQuery({ 
-        query: queryText, 
+      const response = await apiExecuteQuery({
+        query: queryText,
         sessionId: currentSessionId,
-        onProgress: handlePipelineProgress
+        onProgress: handlePipelineProgress,
+        onAgentThinking: handleAgentThinking
       });
       
       if (response.success && response.data) {
@@ -1620,6 +1550,10 @@ export default function App() {
         setCurrentQuery(questionText);
         setApiError(null);
         setSessionLogs([]); // Clear previous session logs for new query
+    setCurrentThinking(""); // Clear current thinking message
+        resetSteps(); // Reset pipeline steps for new query
+        setIsQueryFlow(true); // FAQ is always a query flow
+        setShowPipelineProgress(true); // Show pipeline for FAQ
 
         // Clear any existing timers
         clearConversationTimers();
@@ -1645,13 +1579,14 @@ export default function App() {
           setSessionId(currentSessionId);
         }
         
-        // Call FAQ API with supervisor stream handler and progress callback
+        // Call FAQ API with supervisor stream handler, progress callback, and thinking callback
         await executeFaqById(
-          questionId, 
-          currentSessionId, 
-          0, 
+          questionId,
+          currentSessionId,
+          0,
           handlePipelineProgress, // onProgress callback to track stages
-          handleSupervisorStream // onSupervisorStream callback
+          handleSupervisorStream, // onSupervisorStream callback
+          handleAgentThinking // onAgentThinking callback
         );
         
         setIsProcessingConversation(false);
@@ -1716,10 +1651,10 @@ export default function App() {
       setSessionId(currentSessionId);
     }
 
-    // Call FAQ API endpoint with progress callback
+    // Call FAQ API endpoint with progress callback and thinking callback
     try {
       console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
-      const response = await executeFaqById(questionId, currentSessionId, 0, handlePipelineProgress);
+      const response = await executeFaqById(questionId, currentSessionId, 0, handlePipelineProgress, undefined, handleAgentThinking);
       console.log('FAQ execution response:', response);
       
       if (response.success && response.data) {
@@ -1797,7 +1732,7 @@ export default function App() {
       }
       
       console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
-      const response = await executeFaqById(questionId, currentSessionId);
+      const response = await executeFaqById(questionId, currentSessionId, 0, handlePipelineProgress, undefined, handleAgentThinking);
       console.log('FAQ execution response:', response);
       console.log('FAQ response data structure:', JSON.stringify(response.data, null, 2));
       
@@ -2099,6 +2034,7 @@ export default function App() {
           conversation={conversation}
           isProcessingConversation={isProcessingConversation}
           sessionLogs={sessionLogs}
+          thinkingText={currentThinking}
           conversationSessionKey={conversationSessionKey}
           savedQueries={savedQueries}
           recentQueries={recentQueries}
@@ -2106,6 +2042,8 @@ export default function App() {
           systemMetrics={systemMetrics}
           sessionMetrics={sessionMetrics}
           infrastructureSpend={infrastructureSpend}
+          steps={steps}
+          showPipelineProgress={showPipelineProgress}
           onQueryChange={setQuery}
           onQuerySubmit={handleQuerySubmit}
           onRetry={handleRetry}

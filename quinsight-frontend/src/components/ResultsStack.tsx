@@ -894,6 +894,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return '$' + (value / 1000000).toFixed(1) + 'M';
                     }
@@ -981,6 +982,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return '$' + (value / 1000000).toFixed(1) + 'M';
                     }
@@ -1066,6 +1068,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return '$' + (value / 1000000).toFixed(1) + 'M';
                     }
@@ -1144,6 +1147,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return '$' + (value / 1000000).toFixed(1) + 'M';
                     }
@@ -1241,6 +1245,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return '$' + (value / 1000000).toFixed(1) + 'M';
                     }
@@ -1330,6 +1335,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return '$' + (value / 1000000).toFixed(1) + 'M';
                     }
@@ -1432,6 +1438,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return (value / 1000000).toFixed(1) + 'M';
                     }
@@ -1456,6 +1463,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                       style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                     }}
                     tickFormatter={(value) => {
+                      if (value == null) return '';
                       return value.toFixed(1);
                     }}
                   />
@@ -1562,6 +1570,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                     style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                   }}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000000) {
                       return (value / 1000000).toFixed(1) + 'M';
                     }
@@ -2032,6 +2041,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                   stroke="#9CA3AF" 
                   fontSize={11}
                   tickFormatter={(value) => {
+                    if (value == null) return '';
                     if (value >= 1000) {
                       return '$' + (value / 1000).toFixed(0) + 'K';
                     }

@@ -123,9 +123,10 @@ async function addBedrockHeaders(
 
 // Helper function to read Server-Sent Events (SSE) stream
 async function readSSEStream(
-  response: Response, 
-  onProgress?: PipelineProgressCallback, 
-  onSupervisorStream?: SupervisorStreamCallback
+  response: Response,
+  onProgress?: PipelineProgressCallback,
+  onSupervisorStream?: SupervisorStreamCallback,
+  onAgentThinking?: AgentThinkingCallback
 ): Promise<QueryResponse> {
   // Check if body exists and is readable
   if (!response.body) {
@@ -223,10 +224,33 @@ async function readSSEStream(
               
               // Check the event type
               if (parsed.type === 'pipeline_progress') {
-                // Handle pipeline progress event
-                console.log('[PIPELINE_PROGRESS] Pipeline progress event:', parsed);
+                // Handle pipeline progress event (old format with type at top level)
+                console.log('[PIPELINE_PROGRESS] Pipeline progress event (old format):', parsed);
                 if (onProgress) {
                   onProgress(parsed as PipelineProgressEvent);
+                }
+                // Continue reading stream
+                continue;
+              } else if (parsed.event_type === 'pipeline_progress') {
+                // Handle pipeline progress event (new format with event_type and data nested)
+                console.log('[PIPELINE_PROGRESS] Pipeline progress event (new format):', parsed.data);
+                if (onProgress && parsed.data) {
+                  // Extract the data and add the type field for consistency
+                  const progressEvent: PipelineProgressEvent = {
+                    type: 'pipeline_progress',
+                    stage: parsed.data.stage,
+                    status: parsed.data.status,
+                    message: parsed.data.message,
+                  };
+                  onProgress(progressEvent);
+                }
+                // Continue reading stream
+                continue;
+              } else if (parsed.event_type === 'agent_thinking') {
+                // Handle agent thinking events - surfaces agent reasoning to frontend
+                console.log('[AGENT_THINKING] Agent thinking event:', parsed.data);
+                if (onAgentThinking && parsed.data) {
+                  onAgentThinking(parsed as AgentThinkingEvent);
                 }
                 // Continue reading stream
                 continue;
@@ -336,12 +360,72 @@ async function readSSEStream(
                 // Handle supervisor streaming events
                 console.log('[SUPERVISOR_STREAM] Supervisor stream event:', parsed.event_type, parsed);
                 hasReceivedSupervisorMessages = true;
-                
+
                 // Check if this is a completion event (either stop or final message)
                 if (parsed.event_type === 'supervisor_message_stop' || parsed.event_type === 'supervisor_message') {
                   supervisorStreamComplete = true;
                 }
-                
+
+                // Extract reasoning content (extended thinking) from supervisor_message events
+                if (parsed.event_type === 'supervisor_message' && parsed.data?.content && onAgentThinking) {
+                  const content = parsed.data.content;
+                  if (Array.isArray(content)) {
+                    for (const block of content) {
+                      // Check for extended thinking/reasoning content
+                      if (block.reasoningContent?.reasoningText?.text) {
+                        const thinkingText = block.reasoningContent.reasoningText.text;
+                        console.log('[EXTENDED_THINKING] Reasoning content detected:', thinkingText.substring(0, 100));
+                        const thinkingEvent: AgentThinkingEvent = {
+                          event_type: 'agent_thinking',
+                          source: 'supervisor_agent',
+                          timestamp: parsed.timestamp || Date.now(),
+                          data: {
+                            agent: 'supervisor',
+                            thinking: thinkingText
+                          },
+                          metadata: parsed.metadata || { request_id: 'unknown', session_id: 'unknown' }
+                        };
+                        onAgentThinking(thinkingEvent);
+                      }
+                    }
+                  }
+                }
+
+                // Extract tool calls from supervisor_message events to track pipeline progress
+                if (parsed.event_type === 'supervisor_message' && parsed.data?.content && onProgress) {
+                  const content = parsed.data.content;
+                  if (Array.isArray(content)) {
+                    for (const block of content) {
+                      if (block.toolUse && block.toolUse.name) {
+                        const toolName = block.toolUse.name;
+                        console.log('[SUPERVISOR_MESSAGE] Tool call detected:', toolName);
+
+                        // Map tool names to pipeline stages
+                        const stageMapping: Record<string, { stage: PipelineProgressEvent['stage'], message: string }> = {
+                          'metadata_agent_tool': { stage: 'metadata', message: 'Analyzing metadata and schema' },
+                          'query_exec_agent_tool': { stage: 'sql', message: 'Generating and executing SQL query' },
+                          'visualization_agent_tool': { stage: 'results', message: 'Creating visualization' }
+                        };
+
+                        const stageInfo = stageMapping[toolName];
+                        if (stageInfo) {
+                          const syntheticProgress: PipelineProgressEvent = {
+                            type: 'pipeline_progress',
+                            stage: stageInfo.stage,
+                            status: 'in_progress',
+                            message: stageInfo.message
+                          };
+                          console.log('[PIPELINE_PROGRESS] Generated from supervisor_message tool call:', syntheticProgress);
+                          onProgress(syntheticProgress);
+                        }
+                      } else if (block.toolResult && block.toolResult.status === 'success') {
+                        // Tool completed successfully - try to mark stage as completed
+                        console.log('[SUPERVISOR_MESSAGE] Tool result received:', block.toolResult.toolUseId);
+                      }
+                    }
+                  }
+                }
+
                 if (onSupervisorStream) {
                   onSupervisorStream(parsed as SupervisorStreamEvent);
                 }
@@ -414,9 +498,30 @@ async function readSSEStream(
             
             // Check the event type
             if (parsed.type === 'pipeline_progress') {
-              console.log('[PIPELINE_PROGRESS] Pipeline progress event (no data prefix):', parsed);
+              console.log('[PIPELINE_PROGRESS] Pipeline progress event (no data prefix, old format):', parsed);
               if (onProgress) {
                 onProgress(parsed as PipelineProgressEvent);
+              }
+              continue;
+            } else if (parsed.event_type === 'pipeline_progress') {
+              // Handle pipeline progress event (new format with event_type and data nested)
+              console.log('[PIPELINE_PROGRESS] Pipeline progress event (no data prefix, new format):', parsed.data);
+              if (onProgress && parsed.data) {
+                // Extract the data and add the type field for consistency
+                const progressEvent: PipelineProgressEvent = {
+                  type: 'pipeline_progress',
+                  stage: parsed.data.stage,
+                  status: parsed.data.status,
+                  message: parsed.data.message,
+                };
+                onProgress(progressEvent);
+              }
+              continue;
+            } else if (parsed.event_type === 'agent_thinking') {
+              // Handle agent thinking events (no data prefix) - surfaces agent reasoning to frontend
+              console.log('[AGENT_THINKING] Agent thinking event (no data prefix):', parsed.data);
+              if (onAgentThinking && parsed.data) {
+                onAgentThinking(parsed as AgentThinkingEvent);
               }
               continue;
             } else if (parsed.event_type === 'streaming_event') {
@@ -523,12 +628,72 @@ async function readSSEStream(
               // Handle supervisor streaming events (no data prefix)
               console.log('[SUPERVISOR_STREAM] Supervisor stream event (no data prefix):', parsed.event_type, parsed);
               hasReceivedSupervisorMessages = true;
-              
+
               // Check if this is a completion event (either stop or final message)
               if (parsed.event_type === 'supervisor_message_stop' || parsed.event_type === 'supervisor_message') {
                 supervisorStreamComplete = true;
               }
-              
+
+              // Extract reasoning content (extended thinking) from supervisor_message events (no data prefix)
+              if (parsed.event_type === 'supervisor_message' && parsed.data?.content && onAgentThinking) {
+                const content = parsed.data.content;
+                if (Array.isArray(content)) {
+                  for (const block of content) {
+                    // Check for extended thinking/reasoning content
+                    if (block.reasoningContent?.reasoningText?.text) {
+                      const thinkingText = block.reasoningContent.reasoningText.text;
+                      console.log('[EXTENDED_THINKING] Reasoning content detected (no data prefix):', thinkingText.substring(0, 100));
+                      const thinkingEvent: AgentThinkingEvent = {
+                        event_type: 'agent_thinking',
+                        source: 'supervisor_agent',
+                        timestamp: parsed.timestamp || Date.now(),
+                        data: {
+                          agent: 'supervisor',
+                          thinking: thinkingText
+                        },
+                        metadata: parsed.metadata || { request_id: 'unknown', session_id: 'unknown' }
+                      };
+                      onAgentThinking(thinkingEvent);
+                    }
+                  }
+                }
+              }
+
+              // Extract tool calls from supervisor_message events to track pipeline progress (no data prefix)
+              if (parsed.event_type === 'supervisor_message' && parsed.data?.content && onProgress) {
+                const content = parsed.data.content;
+                if (Array.isArray(content)) {
+                  for (const block of content) {
+                    if (block.toolUse && block.toolUse.name) {
+                      const toolName = block.toolUse.name;
+                      console.log('[SUPERVISOR_MESSAGE] Tool call detected (no data prefix):', toolName);
+
+                      // Map tool names to pipeline stages
+                      const stageMapping: Record<string, { stage: PipelineProgressEvent['stage'], message: string }> = {
+                        'metadata_agent_tool': { stage: 'metadata', message: 'Analyzing metadata and schema' },
+                        'query_exec_agent_tool': { stage: 'sql', message: 'Generating and executing SQL query' },
+                        'visualization_agent_tool': { stage: 'results', message: 'Creating visualization' }
+                      };
+
+                      const stageInfo = stageMapping[toolName];
+                      if (stageInfo) {
+                        const syntheticProgress: PipelineProgressEvent = {
+                          type: 'pipeline_progress',
+                          stage: stageInfo.stage,
+                          status: 'in_progress',
+                          message: stageInfo.message
+                        };
+                        console.log('[PIPELINE_PROGRESS] Generated from supervisor_message tool call (no data prefix):', syntheticProgress);
+                        onProgress(syntheticProgress);
+                      }
+                    } else if (block.toolResult && block.toolResult.status === 'success') {
+                      // Tool completed successfully - try to mark stage as completed
+                      console.log('[SUPERVISOR_MESSAGE] Tool result received (no data prefix):', block.toolResult.toolUseId);
+                    }
+                  }
+                }
+              }
+
               if (onSupervisorStream) {
                 onSupervisorStream(parsed as SupervisorStreamEvent);
               }
@@ -806,6 +971,25 @@ export interface PipelineProgressEvent {
   query?: string;        // Present for "sql" stage when completed
   rows?: number;         // Present for "execution" stage when completed
   error?: string;        // Present when status is "error"
+}
+
+// Agent Thinking Event Type - surfaces agent reasoning to frontend
+export interface AgentThinkingEvent {
+  event_type: "agent_thinking";
+  source: string;
+  timestamp: number;
+  data: {
+    agent: "supervisor" | "metadata" | "sql" | "visualization";
+    thinking: string;
+    stage?: string;
+    tool_name?: string;
+    decision?: string;
+    inputs?: Record<string, any>;
+  };
+  metadata: {
+    request_id: string;
+    session_id: string;
+  };
 }
 
 // Supervisor streaming event types
@@ -1100,6 +1284,7 @@ export interface FinalResponseEvent {
 // Progress callback type
 export type PipelineProgressCallback = (progress: PipelineProgressEvent) => void;
 export type SupervisorStreamCallback = (event: SupervisorStreamEvent) => void;
+export type AgentThinkingCallback = (event: AgentThinkingEvent) => void;
 
 // Types for API requests and responses
 export interface QueryRequest {
@@ -1107,6 +1292,7 @@ export interface QueryRequest {
   sessionId?: string;
   onProgress?: PipelineProgressCallback;
   onSupervisorStream?: SupervisorStreamCallback;
+  onAgentThinking?: AgentThinkingCallback;
 }
 
 export interface QueryResponse {
@@ -1380,7 +1566,7 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
         try {
           // Add a small delay to allow stream to initialize (some backends need this)
           await new Promise(resolve => setTimeout(resolve, 100));
-          return await readSSEStream(response, request.onProgress, request.onSupervisorStream);
+          return await readSSEStream(response, request.onProgress, request.onSupervisorStream, request.onAgentThinking);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
           const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -2262,7 +2448,7 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
  * @param sessionId - Optional session ID to use (if not provided, will generate one)
  * @param retryCount - Internal retry counter for empty SSE stream handling
  */
-export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0, onProgress?: PipelineProgressCallback, onSupervisorStream?: SupervisorStreamCallback): Promise<QueryResponse> {
+export async function executeFaqById(questionId: string, sessionId?: string, retryCount: number = 0, onProgress?: PipelineProgressCallback, onSupervisorStream?: SupervisorStreamCallback, onAgentThinking?: AgentThinkingCallback): Promise<QueryResponse> {
   // Use provided sessionId or generate a new one (for backward compatibility)
   const currentSessionId = sessionId || generateSessionId();
   
@@ -2356,7 +2542,7 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
         const responseClone = response.clone();
         
         try {
-          return await readSSEStream(response, onProgress, onSupervisorStream);
+          return await readSSEStream(response, onProgress, onSupervisorStream, onAgentThinking);
         } catch (sseError) {
           // If SSE stream fails (empty or invalid), try to read as text to get error message
           const responseHeaders = Object.fromEntries(response.headers.entries());
