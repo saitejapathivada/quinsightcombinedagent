@@ -9,8 +9,8 @@ import { ConversationVisualization } from "./ConversationVisualization";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
-import { MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target } from "lucide-react";
-import { formatCurrency, formatNumber } from "./utils/formatters";
+import { MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target, Copy } from "lucide-react";
+import { formatCurrency, formatNumber, copyToClipboard } from "./utils/formatters";
 import { 
   type SessionMetrics,
   type PipelineProgressEvent,
@@ -21,9 +21,9 @@ import {
 const executionSteps: ExecutionStep[] = [
   { id: 'router', label: 'Router', status: 'pending' },
   { id: 'guardrails', label: 'Guardrails', status: 'pending' },
-  { id: 'supervisor', label: 'Supervisor', status: 'pending' },
   { id: 'metadata', label: 'Metadata', status: 'pending' },
   { id: 'sql', label: 'SQL', status: 'pending' },
+  { id: 'execution', label: 'Execution', status: 'pending' },
   { id: 'results', label: 'Results', status: 'pending' },
 ];
 
@@ -36,6 +36,7 @@ export interface ConversationMessage {
   data?: any; // For storing data, visualization, and insights content
   timestamp: Date;
   isStreaming?: boolean; // For streaming messages that are still being updated
+  hasBeenDisplayed?: boolean; // Track if typewriter animation has completed (prevents re-animation on mode switch)
 }
 
 export interface ConversationViewProps {
@@ -45,6 +46,7 @@ export interface ConversationViewProps {
   conversation: ConversationMessage[];
   isProcessingConversation: boolean;
   sessionLogs: LogEntry[];
+  thinkingText?: string; // Streaming reasoning text for ThinkingIndicator
   conversationSessionKey: number;
   savedQueries: SavedQuery[];
   recentQueries: RecentQuery[];
@@ -52,7 +54,9 @@ export interface ConversationViewProps {
   systemMetrics: any;
   sessionMetrics: SessionMetrics;
   infrastructureSpend: any;
-  
+  steps: ExecutionStep[]; // Pipeline execution steps
+  showPipelineProgress: boolean; // Whether to show pipeline progress (true for query flows, false for conversational)
+
   // Handler props
   onQueryChange: (query: string) => void;
   onQuerySubmit: (queryText: string) => void;
@@ -63,6 +67,7 @@ export interface ConversationViewProps {
   onPipelineProgress: (progress: PipelineProgressEvent) => void;
   onSaveConversation?: () => void;
   onClearConversation?: () => void;
+  onMessageDisplayed?: (messageId: string) => void; // Called when typewriter animation completes
 }
 
 export function ConversationView({
@@ -71,6 +76,7 @@ export function ConversationView({
   conversation,
   isProcessingConversation,
   sessionLogs,
+  thinkingText,
   conversationSessionKey,
   savedQueries,
   recentQueries,
@@ -78,6 +84,8 @@ export function ConversationView({
   systemMetrics,
   sessionMetrics,
   infrastructureSpend,
+  steps,
+  showPipelineProgress,
   onQueryChange,
   onQuerySubmit,
   onRetry,
@@ -86,6 +94,7 @@ export function ConversationView({
   onDeleteSavedQuery,
   onSaveConversation,
   onClearConversation,
+  onMessageDisplayed,
 }: ConversationViewProps) {
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
@@ -143,9 +152,9 @@ export function ConversationView({
 
   const renderConversationMessage = (message: ConversationMessage) => {
     const isUser = message.type === 'user';
-    
+
     return (
-      <div key={message.id} className={`flex gap-3 mb-6 ${isUser ? 'justify-end' : 'justify-start'}`}>
+      <div className={`flex gap-3 mb-6 ${isUser ? 'justify-end' : 'justify-start'}`}>
         {!isUser && (
           <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
             <Bot className="w-4 h-4 text-primary-foreground" />
@@ -165,7 +174,12 @@ export function ConversationView({
                 {/* Show completed message content when done processing */}
                 {message.content && (
                   <p className="whitespace-pre-wrap">
-                    <TypewriterText text={message.content} speed={8} />
+                    <TypewriterText
+                      text={message.content}
+                      speed={8}
+                      skipAnimation={message.hasBeenDisplayed}
+                      onComplete={() => onMessageDisplayed?.(message.id)}
+                    />
                   </p>
                 )}
               </div>
@@ -185,7 +199,16 @@ export function ConversationView({
             
             {message.type === 'assistant-query' && (
               <div>
-                <h4 className="font-medium mb-2 text-primary">📝 Query</h4>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="font-medium text-primary">📝 Query</h4>
+                  <button
+                    onClick={() => copyToClipboard(message.data?.sql || '')}
+                    className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/50 transition-colors"
+                    title="Copy query"
+                  >
+                    <Copy className="w-4 h-4" />
+                  </button>
+                </div>
                 <pre className="bg-muted/20 p-3 rounded text-sm overflow-x-auto">
                   <code>{message.data?.sql}</code>
                 </pre>
@@ -501,24 +524,64 @@ export function ConversationView({
               </div>
             ) : (
               <div>
-                {conversation.map(renderConversationMessage)}
-                {/* Show ThinkingIndicator immediately when processing */}
-                {isProcessingConversation && (
-                  <div className="flex gap-3 mb-6 justify-start">
-                    <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
-                      <Bot className="w-4 h-4 text-primary-foreground" />
+                {/* Render conversation with pipeline inserted after last user message */}
+                {conversation.map((message, index) => {
+                  // Check if this is the last user message in the conversation
+                  const isLastUserMessage = message.type === 'user' &&
+                    !conversation.slice(index + 1).some(m => m.type === 'user');
+
+                  return (
+                    <div key={message.id}>
+                      {renderConversationMessage(message)}
+
+                      {/* Insert pipeline right after the last user message */}
+                      {isLastUserMessage && showPipelineProgress && (
+                        <div className="flex gap-3 mb-6 justify-start">
+                          <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
+                            <Bot className="w-4 h-4 text-primary-foreground" />
+                          </div>
+                          <div className="max-w-[80%] space-y-4">
+                            {/* Pipeline Execution Stepper - stays visible after completion */}
+                            <ExecutionStepper
+                              steps={steps}
+                              isVisible={true}
+                              isCompleted={steps.every(s => s.status === 'completed' || s.status === 'skipped')}
+                              compact={true}
+                            />
+                            {/* Thinking Indicator - only shows while processing */}
+                            {isProcessingConversation && (
+                              <Card className="p-4 bg-card">
+                                <ThinkingIndicator
+                                  isVisible={true}
+                                  isProcessing={true}
+                                  thinkingText={thinkingText}
+                                />
+                              </Card>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Show ThinkingIndicator for conversational messages (no pipeline) */}
+                      {isLastUserMessage && isProcessingConversation && !showPipelineProgress && (
+                        <div className="flex gap-3 mb-6 justify-start">
+                          <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
+                            <Bot className="w-4 h-4 text-primary-foreground" />
+                          </div>
+                          <div className="max-w-[80%]">
+                            <Card className="p-4 bg-card">
+                              <ThinkingIndicator
+                                isVisible={true}
+                                isProcessing={true}
+                                thinkingText={thinkingText}
+                              />
+                            </Card>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <div className="max-w-[80%]">
-                      <Card className="p-4 bg-card">
-                        <ThinkingIndicator
-                          isVisible={true}
-                          isProcessing={true}
-                          logs={sessionLogs}
-                        />
-                      </Card>
-                    </div>
-                  </div>
-                )}
+                  );
+                })}
                 <div ref={conversationEndRef} />
               </div>
             )}

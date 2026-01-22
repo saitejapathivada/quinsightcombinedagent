@@ -5,19 +5,29 @@ interface TypewriterTextProps {
   speed?: number; // ms per character
   className?: string;
   onComplete?: () => void;
+  skipAnimation?: boolean; // If true, display text immediately without animation
 }
 
 export function TypewriterText({
   text,
   speed = 10,
   className = "",
-  onComplete
+  onComplete,
+  skipAnimation = false
 }: TypewriterTextProps) {
-  const [displayedText, setDisplayedText] = useState("");
-  const previousTextRef = useRef("");
-  const completedRef = useRef(false);
+  const [displayedText, setDisplayedText] = useState(skipAnimation ? text : "");
+  const previousTextRef = useRef(skipAnimation ? text : "");
+  const completedRef = useRef(skipAnimation);
 
   useEffect(() => {
+    // If skipAnimation is true, display text immediately
+    if (skipAnimation) {
+      setDisplayedText(text);
+      previousTextRef.current = text;
+      completedRef.current = true;
+      return;
+    }
+
     if (!text) {
       setDisplayedText("");
       previousTextRef.current = "";

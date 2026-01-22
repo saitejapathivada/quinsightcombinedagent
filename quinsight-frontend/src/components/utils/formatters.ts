@@ -2,6 +2,7 @@
 import jsPDF from 'jspdf';
 
 export const formatCurrency = (value: number): string => {
+  if (value == null || isNaN(value)) return '$0.00';
   if (Math.abs(value) >= 10000) {
     // Format as K for values >= 10,000
     const kValue = value / 1000;
@@ -42,6 +43,7 @@ export const formatCurrency = (value: number): string => {
 };
 
 export const formatNumber = (value: number): string => {
+  if (value == null || isNaN(value)) return '0.00';
   if (Math.abs(value) >= 10000) {
     const kValue = value / 1000;
     const roundedKValue = Math.round(kValue * 100) / 100; // Round to 2 decimal places
@@ -81,6 +83,7 @@ export const formatNumber = (value: number): string => {
 };
 
 export const formatPercentage = (value: number): string => {
+  if (value == null || isNaN(value)) return '0.0%';
   return `${value.toFixed(1)}%`;
 };
 

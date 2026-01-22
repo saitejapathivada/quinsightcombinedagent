@@ -3,6 +3,7 @@ import { Sidebar } from "./Sidebar";
 import { QueryInput } from "./QueryInput";
 import { SessionTracing, type LogEntry } from "./SessionTracing";
 import { ExecutionStepper, ExecutionStep } from "./ExecutionStepper";
+import { ThinkingIndicator } from "./ThinkingIndicator";
 import { ResultsStack } from "./ResultsStack";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
@@ -41,6 +42,7 @@ export interface DashboardViewProps {
   sessionMetrics: SessionMetrics;
   infrastructureSpend: any;
   steps: ExecutionStep[];  // Pipeline execution steps from parent
+  thinkingText?: string;  // Streaming reasoning text for ThinkingIndicator
 
   // Handler props
   onQueryChange: (query: string) => void;
@@ -70,6 +72,7 @@ export function DashboardView({
   sessionMetrics,
   infrastructureSpend,
   steps,  // Pipeline steps from parent
+  thinkingText,  // Streaming reasoning text
   onQueryChange,
   onQuerySubmit,
   onRetry,
@@ -131,8 +134,6 @@ export function DashboardView({
   };
 
   const currentStatus = getCurrentStatus();
-  const currentProcessingStage = getCurrentActiveStage(steps);
-  const currentStageName = currentProcessingStage ? getCurrentStageName(currentProcessingStage) : null;
 
   const handleLogsComplete = () => {
     // Session tracing logs completed - pipeline updates now come from backend events
@@ -266,28 +267,15 @@ export function DashboardView({
                 isCompleted={appState === 'results'}
               />
 
-              {/* Show processing message below pipeline when tracing (before first pipeline event) */}
-              {appState === 'tracing' && (
-                <div className="flex items-center justify-center py-4 relative z-10">
-                  <div className="text-center">
-                    <Loader2 className="w-5 h-5 animate-spin text-primary mx-auto mb-2" />
-                    <p className="text-sm text-muted-foreground">
-                      Processing your question...
-                    </p>
-                  </div>
-                </div>
-              )}
-              
-              {/* Show processing message below pipeline when running (with current stage) */}
-              {appState === 'running' && currentStageName && (
-                <div className="flex items-center justify-center py-4 relative z-10">
-                  <div className="text-center">
-                    <Loader2 className="w-5 h-5 animate-spin text-primary mx-auto mb-2" />
-                    <p className="text-sm text-muted-foreground">
-                      Processing: {currentStageName}
-                    </p>
-                  </div>
-                </div>
+              {/* Show ThinkingIndicator while processing (tracing or running states) */}
+              {(appState === 'tracing' || appState === 'running') && (
+                <Card className="p-4 bg-card/40 backdrop-blur-sm border-border/30 relative z-10">
+                  <ThinkingIndicator
+                    isVisible={true}
+                    isProcessing={true}
+                    thinkingText={thinkingText}
+                  />
+                </Card>
               )}
 
               <div className="relative z-10">
