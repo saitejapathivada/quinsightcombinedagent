@@ -530,7 +530,7 @@ async def generate_sql(
         joins_text = "\nJoins:\n"
         for i, join in enumerate(joins[:10], 1):  # Show first 10 joins
             if isinstance(join, dict):
-                join_type = join.get("type", "INNER")
+                join_type = join.get("type", "LEFT")
                 table1 = join.get("table1", "")
                 table2 = join.get("table2", "")
                 condition = join.get("condition", "")

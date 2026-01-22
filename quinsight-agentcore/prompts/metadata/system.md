@@ -31,7 +31,7 @@ You must return a JSON object with this exact structure:
   "columns": ["col1", "col2", "col3"],
   "joins": [
     {
-      "type": "INNER",
+      "type": "LEFT",
       "table1": "table1",
       "table2": "table2",
       "condition": "table1.id = table2.id"
@@ -147,7 +147,7 @@ You will receive **BU-specific metadata instructions** that provide:
 ```json
 "joins": [
   {
-    "type": "INNER",
+    "type": "LEFT",
     "table1": "primary_table",
     "table2": "secondary_table",
     "condition": "primary_table.key = secondary_table.key"

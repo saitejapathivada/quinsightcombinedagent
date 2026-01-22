@@ -27,7 +27,7 @@ The agent generates a JSON payload with the following structure:
 {
     "tables": ["table1", "table2"],
     "columns": ["col1", "col2", "col3"],
-    "joins": [{"type": "INNER", "table1": "...", "table2": "...", "condition": "..."}],
+    "joins": [{"type": "LEFT", "table1": "...", "table2": "...", "condition": "..."}],
     "filters": [{"column": "...", "operator": "...", "value": "..."}],
     "group_by": ["col1"],
     "aggregations": [{"function": "SUM", "column": "revenue"}],
@@ -922,7 +922,7 @@ def metadata_agent_tool(
         {
             "tables": ["table1", "table2"],
             "columns": ["col1", "col2", "col3"],
-            "joins": [{"type": "INNER", "table1": "...", "table2": "...", "condition": "..."}],
+            "joins": [{"type": "LEFT", "table1": "...", "table2": "...", "condition": "..."}],
             "filters": [{"column": "...", "operator": "...", "value": "..."}],
             "group_by": ["col1"],
             "aggregations": [{"function": "SUM", "column": "revenue"}],
