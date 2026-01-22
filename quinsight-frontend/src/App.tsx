@@ -422,7 +422,7 @@ export default function App() {
   const [conversationSessionKey, _setConversationSessionKey] = useState(0);
   const [savedConversations, setSavedConversations] = useState<{id: string, title: string, messages: ConversationMessage[], timestamp: Date}[]>([]);
   const [_thinkingMessages, setThinkingMessages] = useState<ConversationMessage[]>([]); // Store intermediate thinking messages
-  const [isQueryFlow, setIsQueryFlow] = useState(false); // Track if current request is a query (not conversational)
+  const [_isQueryFlow, setIsQueryFlow] = useState(false); // Track if current request is a query (not conversational)
   const [showPipelineProgress, setShowPipelineProgress] = useState(false); // Show pipeline progress for query flows
   
   // Use refs for streaming to avoid closure issues
@@ -2018,6 +2018,7 @@ export default function App() {
           sessionMetrics={sessionMetrics}
           infrastructureSpend={infrastructureSpend}
           steps={steps}
+          thinkingText={currentThinking}
           onQueryChange={setQuery}
           onQuerySubmit={handleQuerySubmit}
           onRetry={handleRetry}

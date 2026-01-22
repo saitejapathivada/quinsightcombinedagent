@@ -1112,7 +1112,11 @@ export interface ToolExecutionResultEvent {
         chart_type?: string;
         config?: any;
         kpis?: any[];
-        insights?: string[];
+        insights?: {
+          key_findings?: string[];
+          strategic_analysis?: string[];
+          recommendations?: any[];
+        };
         type?: string;
         title?: string;
         chart_data?: any;
@@ -1402,7 +1406,23 @@ export interface QueryResponse {
         visualization_rows?: number;
       };
     };
-    insights?: string[];
+    // Root-level insights object (backend sends insights at root level)
+    insights?: {
+      key_findings?: string[];
+      strategic_analysis?: string[];
+      recommendations?: Array<{
+        category: string;
+        text: string;
+        color: string;
+        why?: string;
+        priority?: 'high' | 'medium' | 'low';
+        metrics?: {
+          impact?: string;
+          deviation?: string;
+        };
+        actions?: string[];
+      }>;
+    };
   };
   metadata?: {
     executionTime: number;
@@ -2429,7 +2449,8 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
         metadata: visWrapper.metadata || (visData as any)?.metadata,
       } : undefined,
       // Support both direct insights from response and nested insights from visualization
-      insights: insightsData?.key_findings || visWrapper?.insights?.key_findings || (visData as any)?.insights?.key_findings || [],
+      // Pass through full insights object (key_findings, strategic_analysis, recommendations)
+      insights: insightsData || visWrapper?.insights || (visData as any)?.insights,
       },
       metadata: {
         executionTime: 0,

@@ -82,7 +82,23 @@ export interface QueryResponse {
         source?: string;
       };
     };
-    insights?: string[];
+    // Root-level insights object (backend sends insights at root level)
+    insights?: {
+      key_findings?: string[];
+      strategic_analysis?: string[];
+      recommendations?: Array<{
+        category: string;
+        text: string;
+        color: string;
+        why?: string;
+        priority?: 'high' | 'medium' | 'low';
+        metrics?: {
+          impact?: string;
+          deviation?: string;
+        };
+        actions?: string[];
+      }>;
+    };
   };
   metadata?: {
     executionTime: number;
