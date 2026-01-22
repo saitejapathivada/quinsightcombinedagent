@@ -3937,7 +3937,13 @@ async def handler(payload: Dict[str, Any], context):
                                                         if isinstance(message_data, dict) and "content" in message_data:
                                                             content_blocks = message_data.get("content", [])
                                                             if content_blocks and len(content_blocks) > 0:
-                                                                text_content = content_blocks[0].get("text", "")
+                                                                # With extended thinking, first block may be reasoningContent, not text
+                                                                # Iterate through all blocks to find the text content
+                                                                text_content = ""
+                                                                for content_block in content_blocks:
+                                                                    if isinstance(content_block, dict) and "text" in content_block:
+                                                                        text_content = content_block.get("text", "")
+                                                                        break
                                                                 if text_content:
                                                                     # Store raw supervisor_message content for 1:1 passthrough to final_response
                                                                     supervisor_message_raw_content = text_content
