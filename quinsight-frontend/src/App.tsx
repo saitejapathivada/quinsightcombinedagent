@@ -1433,6 +1433,14 @@ export default function App() {
     setConversation([]);
   };
 
+  // Mark a conversation message as displayed (typewriter animation completed)
+  // This prevents re-animation when switching between modes
+  const handleMessageDisplayed = (messageId: string) => {
+    setConversation(prev => prev.map(msg =>
+      msg.id === messageId ? { ...msg, hasBeenDisplayed: true } : msg
+    ));
+  };
+
   // @ts-ignore - Unused function, kept for potential future use
   const _handleLogsComplete = () => {
     // Session tracing logs completed - pipeline updates now come from backend events via handlePipelineProgress
@@ -1497,8 +1505,13 @@ export default function App() {
         setIsAnimating(false);
         setAppState('results');
 
-        // Mark all pipeline steps as completed when results arrive
-        setSteps(prevSteps => prevSteps.map(step => ({ ...step, status: 'completed' as const })));
+        // Mark pending/running pipeline steps as completed when results arrive
+        // Preserve 'skipped' and 'error' statuses that were set by backend events
+        setSteps(prevSteps => prevSteps.map(step =>
+          (step.status === 'pending' || step.status === 'running')
+            ? { ...step, status: 'completed' as const }
+            : step
+        ));
 
         // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
         // Note: questionsAsked is tracked on frontend, not from backend
@@ -1663,8 +1676,13 @@ export default function App() {
         setIsAnimating(false);
         setAppState('results');
 
-        // Mark all pipeline steps as completed when results arrive
-        setSteps(prevSteps => prevSteps.map(step => ({ ...step, status: 'completed' as const })));
+        // Mark pending/running pipeline steps as completed when results arrive
+        // Preserve 'skipped' and 'error' statuses that were set by backend events
+        setSteps(prevSteps => prevSteps.map(step =>
+          (step.status === 'pending' || step.status === 'running')
+            ? { ...step, status: 'completed' as const }
+            : step
+        ));
 
         // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
         // Note: questionsAsked is tracked on frontend, not from backend
@@ -2054,6 +2072,7 @@ export default function App() {
           onPipelineProgress={handlePipelineProgress}
           onSaveConversation={saveConversation}
           onClearConversation={clearConversation}
+          onMessageDisplayed={handleMessageDisplayed}
         />
       )}
     </div>

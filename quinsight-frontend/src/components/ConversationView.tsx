@@ -36,6 +36,7 @@ export interface ConversationMessage {
   data?: any; // For storing data, visualization, and insights content
   timestamp: Date;
   isStreaming?: boolean; // For streaming messages that are still being updated
+  hasBeenDisplayed?: boolean; // Track if typewriter animation has completed (prevents re-animation on mode switch)
 }
 
 export interface ConversationViewProps {
@@ -66,6 +67,7 @@ export interface ConversationViewProps {
   onPipelineProgress: (progress: PipelineProgressEvent) => void;
   onSaveConversation?: () => void;
   onClearConversation?: () => void;
+  onMessageDisplayed?: (messageId: string) => void; // Called when typewriter animation completes
 }
 
 export function ConversationView({
@@ -92,6 +94,7 @@ export function ConversationView({
   onDeleteSavedQuery,
   onSaveConversation,
   onClearConversation,
+  onMessageDisplayed,
 }: ConversationViewProps) {
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
@@ -171,7 +174,12 @@ export function ConversationView({
                 {/* Show completed message content when done processing */}
                 {message.content && (
                   <p className="whitespace-pre-wrap">
-                    <TypewriterText text={message.content} speed={8} />
+                    <TypewriterText
+                      text={message.content}
+                      speed={8}
+                      skipAnimation={message.hasBeenDisplayed}
+                      onComplete={() => onMessageDisplayed?.(message.id)}
+                    />
                   </p>
                 )}
               </div>
