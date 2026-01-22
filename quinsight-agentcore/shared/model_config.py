@@ -31,6 +31,7 @@ MODELS = {
     "sql_authorization": "global.anthropic.claude-opus-4-5-20251101-v1:0",
     "metadata": "global.anthropic.claude-opus-4-5-20251101-v1:0",
     "visualization": "global.anthropic.claude-opus-4-5-20251101-v1:0",
+    "summarization": "anthropic.claude-3-haiku-20240307-v1:0",  # Fast, cheap model for context summarization
 }
 
 # Alternative models (for easy switching)
@@ -44,6 +45,11 @@ ALTERNATIVES = {
         "mistral": "mistral.mistral-large-2407-v1:0",
         "claude_opus": "anthropic.claude-3-opus-20240229-v1:0",
     },
+    "summarization": {
+        "haiku": "anthropic.claude-3-haiku-20240307-v1:0",
+        "haiku_35": "anthropic.claude-3-5-haiku-20241022-v1:0",
+        "nova_micro": "us.amazon.nova-micro-v1:0",  # Even cheaper alternative
+    },
 }
 
 # =============================================================================
@@ -56,11 +62,18 @@ BEDROCK_COST = {
         "input": 0.15,   # $0.15 per 1M input tokens
         "output": 0.15   # $0.15 per 1M output tokens
     },
-    # Add other models as needed
-    # "anthropic.claude-3-5-sonnet-20240620-v1:0": {
-    #     "input": 0.15,  # $0.15 per 1M input tokens
-    #     "output": 0.15  # $0.15 per 1M output tokens
-    # },
+    "anthropic.claude-3-haiku-20240307-v1:0": {
+        "input": 0.25,   # $0.25 per 1M input tokens
+        "output": 1.25   # $1.25 per 1M output tokens
+    },
+    "anthropic.claude-3-5-haiku-20241022-v1:0": {
+        "input": 0.80,   # $0.80 per 1M input tokens
+        "output": 4.00   # $4.00 per 1M output tokens
+    },
+    "us.amazon.nova-micro-v1:0": {
+        "input": 0.035,  # $0.035 per 1M input tokens
+        "output": 0.14   # $0.14 per 1M output tokens
+    },
 }
 
 # =============================================================================
@@ -75,6 +88,11 @@ FEATURES = {
     # When enabled, model shows its thought process before taking actions
     "extended_thinking": True,  # Enable by default for organic AI reasoning
     "extended_thinking_budget": 4096,  # Token budget for thinking (min: 1024)
+    # Conversation summarization - uses dedicated model to summarize context when limit is hit
+    # This prevents concurrent invocation errors by using a separate agent for summarization
+    "conversation_summarization": True,  # Enable context summarization
+    "summarization_ratio": 0.3,  # Summarize ~30% of older messages (0.1 - 0.8)
+    "preserve_recent_messages": 10,  # Always keep last 10 messages verbatim
 }
 
 # =============================================================================
@@ -117,6 +135,11 @@ def get_metadata_model():
 
 def get_visualization_model():
     return get_model("visualization")
+
+
+def get_summarization_model():
+    """Get model ID for conversation summarization."""
+    return get_model("summarization")
 
 
 def get_all_models():
@@ -193,6 +216,59 @@ def get_extended_thinking_budget():
         except ValueError:
             pass
     return FEATURES.get("extended_thinking_budget", 4096)
+
+
+def get_conversation_summarization_enabled():
+    """
+    Get whether conversation summarization is enabled.
+
+    When enabled, uses a dedicated lightweight model (e.g., Claude Haiku) to
+    summarize conversation history when context limits are approached. This
+    prevents concurrent invocation errors by using a separate agent.
+
+    Environment variable: ENABLE_CONVERSATION_SUMMARIZATION (true/false)
+    """
+    env_value = os.getenv("ENABLE_CONVERSATION_SUMMARIZATION")
+    if env_value is not None:
+        return env_value.lower() in ('true', '1', 'yes', 'on')
+    return FEATURES.get("conversation_summarization", True)
+
+
+def get_summarization_ratio():
+    """
+    Get the ratio of messages to summarize when reducing context.
+
+    Value is clamped between 0.1 and 0.8. Higher values = more aggressive
+    summarization (more messages summarized, fewer kept verbatim).
+
+    Environment variable: SUMMARIZATION_RATIO (float, e.g., "0.3")
+    """
+    env_value = os.getenv("SUMMARIZATION_RATIO")
+    if env_value is not None:
+        try:
+            ratio = float(env_value)
+            return max(0.1, min(0.8, ratio))  # Clamp between 0.1 and 0.8
+        except ValueError:
+            pass
+    return FEATURES.get("summarization_ratio", 0.3)
+
+
+def get_preserve_recent_messages():
+    """
+    Get the number of recent messages to always preserve verbatim.
+
+    These messages are never summarized, ensuring recent context is
+    always available to the agent.
+
+    Environment variable: PRESERVE_RECENT_MESSAGES (integer)
+    """
+    env_value = os.getenv("PRESERVE_RECENT_MESSAGES")
+    if env_value is not None:
+        try:
+            return max(1, int(env_value))
+        except ValueError:
+            pass
+    return FEATURES.get("preserve_recent_messages", 10)
 
 
 def get_bedrock_cost_per_token(model_id):

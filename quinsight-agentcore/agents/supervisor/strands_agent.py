@@ -99,6 +99,27 @@ except ImportError:
     RETRY_UTILS_AVAILABLE = False
     # Note: Logger will be initialized after logging.basicConfig() below
 
+# Import model configuration for summarization agent
+try:
+    from shared.model_config import (
+        get_summarization_model,
+        get_conversation_summarization_enabled,
+        get_summarization_ratio,
+        get_preserve_recent_messages,
+    )
+    MODEL_CONFIG_AVAILABLE = True
+except ImportError:
+    MODEL_CONFIG_AVAILABLE = False
+    # Fallback defaults if config not available
+    def get_summarization_model():
+        return "anthropic.claude-3-haiku-20240307-v1:0"
+    def get_conversation_summarization_enabled():
+        return True
+    def get_summarization_ratio():
+        return 0.3
+    def get_preserve_recent_messages():
+        return 10
+
 # Ensure project root is on PYTHONPATH (Docker/runtime safety)
 for _p in ("/app", "/app/observability"):
     if _p not in sys.path:
@@ -242,6 +263,127 @@ app = BedrockAgentCoreApp()
 # Use the same CloudWatch-configured logger everywhere (including inside decorators/contextmanagers).
 # No stdout/print fallbacks.
 app.logger = logger
+
+# =============================================================================
+# Summarization Agent Configuration (Dedicated Model for Context Management)
+# =============================================================================
+# Industry standard: Use a separate, lightweight model for summarization
+# to avoid concurrent invocation conflicts with the main agent.
+# When context limits are hit, the SummarizingConversationManager will use
+# this dedicated agent instead of the main Supervisor agent.
+#
+# Configuration:
+#   - Model: shared/model_config.py -> MODELS["summarization"]
+#   - Environment override: SUMMARIZATION_MODEL_ID
+#   - Enable/disable: ENABLE_CONVERSATION_SUMMARIZATION
+
+_summarization_model = None
+_summarization_agent = None
+
+
+def _get_summarization_agent() -> Optional[Agent]:
+    """
+    Get or create the dedicated summarization agent (singleton).
+
+    Uses a lightweight model (e.g., Claude Haiku) for fast, cost-effective
+    summarization. This agent is completely separate from the main Supervisor
+    agent, preventing concurrent invocation conflicts when context limits are hit.
+
+    The SummarizingConversationManager will call this agent when it needs to
+    reduce context size, rather than trying to use the busy main agent.
+
+    Configuration:
+        - Model: shared/model_config.py -> MODELS["summarization"]
+        - Can be overridden via SUMMARIZATION_MODEL_ID environment variable
+
+    Returns:
+        Agent instance for summarization, or None if initialization fails
+    """
+    global _summarization_model, _summarization_agent
+
+    if _summarization_agent is not None:
+        return _summarization_agent
+
+    # Check if summarization is enabled
+    if not get_conversation_summarization_enabled():
+        logger.info(
+            "Conversation summarization is disabled",
+            extra={
+                "component": "supervisor",
+                "event": "summarization_disabled"
+            }
+        )
+        return None
+
+    try:
+        # Get model ID from config (supports env var override)
+        summarization_model_id = get_summarization_model()
+
+        logger.info(
+            "Initializing summarization agent",
+            extra={
+                "component": "supervisor",
+                "model_id": summarization_model_id,
+                "event": "summarization_agent_initializing"
+            }
+        )
+
+        _summarization_model = BedrockModel(
+            model_id=summarization_model_id,
+            max_tokens=2048,
+            temperature=0.1  # Low temperature for consistent summaries
+        )
+
+        _summarization_agent = Agent(
+            model=_summarization_model,
+            name="summarization_agent",
+            system_prompt="""You are a conversation summarizer for a data analytics platform.
+Your task is to create concise summaries of conversation history.
+
+WHAT TO KEEP:
+- Key questions the user asked
+- SQL queries that were executed (abbreviated if long)
+- Important results: row counts, key metrics, findings
+- User preferences and context needed for follow-up questions
+- Any errors or issues encountered
+
+WHAT TO REMOVE:
+- Raw data rows (just note "returned X rows from [table]")
+- Verbose tool outputs and intermediate steps
+- Duplicate information
+- Technical metadata not relevant to conversation
+
+OUTPUT FORMAT:
+- Use bullet points grouped by topic/query
+- Be concise but preserve critical context
+- Include query summaries like: "Query 1: Top 10 vendors by revenue → 10 rows returned"
+"""
+        )
+
+        logger.info(
+            "Summarization agent initialized successfully",
+            extra={
+                "component": "supervisor",
+                "model_id": summarization_model_id,
+                "event": "summarization_agent_initialized"
+            }
+        )
+
+        return _summarization_agent
+
+    except Exception as e:
+        logger.error(
+            "Failed to initialize summarization agent",
+            extra={
+                "component": "supervisor",
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "event": "summarization_agent_init_failed"
+            },
+            exc_info=True
+        )
+        return None
+
 
 # =============================================================================
 # Structured Logging Helper Functions
@@ -2131,9 +2273,20 @@ def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
     """
     Get or create session state (conversation_manager + messages) for the given session.
 
-    If session_id is provided, reuses the session state from cache
-    to maintain conversation context across requests in the same session.
-    If no session_id, creates fresh state (no history).
+    Uses SummarizingConversationManager with a DEDICATED summarization agent
+    (configured in shared/model_config.py) to avoid concurrent invocation
+    conflicts when context limits are hit.
+
+    The dedicated summarization agent uses a lightweight model (e.g., Claude Haiku)
+    that is completely separate from the main Supervisor agent. This prevents the
+    "Agent is already processing a request" error that occurs when the conversation
+    manager tries to summarize while the main agent is busy.
+
+    Configuration (via shared/model_config.py):
+        - Model: MODELS["summarization"]
+        - Ratio: FEATURES["summarization_ratio"]
+        - Preserve: FEATURES["preserve_recent_messages"]
+        - Enable/Disable: FEATURES["conversation_summarization"]
 
     Args:
         session_id: Session identifier for conversation continuity (optional)
@@ -2143,28 +2296,72 @@ def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
     """
     global _session_state
 
-    # If no session_id, create fresh state (no history)
-    if not session_id:
-        logger.debug("No session_id provided, creating fresh session state")
+    def _create_conversation_manager():
+        """Helper to create conversation manager with dedicated summarization agent."""
+        if not get_conversation_summarization_enabled():
+            logger.info(
+                "Conversation summarization disabled, using no conversation manager",
+                extra={"component": "supervisor", "event": "summarization_disabled"}
+            )
+            return None
+
         try:
-            return {
-                'conversation_manager': SummarizingConversationManager(
-                    summary_ratio=0.3,
-                    preserve_recent_messages=10
-                ),
-                'messages': []
-            }
+            # Get dedicated summarization agent (uses lightweight model like Haiku)
+            summarization_agent = _get_summarization_agent()
+
+            if summarization_agent is None:
+                logger.warning(
+                    "Summarization agent not available, using default conversation manager",
+                    extra={"component": "supervisor", "event": "summarization_agent_unavailable"}
+                )
+                # Fall back to default (will use main agent - may cause concurrent invocation issues)
+                return SummarizingConversationManager(
+                    summary_ratio=get_summarization_ratio(),
+                    preserve_recent_messages=get_preserve_recent_messages()
+                )
+
+            # Create conversation manager with dedicated summarization agent
+            # This is the KEY fix: when context limit is hit, the conversation manager
+            # will use this separate agent instead of the busy main agent
+            conversation_manager = SummarizingConversationManager(
+                summary_ratio=get_summarization_ratio(),
+                preserve_recent_messages=get_preserve_recent_messages(),
+                summarization_agent=summarization_agent  # ← Dedicated agent prevents conflicts!
+            )
+
+            logger.info(
+                "Created SummarizingConversationManager with dedicated summarization agent",
+                extra={
+                    "component": "supervisor",
+                    "summarization_model": get_summarization_model(),
+                    "summary_ratio": get_summarization_ratio(),
+                    "preserve_recent_messages": get_preserve_recent_messages(),
+                    "event": "conversation_manager_created"
+                }
+            )
+
+            return conversation_manager
+
         except Exception as e:
-            logger.warning(
-                "Failed to initialize SummarizingConversationManager",
+            logger.error(
+                "Failed to create conversation manager with dedicated agent",
                 extra={
                     "component": "supervisor",
                     "error": str(e),
-                    "event": "conversation_manager_init_failed"
+                    "error_type": type(e).__name__,
+                    "event": "conversation_manager_creation_failed"
                 },
                 exc_info=True
             )
-            return {'conversation_manager': None, 'messages': []}
+            return None
+
+    # If no session_id, create fresh state (no history)
+    if not session_id:
+        logger.debug("No session_id provided, creating fresh session state")
+        return {
+            'conversation_manager': _create_conversation_manager(),
+            'messages': []
+        }
 
     # Check if we already have state for this session
     if session_id in _session_state:
@@ -2182,33 +2379,16 @@ def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
 
     # Create new state for this session
     logger.info(
-        "Creating new session state",
+        "Creating new session state with dedicated summarization agent",
         extra={
             "component": "supervisor",
             "session_id": session_id[:20] if session_id else None,
             "event": "session_create"
         }
     )
-    try:
-        conversation_manager = SummarizingConversationManager(
-            summary_ratio=0.3,                 # Summarize ~30% of older messages
-            preserve_recent_messages=10       # Always keep last 10 messages verbatim
-        )
-    except Exception as e:
-        logger.warning(
-            "Failed to initialize SummarizingConversationManager, falling back to default",
-            extra={
-                "component": "supervisor",
-                "session_id": session_id[:20] if session_id else None,
-                "error": str(e),
-                "event": "conversation_manager_init_failed"
-            },
-            exc_info=True
-        )
-        conversation_manager = None
 
     state = {
-        'conversation_manager': conversation_manager,
+        'conversation_manager': _create_conversation_manager(),
         'messages': []
     }
 
