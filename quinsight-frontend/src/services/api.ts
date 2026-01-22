@@ -1423,6 +1423,8 @@ export interface QueryResponse {
         actions?: string[];
       }>;
     };
+    // Message for conversational responses (when no structured data is returned)
+    message?: string;
   };
   metadata?: {
     executionTime: number;
@@ -2451,6 +2453,8 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
       // Support both direct insights from response and nested insights from visualization
       // Pass through full insights object (key_findings, strategic_analysis, recommendations)
       insights: insightsData || visWrapper?.insights || (visData as any)?.insights,
+      // Message for conversational responses (when no structured data is returned)
+      message: bedrockResponse.message,
       },
       metadata: {
         executionTime: 0,
