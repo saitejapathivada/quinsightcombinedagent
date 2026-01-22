@@ -473,7 +473,8 @@ def _cleanup_old_recent_queries(user_id: str, business_unit: str):
             ExpressionAttributeValues={
                 ":uid": user_id,
                 ":bu": business_unit
-            }
+            },
+            ConsistentRead=True
         )
         
         items = response.get("Items", [])
