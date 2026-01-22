@@ -26,37 +26,51 @@ export function ThinkingIndicator({
   isProcessing,
   thinkingText = ""
 }: ThinkingIndicatorProps) {
-  const [displayedText, setDisplayedText] = useState("");
+  const [currentLineIndex, setCurrentLineIndex] = useState(0);
+  const [sentences, setSentences] = useState<string[]>([]);
   const previousTextRef = useRef("");
 
-  // Typewriter effect for thinking text
+  // Parse sentences when thinkingText changes
   useEffect(() => {
     if (!thinkingText) {
-      setDisplayedText("");
+      setSentences([]);
+      setCurrentLineIndex(0);
       previousTextRef.current = "";
       return;
     }
 
-    // If new text is longer than what we've shown, continue typing from where we left off
-    if (thinkingText.startsWith(previousTextRef.current) || thinkingText.length > displayedText.length) {
-      const startIndex = displayedText.length;
+    // If text changed completely, reset
+    if (thinkingText !== previousTextRef.current) {
+      // Split text into sentences (by period followed by space, or newlines)
+      const allSentences = thinkingText
+        .split(/(?<=\.)\s+|(?<=\n)/)
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
 
-      if (startIndex < thinkingText.length) {
-        const timer = setTimeout(() => {
-          setDisplayedText(thinkingText.slice(0, startIndex + 1));
-        }, 15); // Fast typewriter speed
-
-        return () => clearTimeout(timer);
-      }
-    } else if (!thinkingText.startsWith(displayedText.slice(0, Math.min(displayedText.length, thinkingText.length)))) {
-      // Text changed completely, reset
-      setDisplayedText("");
+      setSentences(allSentences);
+      setCurrentLineIndex(0);
+      previousTextRef.current = thinkingText;
     }
+  }, [thinkingText]);
 
-    previousTextRef.current = thinkingText;
-  }, [thinkingText, displayedText]);
+  // Cycle through sentences one at a time (replacing, not accumulating)
+  useEffect(() => {
+    if (sentences.length === 0) return;
+
+    // If we haven't shown all sentences yet, advance to the next one
+    if (currentLineIndex < sentences.length - 1) {
+      const timer = setTimeout(() => {
+        setCurrentLineIndex(prev => prev + 1);
+      }, 1500); // Show each sentence for 1.5 seconds before replacing
+
+      return () => clearTimeout(timer);
+    }
+  }, [currentLineIndex, sentences.length]);
 
   if (!isVisible) return null;
+
+  const currentSentence = sentences[currentLineIndex] || "";
+  const hasMoreSentences = currentLineIndex < sentences.length - 1;
 
   return (
     <div>
@@ -70,20 +84,14 @@ export function ThinkingIndicator({
         )}
       </div>
 
-      {/* Streaming reasoning text with typewriter effect */}
+      {/* Show current sentence (replaces previous, not stacking) */}
       <div className="pl-4 border-l-2 border-muted-foreground/20">
-        {displayedText ? (
-          <p className="text-sm italic text-muted-foreground whitespace-pre-wrap">
-            {displayedText}
-            {isProcessing && displayedText.length < thinkingText.length && (
-              <span className="inline-block w-1 h-4 bg-muted-foreground/30 animate-pulse ml-0.5" />
-            )}
-          </p>
-        ) : (
-          <p className="text-sm italic text-muted-foreground">
-            Processing your request...
-          </p>
-        )}
+        <p className="text-sm italic text-muted-foreground">
+          {currentSentence || "Processing your request..."}
+          {isProcessing && hasMoreSentences && (
+            <span className="inline-block w-1 h-4 bg-muted-foreground/30 animate-pulse ml-0.5" />
+          )}
+        </p>
       </div>
     </div>
   );
