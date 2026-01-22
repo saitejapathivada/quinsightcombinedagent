@@ -71,6 +71,10 @@ FEATURES = {
     "viz_heuristics": False,  # Enable/disable heuristics layer in visualization agent
     # Enable/disable SQL validation (LLM semantic validation)
     "sql_validation": False,
+    # Extended thinking - enables Claude's internal reasoning (like ChatGPT o1)
+    # When enabled, model shows its thought process before taking actions
+    "extended_thinking": True,  # Enable by default for organic AI reasoning
+    "extended_thinking_budget": 4096,  # Token budget for thinking (min: 1024)
 }
 
 # =============================================================================
@@ -154,6 +158,41 @@ def get_sql_validation_enabled():
         return env_value.lower() in ('true', '1', 'yes', 'on')
     # Return from config
     return FEATURES.get("sql_validation", True)
+
+
+def get_extended_thinking_enabled():
+    """
+    Get whether extended thinking (Claude's internal reasoning) is enabled.
+
+    When enabled, the model shows its thought process before taking actions,
+    similar to ChatGPT o1's "thinking" feature. This provides organic AI
+    reasoning visibility to users.
+
+    Environment variable: ENABLE_EXTENDED_THINKING (true/false)
+    """
+    env_value = os.getenv("ENABLE_EXTENDED_THINKING")
+    if env_value is not None:
+        return env_value.lower() in ('true', '1', 'yes', 'on')
+    return FEATURES.get("extended_thinking", False)
+
+
+def get_extended_thinking_budget():
+    """
+    Get the token budget for extended thinking.
+
+    This controls how many tokens the model can use for its internal
+    reasoning process. Minimum is 1024 tokens.
+
+    Environment variable: EXTENDED_THINKING_BUDGET (integer)
+    """
+    env_value = os.getenv("EXTENDED_THINKING_BUDGET")
+    if env_value is not None:
+        try:
+            budget = int(env_value)
+            return max(1024, budget)  # Ensure minimum of 1024
+        except ValueError:
+            pass
+    return FEATURES.get("extended_thinking_budget", 4096)
 
 
 def get_bedrock_cost_per_token(model_id):

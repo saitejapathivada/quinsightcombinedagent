@@ -1352,11 +1352,32 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
                     },
                     "metadata": metadata
                 }
-            # Handle contentBlockDelta
+            # Handle contentBlockDelta - check for thinking/reasoning content first
             if "contentBlockDelta" in event_data:
                 delta_data = event_data["contentBlockDelta"]
-                delta_text = delta_data.get("delta", {}).get(
-                    "text", "") if isinstance(delta_data.get("delta"), dict) else ""
+                delta = delta_data.get("delta", {}) if isinstance(delta_data.get("delta"), dict) else {}
+
+                # Check for extended thinking/reasoning content (Claude's internal reasoning)
+                # Bedrock returns thinking in delta.reasoningContent.text
+                reasoning_content = delta.get("reasoningContent", {})
+                thinking_text = reasoning_content.get("text", "") if isinstance(reasoning_content, dict) else ""
+
+                if thinking_text:
+                    # This is extended thinking content - emit as agent_thinking
+                    return {
+                        "event_type": "agent_thinking",
+                        "source": "supervisor_agent",
+                        "timestamp": timestamp,
+                        "data": {
+                            "thinking": thinking_text,
+                            "content_block_index": delta_data.get("contentBlockIndex", 0),
+                            "is_extended_thinking": True
+                        },
+                        "metadata": metadata
+                    }
+
+                # Regular text delta
+                delta_text = delta.get("text", "")
                 return {
                     "event_type": "supervisor_text_delta",
                     "source": "supervisor_agent",
@@ -1566,8 +1587,28 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
     if isinstance(event, TextStreamEvent):
         delta = getattr(event, 'delta', {})
         content_block_index = getattr(event, 'content_block_index', 0)
-        delta_text = delta.get("text", "") if isinstance(
-            delta, dict) else str(delta)
+
+        # Check for extended thinking/reasoning content
+        if isinstance(delta, dict):
+            reasoning_content = delta.get("reasoningContent", {})
+            thinking_text = reasoning_content.get("text", "") if isinstance(reasoning_content, dict) else ""
+
+            if thinking_text:
+                # This is extended thinking content - emit as agent_thinking
+                return {
+                    "event_type": "agent_thinking",
+                    "source": "supervisor_agent",
+                    "timestamp": timestamp,
+                    "data": {
+                        "thinking": thinking_text,
+                        "content_block_index": content_block_index,
+                        "is_extended_thinking": True
+                    },
+                    "metadata": metadata
+                }
+
+        # Regular text delta
+        delta_text = delta.get("text", "") if isinstance(delta, dict) else str(delta)
         return {
             "event_type": "supervisor_text_delta",
             "source": "supervisor_agent",
@@ -1975,7 +2016,11 @@ else:
 # Initialize BedrockModel and Supervisor Agent
 # Model ID is loaded from centralized config (shared/model_config.json)
 try:
-    from shared.model_config import get_supervisor_model
+    from shared.model_config import (
+        get_supervisor_model,
+        get_extended_thinking_enabled,
+        get_extended_thinking_budget
+    )
     model_id = get_supervisor_model()
     logger.info(
         "Loaded Supervisor model from config",
@@ -2024,12 +2069,32 @@ logger.info("=" * 80)
 
 # Initialize BedrockModel with configured model ID
 # BedrockModel is the Strands SDK wrapper for AWS Bedrock model invocation
-model = BedrockModel(model_id=model_id)
+# Extended thinking enables Claude's internal reasoning (like ChatGPT o1)
+additional_request_fields = {}
+if get_extended_thinking_enabled():
+    additional_request_fields["thinking"] = {
+        "type": "enabled",
+        "budget_tokens": get_extended_thinking_budget()
+    }
+    logger.info(
+        "Extended thinking enabled for supervisor",
+        extra={
+            "component": "supervisor",
+            "thinking_budget": get_extended_thinking_budget(),
+            "event": "extended_thinking_enabled"
+        }
+    )
+
+model = BedrockModel(
+    model_id=model_id,
+    additional_request_fields=additional_request_fields if additional_request_fields else None
+)
 logger.info(
     "BedrockModel initialized successfully",
     extra={
         "component": "supervisor",
         "model_id": model_id,
+        "extended_thinking": get_extended_thinking_enabled(),
         "event": "bedrock_model_initialized"
     }
 )
