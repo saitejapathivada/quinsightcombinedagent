@@ -3422,6 +3422,7 @@ Instructions:
 
                     # Step 2b: Route through Supervisor Agent for visualization and context preservation
                     # This ensures FAQ questions are stored in conversation history for follow-ups
+                    # Uses the SAME streaming logic as non-FAQ path for consistent response format
                     if results and visualization_agent_tool:
                         # Stage 6: Results - Start Supervisor processing
                         yield _emit_pipeline_progress("results", "in_progress", message="Processing through Supervisor for visualization")
@@ -3457,10 +3458,13 @@ Instructions:
                                 # Supervisor will call visualization_agent_tool as instructed
                                 stream = supervisor_agent.stream_async(faq_context_message)
 
-                                # Process streaming events from Supervisor
+                                # Process streaming events from Supervisor (SAME logic as non-FAQ path)
                                 accumulated_text = ""
-                                final_response = None
-                                viz_duration = 0
+                                final_message = None
+                                supervisor_message_raw_content = None
+                                supervisor_message_parsed_data = None
+                                text_received_from_deltas = False
+                                supervisor_duration = 0
 
                                 async for event in stream:
                                     # Handle TextStreamEvent - extract text from delta (same as non-FAQ path)
@@ -3468,19 +3472,75 @@ Instructions:
                                         delta_text = event.delta.get("text", "") if isinstance(event.delta, dict) else ""
                                         if delta_text:
                                             accumulated_text += delta_text
-                                    elif hasattr(event, 'stop_reason'):
-                                        # Stream completed
-                                        viz_duration = time.time() - supervisor_start
+                                            text_received_from_deltas = True
+
+                                    # Handle AgentResult - extract final_message (authoritative source, same as non-FAQ path)
+                                    elif hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
+                                        supervisor_duration = time.time() - supervisor_start
+                                        final_message = getattr(event, 'message', None)
+                                        stop_reason = getattr(event, 'stop_reason', None)
+
+                                        # Extract text from final_message.content (same as non-FAQ path)
+                                        if final_message:
+                                            final_message_text = ""
+                                            if isinstance(final_message, dict):
+                                                content = final_message.get("content", [])
+                                            elif hasattr(final_message, 'content'):
+                                                content = getattr(final_message, 'content', [])
+                                            else:
+                                                content = []
+
+                                            for content_block in content:
+                                                if isinstance(content_block, dict) and "text" in content_block:
+                                                    text_content = content_block["text"]
+                                                    if text_content:
+                                                        final_message_text += text_content
+
+                                            # Use final_message content if longer/more complete (same as non-FAQ path)
+                                            if len(final_message_text) > len(accumulated_text):
+                                                logger.info(
+                                                    "FAQ path - Using final_message content (length=%d) over accumulated deltas (length=%d)",
+                                                    len(final_message_text), len(accumulated_text),
+                                                    extra={"component": "supervisor", "request_id": request_id}
+                                                )
+                                                accumulated_text = final_message_text
+                                                supervisor_message_raw_content = final_message_text
+
                                         logger.info(
                                             "FAQ path - Supervisor stream completed",
                                             extra={
                                                 "component": "supervisor",
                                                 "request_id": request_id,
-                                                "duration_seconds": viz_duration,
+                                                "duration_seconds": supervisor_duration,
                                                 "accumulated_text_length": len(accumulated_text),
+                                                "stop_reason": stop_reason,
                                                 "event": "faq_supervisor_complete"
                                             }
                                         )
+
+                                        if stop_reason == "end_turn":
+                                            break
+
+                                    # Handle dict events with message (same as non-FAQ path)
+                                    elif isinstance(event, dict) and "message" in event:
+                                        message_data = event.get("message", {})
+                                        if isinstance(message_data, dict) and "content" in message_data:
+                                            text_content = ""
+                                            for content_block in message_data.get("content", []):
+                                                if isinstance(content_block, dict) and "text" in content_block:
+                                                    text_content += content_block.get("text", "")
+                                            if text_content:
+                                                supervisor_message_raw_content = text_content
+                                                # Try to parse as JSON
+                                                try:
+                                                    json_text = text_content.strip()
+                                                    if json_text.startswith('```json'):
+                                                        json_text = json_text.replace('```json', '').replace('```', '').strip()
+                                                    elif json_text.startswith('```'):
+                                                        json_text = json_text.replace('```', '').strip()
+                                                    supervisor_message_parsed_data = json.loads(json_text)
+                                                except json.JSONDecodeError:
+                                                    supervisor_message_parsed_data = _extract_json_from_text(text_content)
 
                                 # Save messages to session for context preservation
                                 if hasattr(supervisor_agent, 'messages'):
@@ -3490,86 +3550,140 @@ Instructions:
                                 if request_id in _current_request_faq_data:
                                     del _current_request_faq_data[request_id]
 
-                                # Parse the accumulated response from Supervisor
-                                # Supervisor should return JSON with visualization
-                                try:
-                                    # Try to parse as JSON
-                                    if accumulated_text.strip():
-                                        final_response = json.loads(accumulated_text.strip())
-                                    else:
-                                        final_response = None
-                                except json.JSONDecodeError:
-                                    # If not valid JSON, Supervisor may have returned text
-                                    logger.warning(
-                                        "FAQ path - Supervisor returned non-JSON response",
+                                # Parse response from multiple sources (same priority as non-FAQ path)
+                                # 1. supervisor_message_parsed_data (from message events)
+                                # 2. accumulated_text (from streaming)
+                                # 3. supervisor_message_raw_content (from final_message)
+                                supervisor_result = None
+
+                                if supervisor_message_parsed_data and isinstance(supervisor_message_parsed_data, dict):
+                                    supervisor_result = supervisor_message_parsed_data
+                                    logger.info(
+                                        "FAQ path - Using supervisor_message_parsed_data",
                                         extra={
                                             "component": "supervisor",
                                             "request_id": request_id,
-                                            "response_preview": accumulated_text[:200] if accumulated_text else None,
-                                            "event": "faq_supervisor_non_json"
+                                            "keys": list(supervisor_message_parsed_data.keys()),
+                                            "event": "faq_using_parsed_data"
                                         }
                                     )
-                                    final_response = None
+                                elif accumulated_text.strip():
+                                    try:
+                                        json_text = accumulated_text.strip()
+                                        if json_text.startswith('```json'):
+                                            json_text = json_text.replace('```json', '').replace('```', '').strip()
+                                        elif json_text.startswith('```'):
+                                            json_text = json_text.replace('```', '').strip()
+                                        supervisor_result = json.loads(json_text)
+                                    except json.JSONDecodeError:
+                                        supervisor_result = _extract_json_from_text(accumulated_text)
+                                        if supervisor_result:
+                                            logger.info(
+                                                "FAQ path - Extracted JSON using bracket-matching",
+                                                extra={"component": "supervisor", "request_id": request_id}
+                                            )
 
                                 if supervisor_faq_span:
                                     supervisor_faq_span.update(
                                         output={
                                             "response_length": len(accumulated_text) if accumulated_text else 0,
-                                            "has_visualization": "visualization" in (accumulated_text or ""),
-                                            "duration_seconds": viz_duration
+                                            "has_visualization": "visualization" in str(supervisor_result) if supervisor_result else False,
+                                            "duration_seconds": supervisor_duration
                                         }
                                     )
 
-                            # Process Supervisor response
-                            # Supervisor should return JSON with visualization from viz_tool
-                            if final_response and isinstance(final_response, dict):
-                                # Extract visualization from Supervisor response
-                                viz_obj = final_response.get("visualization", {}) or {}
+                            # Build final response in SAME format as non-FAQ path
+                            total_duration = time.time() - request_start
+
+                            if supervisor_result and isinstance(supervisor_result, dict):
+                                # Extract visualization and insights from Supervisor response
+                                final_visualization = supervisor_result.get("visualization", {}) or {}
+                                final_insights = supervisor_result.get("insights", {}) or {}
+                                final_message_text = supervisor_result.get("message", "not_required")
 
                                 # Enrich visualization metadata with row counts
-                                if isinstance(viz_obj, dict):
-                                    viz_metadata = viz_obj.setdefault("metadata", {})
+                                if isinstance(final_visualization, dict):
+                                    viz_metadata = final_visualization.setdefault("metadata", {})
                                     viz_metadata.setdefault("total_rows", row_count)
                                     viz_metadata.setdefault("visualization_rows", len(results))
 
                                 # Stage 6: Results - Completed successfully
                                 yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully via Supervisor")
 
-                                # Build final response (same format as non-FAQ path)
+                                # Build final response (SAME format as non-FAQ path)
                                 result = {
                                     "event_type": "final_response",
-                                    "query": final_response.get("query", sql_query),
-                                    "data": results,
-                                    "visualization": viz_obj,
-                                    "insights": final_response.get("insights", {}),
-                                    "message": final_response.get("message", "not_required")
+                                    "source": "orchestrator",
+                                    "timestamp": int(time.time() * 1000),
+                                    "data": {
+                                        "query": sql_query,  # Use pre-fetched FAQ query
+                                        "data": results,  # Use pre-fetched FAQ results
+                                        "data_total_rows": row_count,
+                                        "data_truncated": False,
+                                        "visualization": final_visualization,
+                                        "message": final_message_text,
+                                        "insights": final_insights
+                                    },
+                                    "metadata": {
+                                        "request_id": request_id,
+                                        "session_id": session_id or request_id,
+                                        "total_duration_ms": int(total_duration * 1000),
+                                        "status": "success"
+                                    }
                                 }
+
+                                logger.info(
+                                    "FAQ path complete - response built successfully",
+                                    extra={
+                                        "component": "supervisor",
+                                        "request_id": request_id,
+                                        "supervisor_time_seconds": supervisor_duration,
+                                        "total_time_seconds": total_duration,
+                                        "has_visualization": bool(final_visualization),
+                                        "has_insights": bool(final_insights),
+                                        "event": "faq_path_complete"
+                                    }
+                                )
 
                                 # Industry standard: Update trace output (success)
                                 _update_trace_output(obs, result, request_id, is_error=False)
                                 yield result
                             else:
-                                # Supervisor didn't return valid response, fallback to basic response
-                                logger.warning(
-                                    "FAQ path - Supervisor returned invalid response, using fallback",
+                                # Supervisor didn't return valid JSON - log error but still return data
+                                logger.error(
+                                    "FAQ path - Failed to parse Supervisor response",
                                     extra={
                                         "component": "supervisor",
                                         "request_id": request_id,
-                                        "response_type": str(type(final_response)),
-                                        "event": "faq_supervisor_fallback"
+                                        "accumulated_text_length": len(accumulated_text) if accumulated_text else 0,
+                                        "accumulated_text_preview": accumulated_text[:500] if accumulated_text else None,
+                                        "event": "faq_parse_failed"
                                     }
                                 )
 
-                                # Stage 6: Results - Partial completion
-                                yield _emit_pipeline_progress("results", "completed", message="Query completed (visualization unavailable)")
+                                # Stage 6: Results - Completed with warning
+                                yield _emit_pipeline_progress("results", "completed", message="Query completed (visualization parsing failed)")
 
+                                # Return data without visualization (SAME format as non-FAQ path)
                                 result = {
                                     "event_type": "final_response",
-                                    "query": sql_query,
-                                    "data": results,
-                                    "visualization": {},
-                                    "insights": {},
-                                    "message": "not_required"
+                                    "source": "orchestrator",
+                                    "timestamp": int(time.time() * 1000),
+                                    "data": {
+                                        "query": sql_query,
+                                        "data": results,
+                                        "data_total_rows": row_count,
+                                        "data_truncated": False,
+                                        "visualization": {},
+                                        "message": "not_required",
+                                        "insights": {}
+                                    },
+                                    "metadata": {
+                                        "request_id": request_id,
+                                        "session_id": session_id or request_id,
+                                        "total_duration_ms": int(total_duration * 1000),
+                                        "status": "partial"
+                                    }
                                 }
                                 _update_trace_output(obs, result, request_id, is_error=False)
                                 yield result
@@ -3593,7 +3707,7 @@ Instructions:
                                 del _current_request_faq_data[request_id]
 
                             # Industry standard: Update span with error status
-                            if supervisor_faq_span:
+                            if 'supervisor_faq_span' in locals() and supervisor_faq_span:
                                 _update_span_with_error(
                                     supervisor_faq_span,
                                     error=e,
@@ -3604,16 +3718,30 @@ Instructions:
                             # Results stage error
                             yield _emit_pipeline_progress("results", "error", error=error_msg)
 
-                            # Fallback to basic response with data (partial success)
+                            # Return error response (SAME format as non-FAQ path)
+                            total_duration = time.time() - request_start
                             result = {
                                 "event_type": "final_response",
-                                "query": sql_query,
-                                "data": results,
-                                "visualization": {},
-                                "insights": {},
-                                "message": "not_required"
+                                "source": "orchestrator",
+                                "timestamp": int(time.time() * 1000),
+                                "data": {
+                                    "query": sql_query,
+                                    "data": results,
+                                    "data_total_rows": row_count,
+                                    "data_truncated": False,
+                                    "visualization": {},
+                                    "message": "not_required",
+                                    "insights": {},
+                                    "error": error_msg
+                                },
+                                "metadata": {
+                                    "request_id": request_id,
+                                    "session_id": session_id or request_id,
+                                    "total_duration_ms": int(total_duration * 1000),
+                                    "status": "error"
+                                }
                             }
-                            _update_trace_output(obs, result, request_id, is_error=False)
+                            _update_trace_output(obs, result, request_id, is_error=True)
                             yield result
 
                     else:
@@ -3628,13 +3756,26 @@ Instructions:
                         # Stage 6: Results - Skipped (no data or tool unavailable)
                         yield _emit_pipeline_progress("results", "completed", message="Visualization skipped - no data or tool unavailable")
 
+                        total_duration = time.time() - request_start
                         result = {
                             "event_type": "final_response",
-                            "query": sql_query,
-                            "data": results,
-                            "visualization": {},
-                            "insights": {},
-                            "message": "not_required"
+                            "source": "orchestrator",
+                            "timestamp": int(time.time() * 1000),
+                            "data": {
+                                "query": sql_query,
+                                "data": results,
+                                "data_total_rows": row_count if 'row_count' in locals() else 0,
+                                "data_truncated": False,
+                                "visualization": {},
+                                "message": "not_required",
+                                "insights": {}
+                            },
+                            "metadata": {
+                                "request_id": request_id,
+                                "session_id": session_id or request_id,
+                                "total_duration_ms": int(total_duration * 1000),
+                                "status": "success"
+                            }
                         }
                         _update_trace_output(obs, result, request_id, is_error=False)
                         yield result
@@ -3647,7 +3788,7 @@ Instructions:
                         "[PERF] FAQ path complete (via Supervisor) - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
                         "supervisor_time=%.3fs, response_size=%d bytes",
                         request_id, total_duration, faq_time,
-                        viz_duration if 'viz_duration' in locals() else 0, response_size
+                        supervisor_duration if 'supervisor_duration' in locals() else 0, response_size
                     )
 
         elif question:
