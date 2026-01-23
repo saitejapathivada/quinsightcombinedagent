@@ -2497,7 +2497,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       {isMessageOnly ? (
         <div className="p-6">
           <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
-            <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">{apiData.message}</p>
+            <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">{apiData.message ? parseMarkdownBold(apiData.message) : ''}</p>
           </div>
         </div>
       ) : (
