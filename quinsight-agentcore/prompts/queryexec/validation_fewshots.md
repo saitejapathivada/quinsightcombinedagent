@@ -13,7 +13,7 @@ You MUST respond with ONLY valid JSON. No explanations, no markdown, just JSON.
 
 **Q:** Total revenue  
 **Payload:** `{"tables":["bt_pl_summary_13mo_ctas"],"columns":["revenue","be_conversion_created_date","traffic_day"],"filters":[{"column":"be_conversion_created_date","operator":"BETWEEN","value":{"relative":"last","unit":"months","count":12}}],"aggregations":[{"function":"SUM","column":"revenue"}]}`  
-**SQL:** `WITH data_range AS (SELECT DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS max_month FROM bt_pl_summary_13mo_ctas) SELECT SUM(COALESCE(revenue, 0)) AS revenue FROM bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN (SELECT min_month FROM data_range) AND (SELECT max_month FROM data_range)`
+**SQL:** `WITH data_range AS (SELECT CAST(DATE_TRUNC('month', MAX(COALESCE(be_conversion_created_date, traffic_day))) AS DATE) AS max_month FROM bt_pl_summary_13mo_ctas) SELECT SUM(COALESCE(revenue, 0)) AS revenue FROM bt_pl_summary_13mo_ctas WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) BETWEEN (SELECT min_month FROM data_range) AND (SELECT max_month FROM data_range)`
 
 **Response (JSON only):**
 ```json

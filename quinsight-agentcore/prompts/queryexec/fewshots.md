@@ -33,7 +33,7 @@ NOTE: "trx_Date" in the filter is a logical reference that you must expand to CO
 **Output:**
 ```sql
 SELECT 
-    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week_start,
+    CAST(DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS week_start,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) = DATE_TRUNC('month', CURRENT_DATE)
@@ -69,7 +69,7 @@ NOTE: "trx_Date" in the filter is a logical reference that you must expand to CO
 **Output:**
 ```sql
 SELECT 
-    DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
+    CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
@@ -112,7 +112,7 @@ NOTE: "trx_Date" in the filter is a logical reference that you must expand to CO
 **Output:**
 ```sql
 SELECT 
-    DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
+    CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month,
     SUM(COALESCE(true_inquiry, 0)) AS inquiries,
     SUM(COALESCE(revenue, 0)) AS revenue,
     SUM(COALESCE(revenue, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS rpi
@@ -267,7 +267,7 @@ WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -1
 **CORRECT (Weekly Drill-Down):**
 ```sql
 SELECT 
-    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week,
+    CAST(DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS week,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
@@ -338,8 +338,8 @@ ORDER BY 1 ASC
 
 ### **Date Operations**
 ```sql
--- SELECT clause
-DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month
+-- SELECT clause (CAST to DATE to remove time portion)
+CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month
 
 -- WHERE clause (relative dates)
 WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)

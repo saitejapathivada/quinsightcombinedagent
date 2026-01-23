@@ -32,8 +32,8 @@ COALESCE(be_conversion_created_date, traffic_day) AS trx_Date
 
 **Date Operations:**
 ```sql
--- SELECT clause
-DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month
+-- SELECT clause (CAST to DATE to remove time portion)
+CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month
 
 -- WHERE clause
 WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
@@ -44,6 +44,12 @@ GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
 -- ORDER BY clause
 ORDER BY month ASC
 ```
+
+**CRITICAL: Date Format in SELECT:**
+- ALWAYS cast DATE_TRUNC results to DATE in SELECT clause: `CAST(DATE_TRUNC(...) AS DATE)`
+- This removes the "00:00:00" time portion and returns clean dates (YYYY-MM-DD)
+- In GROUP BY, use DATE_TRUNC directly (no CAST needed)
+- In WHERE clauses, use DATE_TRUNC directly (no CAST needed)
 
 **CRITICAL: Handling "trx_Date" from Grounding Payload:**
 
@@ -94,7 +100,7 @@ WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -1
 ```sql
 -- User asks: "revenue past 12 weeks"
 SELECT 
-    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week,
+    CAST(DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS week,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas 
 WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
@@ -107,7 +113,7 @@ ORDER BY week ASC
 ```sql
 -- User asks: "revenue last 12 months"
 SELECT 
-    DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
+    CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas 
 WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -12, CURRENT_DATE)
@@ -330,7 +336,7 @@ When a query includes `true_inquiry` (inquiries) or any metrics derived from inq
 **CORRECT:**
 ```sql
 SELECT 
-    DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month,
+    CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas
 WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
@@ -439,7 +445,7 @@ WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -1
 ```sql
 -- User asks: "revenue past 12 weeks"
 SELECT 
-    DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS week,
+    CAST(DATE_TRUNC('week', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS week,
     SUM(COALESCE(revenue, 0)) AS revenue
 FROM quinsight.bt_pl_summary_13mo_ctas 
 WHERE COALESCE(be_conversion_created_date, traffic_day) BETWEEN DATEADD(week, -12, CURRENT_DATE) AND CURRENT_DATE
