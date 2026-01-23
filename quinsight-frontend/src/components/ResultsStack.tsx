@@ -17,7 +17,7 @@ import { Save, FileSpreadsheet, FileImage, FileText, Link, Mail, MessageCircle, 
 import { AlertCircle, CheckCircle, Target, Users, Calendar, Clock, Calculator, MapPin, Download } from "lucide-react";
 // formatAxisValue kept for future dynamic axis formatting
 // @ts-expect-error - formatAxisValue is kept for future use when field type is unknown
-import { formatCurrency, formatNumber, formatPercentage, isCurrencyField, formatAxisValue, createCurrencyAxisFormatter, createNumberAxisFormatter, exportToExcel, exportChartToPDF, exportToPDF, generateShareableLink, copyToClipboard, generateReportSummary, shareViaEmail, shareViaTeams, shareViaSlack } from "./utils/formatters";
+import { formatCurrency, formatNumber, formatPercentage, isCurrencyField, formatAxisValue, createCurrencyAxisFormatter, createNumberAxisFormatter, exportToExcel, exportChartToPDF, exportToPDF, generateShareableLink, copyToClipboard, generateReportSummary, shareViaEmail, shareViaTeams, shareViaSlack, parseMarkdownBold } from "./utils/formatters";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { getColorForDataKey } from "../config/chartColors";
 import { createFeedback, updateFeedback, deleteFeedback, getActiveRoleName } from "../services/feedback";
@@ -2632,7 +2632,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                 <div className="w-6 h-6 rounded-full bg-cyan-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
                   <Info className="w-3 h-3 text-cyan-400" />
                 </div>
-                <p className="text-slate-200 leading-relaxed">{insight}</p>
+                <p className="text-slate-200 leading-relaxed">{parseMarkdownBold(insight)}</p>
               </div>
             ))}
                 </div>
@@ -2649,7 +2649,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                       <div className="w-6 h-6 rounded-full bg-purple-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
                         <Info className="w-3 h-3 text-purple-400" />
                       </div>
-                      <p className="text-slate-200 leading-relaxed">{analysis}</p>
+                      <p className="text-slate-200 leading-relaxed">{parseMarkdownBold(analysis)}</p>
                     </div>
                   ))}
                 </div>
@@ -2697,7 +2697,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                               </span>
                             )}
                           </div>
-                          <p className="text-slate-200 leading-relaxed">{rec.text}</p>
+                          <p className="text-slate-200 leading-relaxed">{parseMarkdownBold(rec.text)}</p>
                           
                           {/* v2: Metrics display */}
                           {rec.metrics && (rec.metrics.impact || rec.metrics.deviation) && (
