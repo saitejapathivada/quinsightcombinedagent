@@ -125,9 +125,20 @@ export default function App() {
   // questionsAsked is now tracked in accumulatedSessionMetrics
   const [isViewingRecentQuery, setIsViewingRecentQuery] = useState(false);
 
-  // Pipeline steps state for dashboard and conversation modes
+  // Pipeline steps state for conversation mode (shared state used by callbacks)
   const [steps, setSteps] = useState<ExecutionStep[]>(executionSteps);
   const [_conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
+
+  // Dashboard-specific state (isolated from conversation - never touched by conversation callbacks)
+  const [dashboardAppState, setDashboardAppState] = useState<AppState>('empty');
+  const [dashboardSteps, setDashboardSteps] = useState<ExecutionStep[]>(executionSteps);
+  const [dashboardCurrentQuery, setDashboardCurrentQuery] = useState('');
+  const [dashboardCurrentThinking, setDashboardCurrentThinking] = useState('');
+  const [dashboardSessionLogs, setDashboardSessionLogs] = useState<LogEntry[]>([]);
+  const [dashboardTriggeredStepIds, setDashboardTriggeredStepIds] = useState<Set<string>>(new Set());
+
+  // Ref to track dashboard app state (for use in callbacks to avoid stale closures)
+  const dashboardAppStateRef = useRef<AppState>(dashboardAppState);
 
   // Initialize Azure AD and check authentication on mount
   useEffect(() => {
@@ -489,6 +500,11 @@ export default function App() {
     localStorage.setItem('quinsight-right-sidebar-collapsed', JSON.stringify(isRightSidebarCollapsed));
   }, [isRightSidebarCollapsed]);
 
+  // Keep dashboardAppStateRef in sync with dashboardAppState (for use in callbacks to avoid stale closures)
+  useEffect(() => {
+    dashboardAppStateRef.current = dashboardAppState;
+  }, [dashboardAppState]);
+
   // Auto-scroll to bottom of conversation
   useEffect(() => {
     if (viewMode === 'conversation' && conversationEndRef.current) {
@@ -529,15 +545,22 @@ export default function App() {
 
   const resetDashboard = () => {
     setViewMode('dashboard');
-    setAppState('empty');
-    setIsViewingRecentQuery(false); // Reset flag
+    // Reset dashboard-specific state
+    setDashboardAppState('empty');
+    setIsViewingRecentQuery(false);
     setQueryResult(null);
     setQuery('');
-    setCurrentQuery('');
-    resetSteps();
+    setDashboardCurrentQuery('');
+    setDashboardSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
+    setDashboardTriggeredStepIds(new Set());
     setApiError(null);
-    setSessionLogs([]); // Clear session logs
-    setCurrentThinking(""); // Clear current thinking message
+    setDashboardSessionLogs([]);
+    setDashboardCurrentThinking('');
+  };
+
+  const resetDashboardSteps = () => {
+    setDashboardSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
+    setDashboardTriggeredStepIds(new Set()); // Reset triggered steps for new query
   };
 
   // Handle pipeline progress events from backend
@@ -679,6 +702,107 @@ export default function App() {
     // Set the current thinking message (replaces previous, no stacking)
     const thinkingData = event.data;
     setCurrentThinking(thinkingData.thinking);
+  };
+
+  // Dashboard-specific pipeline progress handler (updates dashboard-isolated state)
+  const handleDashboardPipelineProgress: PipelineProgressCallback = (progress: PipelineProgressEvent) => {
+    console.log('[DASHBOARD_PIPELINE_PROGRESS] Progress received:', progress);
+
+    // Update dashboard steps sequentially
+    setDashboardSteps(prevSteps => {
+      const updated = updateStepsSequentially(prevSteps, progress);
+      return updated;
+    });
+
+    // Update dashboard session logs
+    setDashboardSessionLogs(prevLogs => {
+      const logId = `log_${progress.stage}`;
+      const existingLogIndex = prevLogs.findIndex(log => log.id === logId);
+      const existingLog = existingLogIndex >= 0 ? prevLogs[existingLogIndex] : null;
+
+      let logStatus: 'running' | 'completed' | 'pending' = 'pending';
+      if (progress.status === 'in_progress') {
+        logStatus = 'running';
+      } else if (progress.status === 'completed' || progress.status === 'skipped') {
+        logStatus = 'completed';
+      } else if (progress.status === 'error') {
+        logStatus = 'completed';
+      }
+
+      const now = new Date();
+      let duration: number | undefined;
+      let logTimestamp = now;
+
+      if (existingLog) {
+        logTimestamp = existingLog.timestamp;
+        if (logStatus === 'completed') {
+          const calculatedDuration = (now.getTime() - logTimestamp.getTime()) / 1000;
+          duration = calculatedDuration > 0 ? calculatedDuration : 0.001;
+        }
+      } else if (logStatus === 'completed') {
+        if (prevLogs.length > 0) {
+          const mostRecentLog = prevLogs[prevLogs.length - 1];
+          const timeSincePrevious = (now.getTime() - mostRecentLog.timestamp.getTime()) / 1000;
+          duration = timeSincePrevious > 0 ? timeSincePrevious : 0.001;
+        } else {
+          duration = 0.001;
+        }
+      }
+
+      if (logStatus === 'completed' && (!duration || duration <= 0)) {
+        duration = 0.001;
+      }
+
+      const newLog: LogEntry = {
+        id: logId,
+        message: progress.message,
+        status: logStatus,
+        timestamp: logTimestamp,
+        duration: logStatus === 'completed' ? duration : undefined
+      };
+
+      if (existingLogIndex >= 0) {
+        const updated = [...prevLogs];
+        updated[existingLogIndex] = newLog;
+        return updated;
+      } else {
+        const stageOrder = ['router', 'guardrails', 'supervisor', 'metadata', 'sql', 'execution', 'results'];
+        const newLogStageIndex = stageOrder.indexOf(progress.stage);
+        const insertIndex = prevLogs.findIndex(log => {
+          const logStage = log.id.replace('log_', '');
+          const logStageIndex = stageOrder.indexOf(logStage);
+          return logStageIndex > newLogStageIndex;
+        });
+
+        if (insertIndex >= 0) {
+          const updated = [...prevLogs];
+          updated.splice(insertIndex, 0, newLog);
+          return updated;
+        } else {
+          return [...prevLogs, newLog];
+        }
+      }
+    });
+
+    // Update dashboard app state to 'running' (use ref to avoid stale closure)
+    const currentDashboardState = dashboardAppStateRef.current;
+    if (currentDashboardState === 'tracing' || currentDashboardState === 'empty') {
+      setDashboardAppState('running');
+    }
+
+    // Track triggered step IDs (persists in parent, survives view mode switches)
+    setDashboardTriggeredStepIds(prev => {
+      const newSet = new Set(prev);
+      newSet.add(progress.stage);
+      return newSet;
+    });
+  };
+
+  // Dashboard-specific agent thinking handler
+  const handleDashboardAgentThinking: AgentThinkingCallback = (event: AgentThinkingEvent) => {
+    console.log('[DASHBOARD_AGENT_THINKING] Received thinking event:', event);
+    const thinkingData = event.data;
+    setDashboardCurrentThinking(thinkingData.thinking);
   };
 
   // Toggle sidebar functions
@@ -1459,24 +1583,23 @@ export default function App() {
       return;
     }
 
-    // Clear old results immediately when new query starts
-    setIsViewingRecentQuery(false); // Reset flag - we're executing a new query
+    // Dashboard mode - use dashboard-specific state
+    setIsViewingRecentQuery(false);
     setQueryResult(null);
-    setSessionLogs([]); // Clear previous session logs
+    setDashboardSessionLogs([]);
     clearAllTimers();
-    setCurrentQuery(queryText);
+    setDashboardCurrentQuery(queryText);
     setQuery('');
-    setAppState('tracing');
+    setDashboardAppState('tracing');
     setIsAnimating(true);
     setIsLoading(true);
     setApiError(null);
-    resetSteps();
+    resetDashboardSteps();
     setSessionKey(prev => prev + 1);
-    
+
     // Note: questionsAsked is now tracked in accumulatedSessionMetrics when metrics are extracted from response
 
     // Create or get session ID - ensure we have one before making query
-    // Check sessionStorage first, then state, then create new one
     let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
     if (!currentSessionId) {
       try {
@@ -1486,66 +1609,58 @@ export default function App() {
         sessionStorage.setItem('quinsight-session-id', currentSessionId);
       } catch (error) {
         console.error('Failed to create session, generating local session ID:', error);
-        // Generate a local session ID if createSession fails
         currentSessionId = generateSessionId();
         setSessionId(currentSessionId);
         sessionStorage.setItem('quinsight-session-id', currentSessionId);
       }
     } else if (currentSessionId !== sessionId) {
-      // If we got it from sessionStorage but state is different, update state
       setSessionId(currentSessionId);
     }
 
-    // Call API to execute query with the session ID and progress callback
+    // Call API with dashboard-specific callbacks
     try {
       const response = await apiExecuteQuery({
         query: queryText,
         sessionId: currentSessionId,
-        onProgress: handlePipelineProgress,
-        onAgentThinking: handleAgentThinking
+        onProgress: handleDashboardPipelineProgress,
+        onAgentThinking: handleDashboardAgentThinking
       });
-      
+
       if (response.success && response.data) {
         setQueryResult(response);
         setApiError(null);
         setIsAnimating(false);
-        setAppState('results');
+        setDashboardAppState('results');
+        setDashboardCurrentThinking(''); // Clear thinking text when query completes
 
-        // Mark pending/running pipeline steps as completed when results arrive
-        // Preserve 'skipped' and 'error' statuses that were set by backend events
-        setSteps(prevSteps => prevSteps.map(step =>
+        // Mark pending/running pipeline steps as completed
+        setDashboardSteps(prevSteps => prevSteps.map(step =>
           (step.status === 'pending' || step.status === 'running')
             ? { ...step, status: 'completed' as const }
             : step
         ));
 
-        // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
-        // Note: questionsAsked is tracked on frontend, not from backend
+        // Extract metrics
         if (response.agent_metrics_combined) {
           const metrics = extractMetricsFromAgentMetrics(response.agent_metrics_combined);
           setAccumulatedSessionMetrics(prev => ({
             ...metrics,
-            questionsAsked: prev.questionsAsked + 1, // Increment frontend question count
+            questionsAsked: prev.questionsAsked + 1,
           }));
         } else {
-          // If no metrics, still increment question count
           setAccumulatedSessionMetrics(prev => ({
             ...prev,
             questionsAsked: prev.questionsAsked + 1,
           }));
         }
 
-        // Save to recent queries after successful completion (only for regular queries, not FAQ)
+        // Save to recent queries
         try {
-          // Save to backend first (awaited to ensure completion)
           await saveRecentQueryToBackend(queryText);
-          // Refresh recent queries from backend after successful save
           const updatedRecentQueries = await getRecentQueries();
           setRecentQueries(updatedRecentQueries);
         } catch (error) {
-          // Non-critical: both functions handle errors internally, but catch here as defensive programming
           console.error('Error in recent queries save/refresh flow:', error);
-          // Still try to refresh the list in case it was saved despite the error
           const updatedRecentQueries = await getRecentQueries();
           setRecentQueries(updatedRecentQueries);
         }
@@ -1556,7 +1671,7 @@ export default function App() {
       const errorMessage = handleApiError(error);
       setApiError(errorMessage);
       setIsLoading(false);
-      setAppState('empty');
+      setDashboardAppState('empty');
     }
   };
 
@@ -1632,26 +1747,21 @@ export default function App() {
       return;
     }
     
-    // Dashboard mode handling
-    // Execute FAQ query using the ID-based endpoint
-    // Clear old results immediately when new query starts
-    setIsViewingRecentQuery(false); // Reset flag - we're executing a new query
+    // Dashboard mode handling - use dashboard-specific state
+    setIsViewingRecentQuery(false);
     setQueryResult(null);
-    setSessionLogs([]); // Clear previous session logs
+    setDashboardSessionLogs([]);
     clearAllTimers();
-    setCurrentQuery(questionText);
+    setDashboardCurrentQuery(questionText);
     setQuery('');
-    setAppState('tracing');
+    setDashboardAppState('tracing');
     setIsAnimating(true);
     setIsLoading(true);
     setApiError(null);
-    resetSteps();
+    resetDashboardSteps();
     setSessionKey(prev => prev + 1);
-    
-    // Note: questionsAsked is now tracked in accumulatedSessionMetrics when metrics are extracted from response
 
-    // Create or get session ID - ensure we have one (FAQ queries don't require session ID, but we'll maintain consistency)
-    // Check sessionStorage first, then state, then create new one
+    // Create or get session ID
     let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
     if (!currentSessionId) {
       try {
@@ -1666,47 +1776,42 @@ export default function App() {
         sessionStorage.setItem('quinsight-session-id', currentSessionId);
       }
     } else if (currentSessionId !== sessionId) {
-      // If we got it from sessionStorage but state is different, update state
       setSessionId(currentSessionId);
     }
 
-    // Call FAQ API endpoint with progress callback and thinking callback
+    // Call FAQ API with dashboard-specific callbacks
     try {
       console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
-      const response = await executeFaqById(questionId, currentSessionId, 0, handlePipelineProgress, undefined, handleAgentThinking);
+      const response = await executeFaqById(questionId, currentSessionId, 0, handleDashboardPipelineProgress, undefined, handleDashboardAgentThinking);
       console.log('FAQ execution response:', response);
-      
+
       if (response.success && response.data) {
         setQueryResult(response);
         setApiError(null);
         setIsAnimating(false);
-        setAppState('results');
+        setDashboardAppState('results');
+        setDashboardCurrentThinking(''); // Clear thinking text when FAQ completes
 
-        // Mark pending/running pipeline steps as completed when results arrive
-        // Preserve 'skipped' and 'error' statuses that were set by backend events
-        setSteps(prevSteps => prevSteps.map(step =>
+        // Mark pending/running pipeline steps as completed
+        setDashboardSteps(prevSteps => prevSteps.map(step =>
           (step.status === 'pending' || step.status === 'running')
             ? { ...step, status: 'completed' as const }
             : step
         ));
 
-        // Extract metrics from agent_metrics_combined (backend provides cumulative totals)
-        // Note: questionsAsked is tracked on frontend, not from backend
+        // Extract metrics
         if (response.agent_metrics_combined) {
           const metrics = extractMetricsFromAgentMetrics(response.agent_metrics_combined);
           setAccumulatedSessionMetrics(prev => ({
             ...metrics,
-            questionsAsked: prev.questionsAsked + 1, // Increment frontend question count
+            questionsAsked: prev.questionsAsked + 1,
           }));
         } else {
-          // If no metrics, still increment question count
           setAccumulatedSessionMetrics(prev => ({
             ...prev,
             questionsAsked: prev.questionsAsked + 1,
           }));
         }
-
-        // FAQ queries are NOT saved to recent queries (backend handles this)
       } else {
         throw new Error(response.error || 'Failed to execute FAQ query');
       }
@@ -1716,7 +1821,7 @@ export default function App() {
       setApiError(errorMessage);
       setIsLoading(false);
       setIsAnimating(false);
-      setAppState('empty');
+      setDashboardAppState('empty');
       clearAllTimers();
     }
   };
@@ -2026,12 +2131,12 @@ export default function App() {
       {/* Render content based on view mode */}
       {viewMode === 'dashboard' ? (
         <DashboardView
-          appState={appState}
+          appState={dashboardAppState}
           query={query}
-          currentQuery={currentQuery}
+          currentQuery={dashboardCurrentQuery}
           queryResult={queryResult}
           apiError={apiError}
-          sessionLogs={sessionLogs}
+          sessionLogs={dashboardSessionLogs}
           isAnimating={isAnimating}
           isViewingRecentQuery={isViewingRecentQuery}
           sessionKey={sessionKey}
@@ -2041,8 +2146,9 @@ export default function App() {
           systemMetrics={systemMetrics}
           sessionMetrics={sessionMetrics}
           infrastructureSpend={infrastructureSpend}
-          steps={steps}
-          thinkingText={currentThinking}
+          steps={dashboardSteps}
+          triggeredStepIds={dashboardTriggeredStepIds}
+          thinkingText={dashboardCurrentThinking}
           showPipelineProgress={showPipelineProgress}
           onQueryChange={setQuery}
           onQuerySubmit={handleQuerySubmit}
@@ -2051,7 +2157,7 @@ export default function App() {
           onRecentQueryClick={handleRecentQueryClick}
           onSaveQuery={handleSaveQuery}
           onDeleteSavedQuery={handleDeleteSavedQuery}
-          onPipelineProgress={handlePipelineProgress}
+          onPipelineProgress={handleDashboardPipelineProgress}
         />
       ) : (
         <ConversationView
