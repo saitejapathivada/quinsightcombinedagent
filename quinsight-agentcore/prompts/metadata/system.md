@@ -104,6 +104,8 @@ You must return a JSON object with this exact structure:
 - **order_by**: Array of order objects (include when user asks for "top N", "highest", "lowest", "sorted by")
   - `column`: Column name (exact name from metadata instructions)
   - `direction`: "ASC" or "DESC"
+  - **LINGUISTIC PATTERN RULE**: When the question contains the phrase "top N by X" or "highest N by X", parse it as: "top/highest [N items] ordered by [X metric]". The prepositional phrase "by X" modifies "top N" and specifies the ordering criterion. Extract X as the column/metric to use in ORDER BY. This is a general English language pattern that applies to all scenarios.
+
 - **limit**: Number for LIMIT clause (include when user asks for "top N", "first N", "last N")
 - **having**: Array of having clause filters (include when user wants to filter aggregated results)
   - `column`: Column name (usually the aggregated column)
@@ -172,7 +174,7 @@ You will receive **BU-specific metadata instructions** that provide:
    - This ensures drill-down data is returned, NOT a single consolidated total
    - Example: User asks "revenue past 12 weeks" → Include `"group_by": ["week"]` in payload
 5. **Capture Top N Requirements**: When user asks for "top 5", "first 10", include `limit` field
-6. **Capture Ordering Intent**: When user asks for "highest", "lowest", "sorted by", include `order_by` field
+6. 6. **Capture Ordering Intent**: When user asks for "highest", "lowest", "sorted by", or "top N by X", include `order_by` field. In "top N by X" pattern, the metric after "by" is the ordering criterion, not other metrics in the question.
 7. **Capture HAVING Intent**: When user wants to filter on aggregated or calculated metrics (any formula from approved derived metrics like RPI, Margin $, etc.), use `having` field. Never use `filters` for formulas - filters are for actual columns only. Rule: Formulas → having, Columns → filters
 8. **Follow Business Rules**: Apply date handling, filtering, and grouping rules from metadata instructions
 9. **Use Predefined Formulas Only**: When user asks for KPIs or metrics (RPI, CPI, Margin $, etc.), ONLY use formulas from the approved derived metrics list. Include underlying columns in "columns" array and formula definition in "formulas" array. Never put formula names in "columns" or "aggregations".

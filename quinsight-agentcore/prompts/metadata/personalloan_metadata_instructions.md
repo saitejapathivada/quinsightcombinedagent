@@ -438,6 +438,15 @@ Form Submit → GDCK Creation → Deduplication → Fraud Detection → Matching
 - REVSHARE_ON_GLOBAL: Commission on GDCK revenue
 - REVSHARE_ON_VENDOR: Commission on VDCK revenue
 
+9.4 Revenue Tracking When user asks about revenue data, use these column names: 
+- Revenue: Total revenue generated from lead conversion 
+- be_actual_loan_amount_buckets**: Loan amounts grouped into reporting buckets 
+- be_client_product_type**: Classification of the client product sold 
+- be_conversion_created_date**: Date when conversion was recorded 
+- be_lead_buyer_name**: Name of the client purchasing the lead 
+- be_underwriting_date**: Date the loan was underwritten 
+- be_actual_loan_amount**: Actual loan amount given to the consumer 
+
 10. KPI separation rule
 
 Media KPIs should not be shown with client or client categories. Media KPIs include: Inquiries (true_inquiry), form submits (form_submit), Form Start Rate, Form Submit Rate, Click Submit Rate, Users Matched Rate, Match Rate, Total Clicks, Clicks/inquiries, inquiry conversion Rate, CTR, CPI, Bounce, Bounce Rate, RPI, Pass rate, Margin$, Margin%, mm$, mm%.

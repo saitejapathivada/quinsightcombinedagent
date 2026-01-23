@@ -272,8 +272,11 @@ ORDER BY 2 DESC     -- For Top N queries
 ```
 
 **Rules:**
-- Default: ORDER BY date column ASC for time series
-- For Top N: Use column position (e.g., `ORDER BY 2 DESC`)
+- **CRITICAL**: Always use the `order_by` field from the grounding payload exactly as specified
+- The metadata agent has already correctly identified the ordering column/metric (including for "top N by X" patterns)
+- Map the column/formula name from `order_by.column` to its position in SELECT clause for ORDER BY
+- Use the direction from `order_by.direction` (ASC or DESC)
+- If no `order_by` in grounding payload: Omit ORDER BY clause entirely
 
 ### **7. LIMIT Clause**
 
