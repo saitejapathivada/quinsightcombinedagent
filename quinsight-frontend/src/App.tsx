@@ -1345,7 +1345,10 @@ export default function App() {
       
       // Add user message
       addConversationMessage('user', queryText);
-      
+
+      // Clear input field after submission
+      setQuery("");
+
       // Ensure we have a session ID
       let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
       if (!currentSessionId) {
