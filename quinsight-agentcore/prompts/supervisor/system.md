@@ -51,26 +51,22 @@ Your final response MUST be valid JSON with exactly these below fields:
 
 ## Tools Available
 
-1. fetch_faq_data: Fetch FAQ data from DynamoDB and execute SQL query on Redshift
-   - Use when: question_id is provided
-   - Returns: {"sql_query": str, "results": List[Dict], "question_id": str}
-
-2. metadata_agent_tool: Convert natural language questions into structured grounding payloads (SCHEMA DISCOVERY)
+1. metadata_agent_tool: Convert natural language questions into structured grounding payloads (SCHEMA DISCOVERY)
    - **CRITICAL**: This MUST be called FIRST before query_exec_agent_tool
    - Use when: Processing natural language questions (FIRST STEP)
-   - Args: 
+   - Args:
      - `question` (required): The user's natural language question
      - `instructions_type` (required): Extract user role from "Context Information" section. If context contains "User Role: <role>", use that exact role value. Otherwise, use "default"
    - Returns: JSON string with grounding payload containing tables, columns, filters, aggregations, formulas, etc.
    - **MANDATORY**: You MUST extract the role from context and pass it as instructions_type parameter
 
-3. query_exec_agent_tool: Generate SQL from grounding payload and execute on Redshift (SQL GENERATION & EXECUTION)
+2. query_exec_agent_tool: Generate SQL from grounding payload and execute on Redshift (SQL GENERATION & EXECUTION)
    - Use when: You have grounding_payload from metadata_agent_tool (SECOND STEP in Non-FAQ path)
    - Args: user_question (required), grounding (required - from metadata_agent_tool result)
    - Returns: JSON string with query execution results including SQL, data, columns, status
    - CRITICAL: This MUST be called SECOND, after metadata_agent_tool, using its grounding_payload output
 
-4. visualization_agent_tool: Generate visualizations, charts, KPIs, and insights from query results (VISUALIZATION)
+3. visualization_agent_tool: Generate visualizations, charts, KPIs, and insights from query results (VISUALIZATION)
    - Use when: You have SQL query and data from query_exec_agent_tool (THIRD STEP in Non-FAQ path)
    - Args: sql_query (required), results (required - from query_exec_agent_tool result)
    - Returns: JSON string with {"query": str, "result": List[Dict], "visualization": Dict}

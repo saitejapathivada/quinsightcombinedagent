@@ -2126,8 +2126,8 @@ except FileNotFoundError as e:
 
 # Collect tools list for Supervisor Agent
 # Tools are registered with the Strands Agent so they can be invoked by the LLM
-# Note: Metadata agent is called directly in handler (not via LLM tool selection) for deterministic routing
-_tools = [fetch_faq_data]
+# Note: fetch_faq_data is NOT included - FAQ data is pre-fetched in handler before routing to Supervisor
+_tools = []
 
 # Visualization Agent Tool: Registered as tool for LLM to invoke when visualization is needed
 if visualization_agent_tool:
