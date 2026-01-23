@@ -21,6 +21,7 @@ import { formatCurrency, formatNumber, formatPercentage, isCurrencyField, format
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { getColorForDataKey } from "../config/chartColors";
 import { createFeedback, updateFeedback, deleteFeedback, getActiveRoleName } from "../services/feedback";
+import { ConversationVisualization } from "./ConversationVisualization";
 
 interface ResultsStackProps {
   isVisible: boolean;
@@ -335,15 +336,17 @@ const CHART_GRADIENT_DEFINITIONS = (
   </defs>
 );
 
+// @ts-expect-error - Kept for potential future use
 const VERTICAL_BAR_GRADIENTS = [
   "url(#purpleBarGradient)",
-  "url(#cyanBarGradient)", 
+  "url(#cyanBarGradient)",
   "url(#blueBarGradient)",
   "url(#pinkBarGradient)",
   "url(#greenBarGradient)"
 ];
 
 // Enhanced donut chart gradients with transparency and depth
+// @ts-expect-error - Kept for potential future use
 const DONUT_GRADIENTS = [
   "url(#donutPurple)",
   "url(#donutCyan)",
@@ -358,32 +361,49 @@ const DONUT_GRADIENTS = [
 
 export { ResultsStack };
 export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }: ResultsStackProps) {
+  console.log('[ResultsStack] Component rendering, isVisible:', isVisible, 'query:', query?.substring(0, 50));
+
   const [activeTab, setActiveTab] = useState("data");
   const [sentiment, setSentiment] = useState<SentimentType>(null);
   const [feedbackId, setFeedbackId] = useState<string | null>(null);
   const [isFeedbackLoading, setIsFeedbackLoading] = useState(false);
-  
+
   // Reset feedback state when query changes (new question is asked)
   useEffect(() => {
     setSentiment(null);
     setFeedbackId(null);
   }, [query]);
-  
+
   if (!isVisible || !query) {
+    console.log('[ResultsStack] Early return - not visible or no query');
     return null;
   }
 
   // Show component if apiData exists (even if tableData is empty) - we want to show the query
   // Only hide if apiData doesn't exist at all (still processing)
   if (!apiData) {
+    console.log('[ResultsStack] Early return - no apiData');
     return null;
   }
+
+  console.log('[ResultsStack] apiData received:', {
+    hasVisualization: !!apiData.visualization,
+    hasNestedVisualization: !!apiData.visualization?.visualization,
+    hasChart: !!apiData.visualization?.chart,
+    chartType: apiData.visualization?.chart?.type || apiData.visualization?.visualization?.type,
+    hasChartData: !!(apiData.visualization?.chart?.chart_data || apiData.visualization?.visualization?.chart_data),
+    chartDataKeys: Object.keys(apiData.visualization?.chart?.chart_data || apiData.visualization?.visualization?.chart_data || {}),
+    chartDataLength: (apiData.visualization?.chart?.chart_data?.data || apiData.visualization?.visualization?.chart_data?.data)?.length,
+    tableDataLength: apiData.tableData?.length,
+    apiDataKeys: Object.keys(apiData || {})
+  });
 
   // Check if we have data
   const hasData = apiData.tableData && Array.isArray(apiData.tableData) && apiData.tableData.length > 0 && apiData.tableData[0];
 
   // Extract axis labels from config (supports both new and old formats)
   // Support both visualization.visualization and visualization.chart paths
+  // @ts-expect-error - Kept for potential future use
   const getXAxisLabel = () => {
     const config = apiData?.visualization?.visualization?.config || apiData?.visualization?.chart?.config;
     // Try new format first: config.xAxis.label.value
@@ -397,6 +417,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     return '';
   };
 
+  // @ts-expect-error - Kept for potential future use
   const getYAxisLabel = () => {
     const config = apiData?.visualization?.visualization?.config || apiData?.visualization?.chart?.config;
     // Try new format first: config.yAxis.label.value
@@ -413,6 +434,17 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
   // Use API data only
   // Support both visualization.visualization and visualization.chart paths from backend
   const chartData = apiData.visualization?.visualization || apiData.visualization?.chart;
+
+  console.log('[ResultsStack] Extracted chartData:', {
+    chartDataExists: !!chartData,
+    chartDataType: chartData?.type,
+    chartDataTitle: chartData?.title,
+    hasChartData: !!chartData?.chart_data,
+    chartDataInnerKeys: Object.keys(chartData?.chart_data || {}),
+    chartDataInnerDataLength: chartData?.chart_data?.data?.length,
+    firstDataPoint: chartData?.chart_data?.data?.[0]
+  });
+
   const data = {
     type: chartData?.type || 'default',
     tableData: apiData.tableData || [], // Ensure it's always an array
@@ -457,6 +489,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
   };
 
   // Render gradients from v2 gradients array and generate Figma color gradients
+  // @ts-expect-error - Kept for potential future use
   const renderGradients = (dataKeys?: Array<{ key: string; name: string }>) => {
     // Support both visualization.visualization and visualization.chart paths
     const gradients = chartData?.gradients;
@@ -539,6 +572,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
 
   // Render reference lines from v2 referenceLines array
   // Support both visualization.visualization and visualization.chart paths
+  // @ts-expect-error - Kept for potential future use
   const renderReferenceLines = () => {
     const referenceLines = chartData?.referenceLines;
     if (!referenceLines || referenceLines.length === 0) {
@@ -714,14 +748,73 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     }
   };
 
+  // Transform API data format to ConversationVisualization expected format
+  // API sends: [{ publisher: 'ABC', shipped_leads: 123 }] with xAxisKey: 'publisher'
+  // ConversationVisualization expects: [{ name: 'ABC', shipped_leads: 123 }] (needs 'name' key for x-axis)
+  const transformDataForVisualization = (
+    data: any[],
+    xAxisKey?: string,
+    _dataKeys?: Array<{ key: string; name: string }> // Reserved for future value key mapping
+  ): any[] => {
+    if (!data || data.length === 0) return [];
+
+    // If data already has 'name' key, return as-is
+    if (data[0] && 'name' in data[0]) {
+      return data;
+    }
+
+    // Determine the key to use for 'name' (x-axis label)
+    const labelKey = xAxisKey ||
+      Object.keys(data[0]).find(k => typeof data[0][k] === 'string') ||
+      Object.keys(data[0])[0];
+
+    console.log('[transformDataForVisualization] Using labelKey:', labelKey, 'from xAxisKey:', xAxisKey);
+
+    return data.map(item => {
+      const transformed: Record<string, any> = {
+        name: item[labelKey] || 'Unknown'
+      };
+
+      // Copy all other values (preserving their original keys)
+      Object.keys(item).forEach(key => {
+        if (key !== labelKey) {
+          transformed[key] = item[key];
+        }
+      });
+
+      return transformed;
+    });
+  };
+
   // Generate dynamic chart based on data type and content
   const renderVisualization = () => {
+    console.log('[renderVisualization] Called, chartData:', {
+      exists: !!chartData,
+      type: chartData?.type,
+      hasChartData: !!chartData?.chart_data,
+      chartDataLength: chartData?.chart_data?.data?.length
+    });
+
     // Check if we have chart data from API visualization
     // chartData (defined earlier) supports both visualization.visualization and visualization.chart paths
+    console.log('[renderVisualization] Checking chartData?.chart_data:', {
+      chartDataExists: !!chartData,
+      chartDataChartDataExists: !!chartData?.chart_data,
+      chartDataType: chartData?.type
+    });
+
     if (chartData?.chart_data) {
       const chartInnerData = chartData.chart_data;
       const chartType = chartData.type;
       const config = chartData.config || {};
+
+      console.log('[renderVisualization] Processing chart:', {
+        chartType,
+        chartInnerDataKeys: Object.keys(chartInnerData),
+        hasData: !!chartInnerData.data,
+        dataLength: chartInnerData.data?.length,
+        firstItem: chartInnerData.data?.[0]
+      });
       
       // Handle "table" type - show data table instead of chart
       if (chartType === 'table') {
@@ -770,1584 +863,89 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           </div>
         );
       }
-      
-      // v2 format: Handle pie_chart with data array
-      if (chartType === 'pie_chart' && chartInnerData.data && chartInnerData.data.length > 0) {
-        const pieData = chartInnerData.data;
-        const nameKey = (chartInnerData as any).nameKey || 'name';
-        const valueKey = (chartInnerData as any).valueKey || 'value';
-        const colors = config.colors || DONUT_GRADIENTS;
-        
-        // Filter out entries with zero or null values
-        const filteredData = pieData.filter((item: any) => item[valueKey] != null && item[valueKey] !== 0);
-        
-        if (filteredData.length === 0) {
-          return <div className="text-slate-400 text-center py-8">No data available for pie chart</div>;
-        }
-        
-        // Prepare data with colors
-        const pieDataWithColors = filteredData.map((item: any, index: number) => ({
-          name: item[nameKey] || 'Unknown',
-          value: item[valueKey] || 0,
-          fill: Array.isArray(colors) && typeof colors[index % colors.length] === 'string' && colors[index % colors.length].startsWith('#')
-            ? colors[index % colors.length]
-            : DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]
-        }));
-        
-        const CustomTooltip = ({ active, payload }: any) => {
-          if (active && payload && payload.length) {
-            const data = payload[0].payload;
-            const total = pieDataWithColors.reduce((sum: number, item: any) => sum + item.value, 0);
-            const percentage = ((data.value / total) * 100).toFixed(1);
-            return (
-              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name}</p>
-                <p className="text-cyan-400">Value: {formatNumber(data.value)}</p>
-                <p className="text-slate-300 text-xs">Percentage: {percentage}%</p>
-              </div>
-            );
-          }
-          return null;
-        };
-        
-        const CustomLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, name }: any) => {
-          if (percent < 0.05) return null; // Hide labels for very small segments
-          
-          const RADIAN = Math.PI / 180;
-          const radius = innerRadius + (outerRadius - innerRadius) * 1.2;
-          const x = cx + radius * Math.cos(-midAngle * RADIAN);
-          const y = cy + radius * Math.sin(-midAngle * RADIAN);
-          
-          return (
-            <text 
-              x={x} 
-              y={y} 
-              fill="#E2E8F0" 
-              textAnchor={x > cx ? 'start' : 'end'} 
-              dominantBaseline="central"
-              fontSize={11}
-              className="font-medium"
-            >
-              {name.length > 20 ? name.substring(0, 17) + '...' : name}
-            </text>
-          );
-        };
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Pie Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                {CHART_GRADIENT_DEFINITIONS}
-                <Pie
-                  data={pieDataWithColors}
-                  cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={CustomLabel}
-                  outerRadius={120}
-                  innerRadius={0} // Full pie (not donut)
-                  fill="#8884d8"
-                  dataKey={valueKey}
-                  stroke="none"
-                >
-                  {pieDataWithColors.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.fill} />
-                  ))}
-                </Pie>
-                <Tooltip content={<CustomTooltip />} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-      
-      // v2 format: Handle donut_chart with data array (similar to pie but with innerRadius)
-      if (chartType === 'donut_chart' && chartInnerData.data && chartInnerData.data.length > 0) {
-        const donutData = chartInnerData.data;
-        const nameKey = (chartInnerData as any).nameKey || 'name';
-        const valueKey = (chartInnerData as any).valueKey || 'value';
-        const colors = config.colors || DONUT_GRADIENTS;
-        
-        // Filter out entries with zero or null values
-        const filteredData = donutData.filter((item: any) => item[valueKey] != null && item[valueKey] !== 0);
-        
-        if (filteredData.length === 0) {
-          return <div className="text-slate-400 text-center py-8">No data available for donut chart</div>;
-        }
-        
-        // Prepare data with colors
-        const donutDataWithColors = filteredData.map((item: any, index: number) => ({
-          name: item[nameKey] || 'Unknown',
-          value: item[valueKey] || 0,
-          fill: Array.isArray(colors) && typeof colors[index % colors.length] === 'string' && colors[index % colors.length].startsWith('#')
-            ? colors[index % colors.length]
-            : DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]
-        }));
-        
-        const CustomTooltip = ({ active, payload }: any) => {
-          if (active && payload && payload.length) {
-            const data = payload[0].payload;
-            const total = donutDataWithColors.reduce((sum: number, item: any) => sum + item.value, 0);
-            const percentage = ((data.value / total) * 100).toFixed(1);
-            return (
-              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name}</p>
-                <p className="text-cyan-400">Value: {formatNumber(data.value)}</p>
-                <p className="text-slate-300 text-xs">Percentage: {percentage}%</p>
-              </div>
-            );
-          }
-          return null;
-        };
-        
-        const CustomLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, name }: any) => {
-          if (percent < 0.05) return null; // Hide labels for very small segments
-          
-          const RADIAN = Math.PI / 180;
-          const radius = innerRadius + (outerRadius - innerRadius) * 1.2;
-          const x = cx + radius * Math.cos(-midAngle * RADIAN);
-          const y = cy + radius * Math.sin(-midAngle * RADIAN);
-          
-          return (
-            <text 
-              x={x} 
-              y={y} 
-              fill="#E2E8F0" 
-              textAnchor={x > cx ? 'start' : 'end'} 
-              dominantBaseline="central"
-              fontSize={11}
-              className="font-medium"
-            >
-              {name.length > 20 ? name.substring(0, 17) + '...' : name}
-            </text>
-          );
-        };
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Donut Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                {CHART_GRADIENT_DEFINITIONS}
-                <Pie
-                  data={donutDataWithColors}
-                  cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={CustomLabel}
-                  outerRadius={120}
-                  innerRadius={40} // Donut with hole
-                  fill="#8884d8"
-                  dataKey={valueKey}
-                  stroke="none"
-                >
-                  {donutDataWithColors.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.fill} />
-                  ))}
-                </Pie>
-                <Tooltip content={<CustomTooltip />} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-      
-      // v2 format: Handle stacked_bar_chart with multiple dataKeys using stackId
-      if (chartType === 'stacked_bar_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-        const stackId = (chartInnerData as any).stackId || chartInnerData.dataKeys[0]?.stackId || '1';
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Stacked Bar Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart 
-                data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={config.cartesianGrid?.vertical !== false}
-                />
-                <XAxis 
-                  dataKey={xAxisKey}
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <YAxis 
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  domain={config.yAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return '$' + (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return '$' + (value / 1000).toFixed(0) + 'K';
-                    }
-                    return '$' + value.toFixed(0);
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any) => formatCurrency(value)}
-                />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  // Use backend color if provided, otherwise use Figma colors
-                  const barColor = dataKey.fill || getColorForDataKey(dataKey, index);
-                  const barStackId = dataKey.stackId || stackId;
-                  return (
-                    <Bar
-                      key={dataKey.key}
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      fill={barColor}
-                      stackId={barStackId}
-                      stroke={barColor}
-                      strokeWidth={dataKey.strokeWidth || 1}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-      
-      // v2 format: Handle grouped_bar_chart with multiple dataKeys (multiple metrics per category)
-      if (chartType === 'grouped_bar_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Grouped Bar Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart 
-                data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={config.cartesianGrid?.vertical !== false}
-                />
-                <XAxis 
-                  dataKey={xAxisKey}
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <YAxis 
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  domain={config.yAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return '$' + (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return '$' + (value / 1000).toFixed(0) + 'K';
-                    }
-                    return '$' + value.toFixed(0);
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any) => formatCurrency(value)}
-                />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  // Use Quinsight PL Figma colors instead of backend colors
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Bar
-                      key={dataKey.key}
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      fill={figmaColor}
-                      stroke={figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 1}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
 
-      // v2 format: Handle bar_chart with data array and dataKeys (for single-metric display)
-      if (chartType === 'bar_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Bar Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart 
-                data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={config.cartesianGrid?.vertical !== false}
-                />
-                <XAxis 
-                  dataKey={xAxisKey}
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <YAxis 
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  domain={config.yAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return '$' + (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return '$' + (value / 1000).toFixed(0) + 'K';
-                    }
-                    return '$' + value.toFixed(0);
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any) => formatCurrency(value)}
-                />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  // Use Quinsight PL Figma colors instead of backend colors
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Bar
-                      key={dataKey.key}
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      fill={figmaColor}
-                      stroke={figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 2}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+      // Use ConversationVisualization for all chart types (unified with conversation mode)
+      // Transform dashboard data format to ConversationVisualization expected format
+      if (chartInnerData.data && chartInnerData.data.length > 0) {
+        // Transform data to have 'name' key for x-axis labels
+        const transformedChartData = transformDataForVisualization(
+          chartInnerData.data,
+          chartInnerData.xAxisKey,
+          chartInnerData.dataKeys
         );
-      }
 
-      // v2 format: Handle horizontal_bar_chart with data array and dataKeys
-      if (chartType === 'horizontal_bar_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        // For horizontal bars: yAxisKey is the category (usually 'name'), xAxis is numeric
-        const yAxisKey = 'name'; // Category labels typically use 'name' field
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel(); // Numeric axis label (horizontal)
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel(); // Category axis label (vertical)
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Horizontal Bar Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart 
-                data={rechartsData} 
-                layout="vertical"
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={false}
-                  horizontal={config.cartesianGrid?.horizontal !== false}
-                />
-                <XAxis 
-                  type="number"
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  domain={config.xAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return '$' + (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return '$' + (value / 1000).toFixed(0) + 'K';
-                    }
-                    return '$' + value.toFixed(0);
-                  }}
-                />
-                <YAxis 
-                  type="category"
-                  dataKey={yAxisKey}
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any) => formatCurrency(value)}
-                />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  // Use Quinsight PL Figma colors instead of backend colors
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Bar
-                      key={dataKey.key}
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      fill={figmaColor}
-                      stroke={figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 2}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-
-      // v2 format: Handle area_chart with data array and dataKeys
-      if (chartType === 'area_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Area Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart 
-                data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients(chartInnerData.dataKeys)}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={config.cartesianGrid?.vertical !== false}
-                />
-                <XAxis 
-                  dataKey={xAxisKey}
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <YAxis 
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  domain={config.yAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return '$' + (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return '$' + (value / 1000).toFixed(0) + 'K';
-                    }
-                    return '$' + value.toFixed(0);
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any) => formatCurrency(value)}
-                />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  // Use Quinsight PL Figma colors instead of backend colors
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  // Create gradient ID based on color
-                  const gradientId = `areaGradient-${index}`;
-                  return (
-                    <Area
-                      key={dataKey.key}
-                      type="monotone"
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      stroke={figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 3}
-                      fill={`url(#${gradientId})`}
-                      fillOpacity={0.8}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-      
-      // v2 format: Handle line_chart with data array and dataKeys
-      if (chartType === 'line_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Line Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart 
-                data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={config.cartesianGrid?.vertical !== false}
-                />
-                <XAxis 
-                  dataKey={xAxisKey}
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <YAxis 
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  domain={config.yAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return '$' + (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return '$' + (value / 1000).toFixed(0) + 'K';
-                    }
-                    return '$' + value.toFixed(0);
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any) => formatCurrency(value)}
-                />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  // Use Quinsight PL Figma colors instead of backend colors
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Line
-                      key={dataKey.key}
-                      type="monotone"
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      stroke={figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 3}
-                      dot={{ r: 4, fill: figmaColor, strokeWidth: 2, stroke: '#fff' }}
-                      activeDot={{ r: 6, stroke: figmaColor, strokeWidth: 2 }}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-      
-      // v2 format: Handle multi_line_chart with dual Y-axes
-      if (chartType === 'multi_line_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-        const secondaryYAxis = config.secondaryYAxis;
-
-        // Determine which dataKeys should use the secondary Y-axis
-        // If secondaryYAxis is configured, use the last dataKey for secondary axis
-        // Otherwise, all dataKeys use the primary axis
-        let primaryDataKeys = chartInnerData.dataKeys;
-        let secondaryDataKeys: any[] = [];
-
-        if (secondaryYAxis && chartInnerData.dataKeys.length > 1) {
-          // Split: all but last use primary, last uses secondary
-          primaryDataKeys = chartInnerData.dataKeys.slice(0, -1);
-          secondaryDataKeys = chartInnerData.dataKeys.slice(-1);
-        }
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Multi-Line Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart 
-                data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={config.cartesianGrid?.vertical !== false}
-                />
-                <XAxis 
-                  dataKey={xAxisKey}
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                {/* Primary Y-Axis (left) */}
-                <YAxis 
-                  yAxisId="left"
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  domain={config.yAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return (value / 1000).toFixed(0) + 'K';
-                    }
-                    return value.toFixed(0);
-                  }}
-                />
-                {/* Secondary Y-Axis (right) - if configured */}
-                {secondaryYAxis && (
-                  <YAxis 
-                    yAxisId="right"
-                    orientation="right"
-                    stroke={secondaryYAxis.axisLine?.stroke || '#9CA3AF'}
-                    tick={{ fill: secondaryYAxis.tick?.fill || '#9CA3AF', fontSize: secondaryYAxis.tick?.fontSize || 12 }}
-                    domain={secondaryYAxis.domain || [0, 'auto']}
-                    label={{ 
-                      value: secondaryYAxis.label?.value || '', 
-                      angle: 90, 
-                      position: 'insideRight',
-                      style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                    }}
-                    tickFormatter={(value) => {
-                      if (value == null) return '';
-                      return value.toFixed(1);
-                    }}
-                  />
-                )}
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any, name: string) => {
-                    // Format based on field name
-                    if (name.toLowerCase().includes('revenue') || name.toLowerCase().includes('cost') || name.toLowerCase().includes('margin')) {
-                      return formatCurrency(value);
-                    }
-                    return formatNumber(value);
-                  }}
-                />
-                {/* Render primary axis lines */}
-                {primaryDataKeys.map((dataKey, index) => {
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Line
-                      key={dataKey.key}
-                      yAxisId="left"
-                      type="monotone"
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      stroke={dataKey.stroke || figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 3}
-                      dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
-                      activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
-                    />
-                  );
-                })}
-                {/* Render secondary axis lines */}
-                {secondaryDataKeys.map((dataKey, index) => {
-                  const figmaColor = getColorForDataKey(dataKey, primaryDataKeys.length + index);
-                  return (
-                    <Line
-                      key={dataKey.key}
-                      yAxisId="right"
-                      type="monotone"
-                      dataKey={dataKey.key}
-                      name={dataKey.name}
-                      stroke={dataKey.stroke || figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 3}
-                      dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
-                      activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-      
-      // v2 format: Handle composed_chart with mixed chart types (bar, line, area)
-      if (chartType === 'composed_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-        
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Composed Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart 
-                data={rechartsData} 
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients(chartInnerData.dataKeys)}
-                <CartesianGrid 
-                  strokeDasharray={config.cartesianGrid?.strokeDasharray || '3 3'} 
-                  stroke={config.cartesianGrid?.stroke || 'rgba(75, 85, 99, 0.3)'} 
-                  vertical={config.cartesianGrid?.vertical !== false}
-                />
-                <XAxis 
-                  dataKey={xAxisKey}
-                  stroke={config.xAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.xAxis?.tick?.fill || '#9CA3AF', fontSize: config.xAxis?.tick?.fontSize || 12 }}
-                  label={{ 
-                    value: xAxisLabel, 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <YAxis 
-                  stroke={config.yAxis?.axisLine?.stroke || '#9CA3AF'}
-                  tick={{ fill: config.yAxis?.tick?.fill || '#9CA3AF', fontSize: config.yAxis?.tick?.fontSize || 12 }}
-                  domain={config.yAxis?.domain || [0, 'auto']}
-                  label={{ 
-                    value: yAxisLabel, 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000000) {
-                      return (value / 1000000).toFixed(1) + 'M';
-                    }
-                    if (value >= 1000) {
-                      return (value / 1000).toFixed(0) + 'K';
-                    }
-                    return value.toFixed(0);
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={config.tooltip?.contentStyle || {
-                    backgroundColor: 'rgba(17, 24, 39, 0.95)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    color: '#fff'
-                  }}
-                  formatter={(value: any, name: string) => {
-                    // Format based on field name
-                    if (name.toLowerCase().includes('revenue') || name.toLowerCase().includes('cost') || name.toLowerCase().includes('margin')) {
-                      return formatCurrency(value);
-                    }
-                    return formatNumber(value);
-                  }}
-                />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  // Use Quinsight PL Figma colors instead of backend colors
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  const dataKeyType = dataKey.type || 'bar'; // Default to bar if type not specified
-                  
-                  // Render based on dataKey type
-                  if (dataKeyType === 'bar') {
-                    return (
-                      <Bar
-                        key={dataKey.key}
-                        dataKey={dataKey.key}
-                        name={dataKey.name}
-                        fill={dataKey.fill || figmaColor}
-                        stroke={dataKey.stroke || figmaColor}
-                        strokeWidth={dataKey.strokeWidth || 1}
-                      />
-                    );
-                  } else if (dataKeyType === 'line') {
-                    return (
-                      <Line
-                        key={dataKey.key}
-                        type="monotone"
-                        dataKey={dataKey.key}
-                        name={dataKey.name}
-                        stroke={dataKey.stroke || figmaColor}
-                        strokeWidth={dataKey.strokeWidth || 2}
-                        dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
-                        activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
-                      />
-                    );
-                  } else if (dataKeyType === 'area') {
-                    // Generate gradient ID for area chart
-                    const gradientId = `areaGradient-${index}`;
-                    return (
-                      <Area
-                        key={dataKey.key}
-                        type="monotone"
-                        dataKey={dataKey.key}
-                        name={dataKey.name}
-                        fill={dataKey.fill || `url(#${gradientId})`}
-                        stroke={dataKey.stroke || figmaColor}
-                        strokeWidth={dataKey.strokeWidth || 2}
-                        fillOpacity={0.6}
-                      />
-                    );
-                  }
-                  return null;
-                })}
-                {renderReferenceLines()}
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-
-      // v2 format: Handle stacked_area_chart with multiple stacked areas
-      if (chartType === 'stacked_area_chart' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-
-        const CustomTooltip = ({ active, payload }: any) => {
-          if (active && payload && payload.length) {
-            const data = payload[0].payload;
-            return (
-              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name || xAxisKey || 'Data Point'}</p>
-                {payload.map((entry: any, index: number) => (
-                  <p key={index} className="text-cyan-400">
-                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
-                  </p>
-                ))}
-              </div>
-            );
-          }
-          return null;
+        const conversationData = {
+          type: chartType,
+          chartData: transformedChartData,
+          config: config
         };
 
+        console.log('[renderVisualization] Rendering ConversationVisualization with:', {
+          type: conversationData.type,
+          chartDataLength: conversationData.chartData?.length,
+          firstItem: conversationData.chartData?.[0],
+          originalFirstItem: chartInnerData.data?.[0],
+          configKeys: Object.keys(conversationData.config || {})
+        });
+
+        console.log('[renderVisualization] ABOUT TO RENDER ConversationVisualization - chartType:', chartType);
+
         return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Stacked Area Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={rechartsData}
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients(chartInnerData.dataKeys)}
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="#374151"
-                  opacity={0.3}
-                />
-                <XAxis
-                  dataKey={xAxisKey}
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  angle={config.xAxis?.angle || 0}
-                  textAnchor={config.xAxis?.angle ? "end" : "middle"}
-                  height={config.xAxis?.angle ? 80 : 40}
-                  interval={0}
-                >
-                  {xAxisLabel && <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />}
-                </XAxis>
-                <YAxis
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={createNumberAxisFormatter()}
-                  width={60}
-                >
-                  {yAxisLabel && <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />}
-                </YAxis>
-                <Tooltip content={<CustomTooltip />} />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Area
-                      key={dataKey.key}
-                      type="monotone"
-                      dataKey={dataKey.key}
-                      name={dataKey.name || dataKey.key}
-                      stackId="stack"
-                      stroke={dataKey.stroke || figmaColor}
-                      fill={dataKey.fill || figmaColor}
-                      fillOpacity={0.6}
-                      strokeWidth={dataKey.strokeWidth || 2}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="w-full" id="chart-container">
+            {chartData?.title && (
+              <h3 className="text-lg font-semibold text-slate-200 mb-4">
+                {chartData.title}
+              </h3>
+            )}
+            <ConversationVisualization
+              query={query}
+              data={conversationData}
+            />
           </div>
         );
       }
 
-      // v2 format: Handle step_line chart for discrete step changes
-      if (chartType === 'step_line' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-
-        const CustomTooltip = ({ active, payload }: any) => {
-          if (active && payload && payload.length) {
-            const data = payload[0].payload;
-            return (
-              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name || xAxisKey || 'Data Point'}</p>
-                {payload.map((entry: any, index: number) => (
-                  <p key={index} className="text-cyan-400">
-                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
-                  </p>
-                ))}
-              </div>
-            );
-          }
-          return null;
-        };
-
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Step Line Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart
-                data={rechartsData}
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="#374151"
-                  opacity={0.3}
-                />
-                <XAxis
-                  dataKey={xAxisKey}
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  angle={config.xAxis?.angle || 0}
-                  textAnchor={config.xAxis?.angle ? "end" : "middle"}
-                  height={config.xAxis?.angle ? 80 : 40}
-                  interval={0}
-                >
-                  {xAxisLabel && <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />}
-                </XAxis>
-                <YAxis
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={createNumberAxisFormatter()}
-                  width={60}
-                >
-                  {yAxisLabel && <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />}
-                </YAxis>
-                <Tooltip content={<CustomTooltip />} />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Line
-                      key={dataKey.key}
-                      type="stepAfter"
-                      dataKey={dataKey.key}
-                      name={dataKey.name || dataKey.key}
-                      stroke={dataKey.stroke || figmaColor}
-                      strokeWidth={dataKey.strokeWidth || 2}
-                      dot={{ r: 4, fill: dataKey.stroke || figmaColor, strokeWidth: 2, stroke: '#fff' }}
-                      activeDot={{ r: 6, stroke: dataKey.stroke || figmaColor, strokeWidth: 2 }}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-
-      // v2 format: Handle step_area chart for discrete step changes with fill
-      if (chartType === 'step_area' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length > 0) {
-        const rechartsData = chartInnerData.data;
-        const xAxisKey = chartInnerData.xAxisKey || 'name';
-        const xAxisLabel = chartInnerData.xAxisLabel || getXAxisLabel();
-        const yAxisLabel = chartInnerData.yAxisLabel || getYAxisLabel();
-
-        const CustomTooltip = ({ active, payload }: any) => {
-          if (active && payload && payload.length) {
-            const data = payload[0].payload;
-            return (
-              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name || xAxisKey || 'Data Point'}</p>
-                {payload.map((entry: any, index: number) => (
-                  <p key={index} className="text-cyan-400">
-                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
-                  </p>
-                ))}
-              </div>
-            );
-          }
-          return null;
-        };
-
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Step Area Chart'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={rechartsData}
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients(chartInnerData.dataKeys)}
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="#374151"
-                  opacity={0.3}
-                />
-                <XAxis
-                  dataKey={xAxisKey}
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  angle={config.xAxis?.angle || 0}
-                  textAnchor={config.xAxis?.angle ? "end" : "middle"}
-                  height={config.xAxis?.angle ? 80 : 40}
-                  interval={0}
-                >
-                  {xAxisLabel && <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />}
-                </XAxis>
-                <YAxis
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={createNumberAxisFormatter()}
-                  width={60}
-                >
-                  {yAxisLabel && <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />}
-                </YAxis>
-                <Tooltip content={<CustomTooltip />} />
-                {chartInnerData.dataKeys.map((dataKey, index) => {
-                  const figmaColor = getColorForDataKey(dataKey, index);
-                  return (
-                    <Area
-                      key={dataKey.key}
-                      type="stepAfter"
-                      dataKey={dataKey.key}
-                      name={dataKey.name || dataKey.key}
-                      stroke={dataKey.stroke || figmaColor}
-                      fill={dataKey.fill || `url(#gradient-${index})`}
-                      strokeWidth={dataKey.strokeWidth || 2}
-                      fillOpacity={0.8}
-                    />
-                  );
-                })}
-                {renderReferenceLines()}
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-
-      // v2 format: Handle scatter chart for correlation analysis
-      if (chartType === 'scatter' && chartInnerData.data && chartInnerData.dataKeys && chartInnerData.dataKeys.length >= 2) {
-        const rechartsData = chartInnerData.data;
-        const xKey = chartInnerData.dataKeys[0]?.key || 'x';
-        const yKey = chartInnerData.dataKeys[1]?.key || 'y';
-        const xAxisLabel = chartInnerData.xAxisLabel || chartInnerData.dataKeys[0]?.name || xKey;
-        const yAxisLabel = chartInnerData.yAxisLabel || chartInnerData.dataKeys[1]?.name || yKey;
-
-        const CustomTooltip = ({ active, payload }: any) => {
-          if (active && payload && payload.length) {
-            const data = payload[0].payload;
-            return (
-              <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-                <p className="text-slate-200 font-medium">{data.name || 'Data Point'}</p>
-                {payload.map((entry: any, index: number) => (
-                  <p key={index} className="text-cyan-400">
-                    {entry.name || entry.dataKey}: {formatNumber(entry.value)}
-                  </p>
-                ))}
-              </div>
-            );
-          }
-          return null;
-        };
-
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Scatter Plot'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart
-                margin={config.margin || { top: 20, right: 30, left: 20, bottom: 40 }}
-              >
-                {renderGradients()}
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="#374151"
-                  opacity={0.3}
-                />
-                <XAxis
-                  type="number"
-                  dataKey={xKey}
-                  name={xAxisLabel}
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={createNumberAxisFormatter()}
-                >
-                  <Label value={xAxisLabel} position="insideBottom" offset={-10} style={{ fill: '#9CA3AF', fontSize: 12 }} />
-                </XAxis>
-                <YAxis
-                  type="number"
-                  dataKey={yKey}
-                  name={yAxisLabel}
-                  stroke="#9CA3AF"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={createNumberAxisFormatter()}
-                  width={60}
-                >
-                  <Label value={yAxisLabel} angle={-90} position="insideLeft" style={{ fill: '#9CA3AF', fontSize: 12, textAnchor: 'middle' }} />
-                </YAxis>
-                <Tooltip
-                  cursor={{ strokeDasharray: '3 3' }}
-                  content={<CustomTooltip />}
-                />
-                <Scatter
-                  name="Data"
-                  data={rechartsData}
-                  fill={getColorForDataKey({ key: 'scatter', name: 'Data' }, 0)}
-                />
-                {renderReferenceLines()}
-              </ScatterChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
-
-      // v1 format: Handle line_chart type (legacy)
-      if (chartType === 'line_chart' && chartInnerData.datasets && chartInnerData.datasets.length > 0) {
-        const dataset = chartInnerData.datasets[0];
-
-        // Transform API chart data to Recharts format
-        // Format date labels (e.g., "2025-06-02 00:00:00" -> "Jun 02")
-        const formatDateLabel = (dateString: string) => {
-          try {
-            const date = new Date(dateString);
-            const month = date.toLocaleDateString('en-US', { month: 'short' });
-            const day = date.getDate();
-            return `${month} ${day}`;
-          } catch {
-            return dateString;
-          }
-        };
-
-        const rechartsData = (chartInnerData.labels || []).map((label, index) => ({
-          label: formatDateLabel(label),
-          [dataset.label]: dataset.data[index],
-        }));
-
-        return (
-          <div className="w-full h-96 pb-6" id="chart-container">
-            <h3 className="text-lg font-semibold text-slate-200 mb-4">
-              {chartData?.title || 'Trend Over Time'}
-            </h3>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={rechartsData} margin={{ top: 20, right: 30, left: 40, bottom: 60 }}>
-                {CHART_GRADIENT_DEFINITIONS}
-                <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
-                <XAxis 
-                  dataKey="label"
-                  stroke="#9CA3AF" 
-                  fontSize={11}
-                  angle={-45}
-                  textAnchor="end"
-                  height={80}
-                  interval={0}
-                  label={{ 
-                    value: getXAxisLabel(), 
-                    position: 'insideBottom', 
-                    offset: -5,
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <YAxis 
-                  stroke="#9CA3AF" 
-                  fontSize={11}
-                  tickFormatter={(value) => {
-                    if (value == null) return '';
-                    if (value >= 1000) {
-                      return '$' + (value / 1000).toFixed(0) + 'K';
-                    }
-                    return '$' + value.toFixed(0);
-                  }}
-                  label={{ 
-                    value: getYAxisLabel(), 
-                    angle: -90, 
-                    position: 'insideLeft',
-                    style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                  }}
-                />
-                <Tooltip 
-                  contentStyle={{
-                    backgroundColor: '#1F2937',
-                    border: '1px solid #4B5563',
-                    borderRadius: '8px',
-                    color: '#F3F4F6'
-                  }}
-                  formatter={(value: any) => formatCurrency(value)}
-                />
-                <Area
-                  type="monotone"
-                  dataKey={dataset.label}
-                  stroke={dataset.borderColor || '#3B82F6'}
-                  fill={dataset.backgroundColor || dataset.fill ? 'url(#areaBlue)' : 'transparent'}
-                  fillOpacity={dataset.fill !== false ? 0.3 : 0}
-                  strokeWidth={dataset.pointBorderWidth || 2}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        );
-      }
+      // No data available in chart_data
+      return <div className="text-slate-400 text-center py-8">No chart data available</div>;
     }
 
-    // Fallback to default chart rendering
+    // Default bar chart for other data types (fallback when no chart_data from API)
+    // Use ConversationVisualization for fallback too
     const tableData = data.tableData;
-    
-    if (!tableData || tableData.length === 0) {
-      return <div className="text-slate-400 text-center py-8">No visualization data available</div>;
-    }
 
-    // Demographics visualization - Donut chart showing media margin by segment
-    if (data.type === 'demographics') {
-      const donutData = tableData.map((item: any, index: number) => ({
-        name: item.demographic,
-        value: item.mediaMargin,
-        volume: item.volume,
-        avgCredit: item.avgCredit,
-        avgIncome: item.avgIncome,
-        avgDebt: item.avgDebt,
-        fill: DONUT_GRADIENTS[index % DONUT_GRADIENTS.length]
-      }));
-
-      const CustomTooltip = ({ active, payload }: any) => {
-        if (active && payload && payload.length) {
-          const data = payload[0].payload;
-          return (
-            <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
-              <p className="text-slate-200">{data.name}</p>
-              <p className="text-cyan-400">Media Margin: {formatPercentage(data.value)}</p>
-              <p className="text-slate-300">Volume: {formatNumber(data.volume)}</p>
-              <p className="text-slate-300">Avg Credit: {data.avgCredit}</p>
-              <p className="text-slate-300">Avg Income: {formatCurrency(data.avgIncome)}</p>
-              <p className="text-slate-300">Avg Debt: {formatCurrency(data.avgDebt)}</p>
-            </div>
-          );
-        }
-        return null;
-      };
-
-      const CustomLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, name }: any) => {
-        if (percent < 0.05) return null; // Hide labels for very small segments
-        
-        const RADIAN = Math.PI / 180;
-        const radius = innerRadius + (outerRadius - innerRadius) * 1.2;
-        const x = cx + radius * Math.cos(-midAngle * RADIAN);
-        const y = cy + radius * Math.sin(-midAngle * RADIAN);
-        
-        return (
-          <text 
-            x={x} 
-            y={y} 
-            fill="#E2E8F0" 
-            textAnchor={x > cx ? 'start' : 'end'} 
-            dominantBaseline="central"
-            fontSize={11}
-            className="font-medium"
-          >
-            {name.length > 20 ? name.substring(0, 17) + '...' : name}
-          </text>
-        );
-      };
-
-      return (
-        <div className="w-full h-96 pb-6" id="chart-container">
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              {CHART_GRADIENT_DEFINITIONS}
-              <Pie
-                data={donutData}
-                cx="50%"
-                cy="50%"
-                labelLine={false}
-                label={CustomLabel}
-                outerRadius={120}
-                innerRadius={40}
-                fill="#8884d8"
-                dataKey="value"
-                stroke="none"
-              >
-                {donutData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.fill} />
-                ))}
-              </Pie>
-              <Tooltip content={<CustomTooltip />} />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      );
-    }
-
-    // Default bar chart for other data types
     // Safety check: ensure tableData exists and has at least one element
     if (!tableData || !Array.isArray(tableData) || tableData.length === 0 || !tableData[0]) {
       return <div className="text-slate-400 text-center py-8">No data available to visualize</div>;
     }
 
-    const firstDataKey = Object.keys(tableData[0]).find(key => 
+    // Transform tableData to ConversationVisualization format
+    const firstDataKey = Object.keys(tableData[0]).find(key =>
       typeof tableData[0][key] === 'number' && key !== 'volume'
     );
-    
+
     if (!firstDataKey) {
       return <div className="text-slate-400 text-center py-8">No numeric data to visualize</div>;
     }
 
-    // const maxValue = Math.max(...tableData.map((item: any) => item[firstDataKey] || 0));
-    const tickFormatter = isCurrencyField(firstDataKey) ? createCurrencyAxisFormatter() : createNumberAxisFormatter();
+    // Prepare data for ConversationVisualization
+    const labelKey = Object.keys(tableData[0]).find(k => typeof tableData[0][k] === 'string') || Object.keys(tableData[0])[0];
+    const fallbackChartData = tableData.slice(0, 20).map((item: any) => ({
+      name: item[labelKey] || 'Unknown',
+      value: item[firstDataKey] || 0
+    }));
+
+    const fallbackData = {
+      type: 'bar',
+      chartData: fallbackChartData,
+      config: {}
+    };
 
     return (
-      <div className="w-full h-96 pb-6" id="chart-container">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={tableData} margin={{ top: 20, right: 30, left: 40, bottom: 60 }}>
-            {CHART_GRADIENT_DEFINITIONS}
-            <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
-            <XAxis 
-              dataKey={Object.keys(tableData[0])[0]}
-              stroke="#9CA3AF" 
-              fontSize={11}
-              angle={-45}
-              textAnchor="end"
-              height={80}
-              interval={0}
-              axisLine={{ stroke: '#9CA3AF' }}
-              tick={{ fill: '#9CA3AF', fontSize: 11 }}
-              tickLine={{ stroke: '#9CA3AF' }}
-              label={{ 
-                value: getXAxisLabel() || Object.keys(tableData[0])[0], 
-                position: 'insideBottom', 
-                offset: -5,
-                style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-              }}
-            />
-            <YAxis 
-              stroke="#9CA3AF" 
-              fontSize={11}
-              tickFormatter={tickFormatter}
-              axisLine={{ stroke: '#9CA3AF' }}
-              tick={{ fill: '#9CA3AF', fontSize: 11 }}
-              tickLine={{ stroke: '#9CA3AF' }}
-              label={{ 
-                value: getYAxisLabel() || firstDataKey, 
-                angle: -90, 
-                position: 'insideLeft',
-                style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-              }}
-            />
-            <Tooltip 
-              contentStyle={{
-                backgroundColor: '#1F2937',
-                border: '1px solid #4B5563',
-                borderRadius: '8px',
-                color: '#F3F4F6'
-              }}
-              formatter={(value: any, name: string) => [
-                isCurrencyField(name) ? formatCurrency(value) : formatNumber(value),
-                name
-              ]}
-            />
-            <Bar 
-              dataKey={firstDataKey} 
-              fill={VERTICAL_BAR_GRADIENTS[0]}
-              radius={[4, 4, 0, 0]}
-            />
-          </BarChart>
-        </ResponsiveContainer>
+      <div className="w-full" id="chart-container">
+        <ConversationVisualization
+          query={query}
+          data={fallbackData}
+        />
       </div>
     );
   };

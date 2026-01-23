@@ -236,7 +236,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
   const renderVisualization = () => {
     console.log('renderVisualization called - type:', type);
     // Handle line_chart and timeseries - render as area chart
-    if (type === 'line_chart' || type === 'timeseries' || type === 'revenue_timeseries' || type === 'area_chart') {
+    if (type === 'line_chart' || type === 'line' || type === 'timeseries' || type === 'revenue_timeseries' || type === 'area_chart' || type === 'area') {
       // Get the first data key (excluding 'name' and 'label')
       const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
       const firstDataKey = dataKeys[0] || 'value';
@@ -557,7 +557,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       );
     }
     
-    if (type === 'client_bar' || type === 'default_bar' || type === 'bar') {
+    if (type === 'client_bar' || type === 'default_bar' || type === 'bar' || type === 'bar_chart') {
       // Determine if we should use currency or number formatter based on data
       const firstDataPoint = chartData.length > 0 ? chartData[0] : null;
       const valueKey = firstDataPoint && 'value' in firstDataPoint ? 'value' : Object.keys(firstDataPoint || {}).find(key => key !== 'name' && key !== 'label') || 'value';
