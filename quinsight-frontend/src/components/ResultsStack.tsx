@@ -456,10 +456,23 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
 
   // Merge insights from both visualization.insights AND root-level apiData.insights
   // Backend sends insights at root level (apiData.insights), not nested in visualization
+  // Use same defensive parsing as conversation mode (App.tsx lines 1086-1097)
+  const rawInsights = apiData.insights;
+  const rawVizInsights = visualization?.insights;
+
+  // Type guard: check if object and not array (matches conversation mode)
+  const insightsData = (typeof rawInsights === 'object' && !Array.isArray(rawInsights))
+    ? rawInsights as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] }
+    : {} as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] };
+
+  const vizInsights = (typeof rawVizInsights === 'object' && !Array.isArray(rawVizInsights))
+    ? rawVizInsights as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] }
+    : {} as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] };
+
   const mergedInsights = {
-    key_findings: apiData.insights?.key_findings || visualization?.insights?.key_findings || [],
-    strategic_analysis: apiData.insights?.strategic_analysis || visualization?.insights?.strategic_analysis || [],
-    recommendations: apiData.insights?.recommendations || visualization?.insights?.recommendations || []
+    key_findings: insightsData.key_findings || vizInsights.key_findings || [],
+    strategic_analysis: insightsData.strategic_analysis || vizInsights.strategic_analysis || [],
+    recommendations: insightsData.recommendations || vizInsights.recommendations || []
   };
 
   // Check if this is a message-only response (conversational response with no structured data)
@@ -1320,7 +1333,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                             <div className="pt-2 space-y-1">
                               <div className="text-xs text-slate-500 uppercase tracking-wide mb-1">Actions:</div>
                               <ul className="list-disc list-inside space-y-1 text-sm text-slate-300">
-                                {rec.actions.map((action, actionIdx) => (
+                                {rec.actions.map((action: string, actionIdx: number) => (
                                   <li key={actionIdx} className="leading-relaxed">{action}</li>
                                 ))}
                               </ul>
