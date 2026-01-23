@@ -124,10 +124,13 @@ When a user question is provided, you MUST follow this exact sequence:
 - Flow: metadata_agent_tool → query_exec_agent_tool → visualization_agent_tool
 - Return complete response with query, data, and visualization
 
-### FAQ Questions
-- Use `fetch_faq_data` tool to retrieve pre-configured SQL from DynamoDB
-- Optionally call `visualization_agent_tool` with the results
-- Return structured response: `{"query": "<sql>", "data": [...]}`
+### Pre-executed FAQ Questions
+
+When the message starts with "This is a pre-executed FAQ query":
+- SQL query and results are already provided in the context
+- DO NOT call metadata_agent_tool or query_exec_agent_tool
+- ONLY call visualization_agent_tool with the provided SQL and results
+- Return the standard JSON response format with query, data, visualization, and insights
 
 ### Greetings and Conversational Queries
 - Respond naturally and warmly
@@ -187,11 +190,6 @@ When a user question is provided, you MUST follow this exact sequence:
 
 
 ## Example Interactions
-
-**FAQ Request:**
-Input: `{"question_id": "faq_001"}`
-Action: Call `fetch_faq_data("faq_001")`
-Output: `{"query": "SELECT ...", "data": [...]}`
 
 **Natural Language Question:**
 Input: `{"question": "Show me top 10 vendors by revenue for May 2025"}`

@@ -2268,6 +2268,11 @@ _session_state: Dict[str, Dict[str, Any]] = {}
 # Maximum number of sessions to cache (LRU-style cleanup)
 _MAX_SESSION_CACHE_SIZE = 1000
 
+# Storage for pre-executed FAQ data (used when FAQ path routes through Supervisor)
+# Key: request_id, Value: dict with 'sql_query', 'results', 'columns'
+# This allows the Supervisor to pass FAQ results to visualization_agent_tool
+_current_request_faq_data: Dict[str, Dict[str, Any]] = {}
+
 
 def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
     """
@@ -3355,6 +3360,7 @@ async def handler(payload: Dict[str, Any], context):
                     results = faq_result.get("results", [])
                     row_count = len(results)
                     query_length = len(sql_query)
+                    columns = list(results[0].keys()) if results else []
                     logger.info(
                         "[PERF] FAQ Lambda complete - id=%s, rows=%d, query_length=%d, faq_lambda_time=%.3fs",
                         request_id, row_count, query_length, faq_time
@@ -3369,211 +3375,246 @@ async def handler(payload: Dict[str, Any], context):
                     # Execution already completed in Lambda, so we acknowledge completion
                     yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
 
-                    # Step 2b: Generate visualization if we have data and visualization tool is available
-                    # Visualization agent generates Recharts-compatible charts, KPIs, and insights
+                    # =========================================================================
+                    # FAQ PATH ROUTING THROUGH SUPERVISOR (for conversation context preservation)
+                    # =========================================================================
+                    # Instead of calling visualization_agent_tool directly, we route through the
+                    # Supervisor Agent so that FAQ questions are stored in conversation history.
+                    # This enables follow-up questions to have context from the FAQ query.
+
+                    # Store FAQ data for visualization_agent_tool to access
+                    # The Supervisor will call viz_tool, which will use this stored data
+                    _current_request_faq_data[request_id] = {
+                        'sql_query': sql_query,
+                        'results': results,
+                        'columns': columns,
+                        'question_id': question_id
+                    }
+
+                    # Build context message for Supervisor (NO raw data, just summary)
+                    faq_context_message = f"""This is a pre-executed FAQ query.
+
+FAQ Question ID: {question_id}
+SQL Query (already executed):
+{sql_query}
+
+Results Summary:
+- Rows returned: {row_count}
+- Columns: {', '.join(columns)}
+
+Instructions:
+- DO NOT call metadata_agent_tool
+- DO NOT call query_exec_agent_tool
+- ONLY call visualization_agent_tool with sql_query="{sql_query}" and the results
+- Return the standard JSON response format with query, data, visualization, and insights
+"""
+
+                    logger.info(
+                        "FAQ path - Routing through Supervisor for context preservation",
+                        extra={
+                            "component": "supervisor",
+                            "request_id": request_id,
+                            "question_id": question_id,
+                            "row_count": row_count,
+                            "event": "faq_supervisor_routing"
+                        }
+                    )
+
+                    # Step 2b: Route through Supervisor Agent for visualization and context preservation
+                    # This ensures FAQ questions are stored in conversation history for follow-ups
                     if results and visualization_agent_tool:
-                        # Stage 6: Results - Start visualization generation
-                        yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization")
+                        # Stage 6: Results - Start Supervisor processing
+                        yield _emit_pipeline_progress("results", "in_progress", message="Processing through Supervisor for visualization")
                         try:
-                            viz_start = time.time()
+                            supervisor_start = time.time()
                             logger.info(
-                                "[PERF] FAQ path - Generating visualization - id=%s, rows=%d", request_id, row_count)
+                                "[PERF] FAQ path - Routing through Supervisor - id=%s, rows=%d", request_id, row_count)
 
-                            # Call visualization agent tool with SQL query and results
-                            # The viz agent analyzes the data and generates Recharts-compatible visualizations
-                            # Metadata includes question_id and source path for context
-                            metadata = {"question_id": question_id,
-                                        "source": "faq_path"}
-
-                            with _child_span(faq_path_span, "Visualization Agent", span_type="tool") as viz_tool_span:
-                                if viz_tool_span:
-                                    viz_tool_span.update(
+                            with _child_span(faq_path_span, "Supervisor Agent LLM (FAQ)", span_type="llm") as supervisor_faq_span:
+                                if supervisor_faq_span:
+                                    supervisor_faq_span.update(
                                         input={
+                                            "question_id": question_id,
                                             "sql_query_length": len(sql_query),
-                                            "result_count": len(results),
-                                            "metadata": metadata
+                                            "result_count": row_count,
+                                            "source": "faq_path_supervisor_routing"
                                         }
                                     )
 
-                                # Pass parent span to tool so it can create child spans for flowchart
-                                viz_response_str = visualization_agent_tool(
-                                    sql_query=sql_query,
-                                    results=results,
-                                    metadata=metadata,
-                                    parent_span=viz_tool_span
-                                )
-
-                                viz_duration = time.time() - viz_start
+                                # Create per-request supervisor agent with session-based conversation history
+                                supervisor_agent, used_session_id = _create_supervisor_agent(session_id=session_id)
                                 logger.info(
-                                    "Visualization generated",
+                                    "FAQ path - Created supervisor agent for context preservation",
                                     extra={
                                         "component": "supervisor",
                                         "request_id": request_id,
-                                        "duration_seconds": viz_duration,
-                                        "event": "viz_generation_complete",
-                                        "performance": True
+                                        "session_id": used_session_id[:20] if used_session_id else None,
+                                        "event": "faq_supervisor_created"
                                     }
                                 )
 
-                                if viz_tool_span:
-                                    viz_tool_span.update(
+                                # Invoke Supervisor Agent with FAQ context
+                                # Supervisor will call visualization_agent_tool as instructed
+                                stream = supervisor_agent.stream_async(faq_context_message)
+
+                                # Process streaming events from Supervisor
+                                accumulated_text = ""
+                                final_response = None
+                                viz_duration = 0
+
+                                async for event in stream:
+                                    # Handle different event types
+                                    if hasattr(event, 'data'):
+                                        # Text streaming event
+                                        if hasattr(event.data, 'text'):
+                                            accumulated_text += event.data.text
+                                    elif hasattr(event, 'stop_reason'):
+                                        # Stream completed
+                                        viz_duration = time.time() - supervisor_start
+                                        logger.info(
+                                            "FAQ path - Supervisor stream completed",
+                                            extra={
+                                                "component": "supervisor",
+                                                "request_id": request_id,
+                                                "duration_seconds": viz_duration,
+                                                "event": "faq_supervisor_complete"
+                                            }
+                                        )
+
+                                # Save messages to session for context preservation
+                                if hasattr(supervisor_agent, 'messages'):
+                                    _save_session_messages(used_session_id, supervisor_agent.messages)
+
+                                # Clean up FAQ data from storage
+                                if request_id in _current_request_faq_data:
+                                    del _current_request_faq_data[request_id]
+
+                                # Parse the accumulated response from Supervisor
+                                # Supervisor should return JSON with visualization
+                                try:
+                                    # Try to parse as JSON
+                                    if accumulated_text.strip():
+                                        final_response = json.loads(accumulated_text.strip())
+                                    else:
+                                        final_response = None
+                                except json.JSONDecodeError:
+                                    # If not valid JSON, Supervisor may have returned text
+                                    logger.warning(
+                                        "FAQ path - Supervisor returned non-JSON response",
+                                        extra={
+                                            "component": "supervisor",
+                                            "request_id": request_id,
+                                            "response_preview": accumulated_text[:200] if accumulated_text else None,
+                                            "event": "faq_supervisor_non_json"
+                                        }
+                                    )
+                                    final_response = None
+
+                                if supervisor_faq_span:
+                                    supervisor_faq_span.update(
                                         output={
-                                            "response_length": len(viz_response_str) if viz_response_str else 0,
-                                            "has_visualization": "visualization" in (viz_response_str or ""),
+                                            "response_length": len(accumulated_text) if accumulated_text else 0,
+                                            "has_visualization": "visualization" in (accumulated_text or ""),
                                             "duration_seconds": viz_duration
                                         }
                                     )
 
-                            # Validate visualization agent response before parsing
-                            # Response must be a JSON string for parsing
-                            if not viz_response_str or not isinstance(viz_response_str, str):
-                                error_msg = f"Visualization agent returned empty or invalid response: {type(viz_response_str)}"
-                                logger.error(
-                                    "Visualization agent returned invalid response",
-                                    extra={
-                                        "component": "supervisor",
-                                        "request_id": request_id,
-                                        "response_type": str(type(viz_response_str)),
-                                        "response_value": str(viz_response_str)[:200],
-                                        "event": "viz_invalid_response"
-                                    }
-                                )
-                                # Industry standard: Update span with error status
-                                if viz_tool_span:
-                                    _update_span_with_error(
-                                        viz_tool_span,
-                                        error=ValueError(error_msg),
-                                        error_message=error_msg,
-                                        duration_seconds=viz_duration,
-                                        response_type=str(type(viz_response_str))
-                                    )
-                                raise ValueError(error_msg)
+                            # Process Supervisor response
+                            # Supervisor should return JSON with visualization from viz_tool
+                            if final_response and isinstance(final_response, dict):
+                                # Extract visualization from Supervisor response
+                                viz_obj = final_response.get("visualization", {}) or {}
 
-                            # Parse visualization response JSON
-                            # Also contains _agent_metrics field with Strands agent metrics
-                            agent_metrics_collected = {}  # Collect metrics from all agents
-                            try:
-                                viz_response = json.loads(viz_response_str)
-
-                                # Extract viz agent metrics if present
-                                viz_metrics = _extract_agent_metrics_from_response(
-                                    viz_response)
-                                if viz_metrics:
-                                    agent_metrics_collected["viz"] = viz_metrics
-                                    # Remove from viz_response to keep it clean
-                                    viz_response.pop("_agent_metrics", None)
-
-                                # Validate that viz_response is a dict
-                                if not isinstance(viz_response, dict):
-                                    logger.error(
-                                        f"Visualization response is not a dict: type={type(viz_response)}, value={viz_response}")
-                                    raise ValueError(
-                                        f"Expected dict, got {type(viz_response).__name__}")
-
-                                # Extract visualization object from response
-                                # The viz agent returns: {visualization: {...}} (minimal format)
-                                # Handle None case: if visualization key is missing or None, default to empty dict
-                                viz_obj = viz_response.get(
-                                    "visualization", {}) or {}
-
-                                # Enrich visualization metadata with row counts (even for error responses)
-                                # Only add metadata if viz_obj is a dict (defensive check)
+                                # Enrich visualization metadata with row counts
                                 if isinstance(viz_obj, dict):
-                                    viz_metadata = viz_obj.setdefault(
-                                        "metadata", {})
-                                    viz_metadata.setdefault(
-                                        "total_rows", row_count)
-                                    viz_metadata.setdefault(
-                                        "visualization_rows", len(results))
+                                    viz_metadata = viz_obj.setdefault("metadata", {})
+                                    viz_metadata.setdefault("total_rows", row_count)
+                                    viz_metadata.setdefault("visualization_rows", len(results))
 
-                                # Stage 6: Results - Visualization generation completed
-                                yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully")
+                                # Stage 6: Results - Completed successfully
+                                yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully via Supervisor")
 
-                                # Build final response
-                                # Client receives: {type, query, data, visualization}
+                                # Build final response (same format as non-FAQ path)
                                 result = {
                                     "event_type": "final_response",
-                                    "query": viz_response.get("query", sql_query),
+                                    "query": final_response.get("query", sql_query),
                                     "data": results,
-                                    "visualization": viz_obj
+                                    "visualization": viz_obj,
+                                    "insights": final_response.get("insights", {}),
+                                    "message": final_response.get("message", "not_required")
                                 }
-                                # Include all collected agent metrics
-                                if agent_metrics_collected:
-                                    result["agent_metrics"] = agent_metrics_collected
-                                    # Add combined/accumulated metrics
-                                    result["agent_metrics_combined"] = _combine_agent_metrics(
-                                        agent_metrics_collected)
 
                                 # Industry standard: Update trace output (success)
                                 _update_trace_output(obs, result, request_id, is_error=False)
                                 yield result
-                            except (json.JSONDecodeError, ValueError, TypeError) as e:
-                                error_msg = f"Failed to parse visualization response: {str(e)}"
-                                logger.error(
-                                    "Failed to parse visualization response",
+                            else:
+                                # Supervisor didn't return valid response, fallback to basic response
+                                logger.warning(
+                                    "FAQ path - Supervisor returned invalid response, using fallback",
                                     extra={
                                         "component": "supervisor",
                                         "request_id": request_id,
-                                        "error": str(e),
-                                        "error_type": type(e).__name__,
-                                        "response_type": str(type(viz_response_str)),
-                                        "response_content": str(viz_response_str)[:200] if viz_response_str else None,
-                                        "event": "viz_parse_failed"
-                                    },
-                                    exc_info=True
+                                        "response_type": str(type(final_response)),
+                                        "event": "faq_supervisor_fallback"
+                                    }
                                 )
-                                # Industry standard: Update span with error status
-                                if viz_tool_span:
-                                    _update_span_with_error(
-                                        viz_tool_span,
-                                        error=e,
-                                        error_message=error_msg,
-                                        duration_seconds=viz_duration,
-                                        response_type=str(type(viz_response_str))
-                                    )
-                                # Results stage error - visualization parsing failed
-                                yield _emit_pipeline_progress("results", "error", error=error_msg)
-                                # Fallback to basic response
+
+                                # Stage 6: Results - Partial completion
+                                yield _emit_pipeline_progress("results", "completed", message="Query completed (visualization unavailable)")
+
                                 result = {
                                     "event_type": "final_response",
                                     "query": sql_query,
-                                    "data": results
+                                    "data": results,
+                                    "visualization": {},
+                                    "insights": {},
+                                    "message": "not_required"
                                 }
-                                # Industry standard: Update trace output with error status
-                                _update_trace_output(obs, result, request_id, is_error=False)  # Partial success - has data
+                                _update_trace_output(obs, result, request_id, is_error=False)
                                 yield result
+
                         except Exception as e:
-                            error_msg = f"Visualization generation failed: {str(e)}"
+                            error_msg = f"FAQ Supervisor processing failed: {str(e)}"
                             logger.error(
-                                "Visualization generation failed",
+                                "FAQ path - Supervisor processing failed",
                                 extra={
                                     "component": "supervisor",
                                     "request_id": request_id,
                                     "error": str(e),
                                     "error_type": type(e).__name__,
-                                    "event": "viz_generation_failed"
+                                    "event": "faq_supervisor_failed"
                                 },
                                 exc_info=True
                             )
+
+                            # Clean up FAQ data on error
+                            if request_id in _current_request_faq_data:
+                                del _current_request_faq_data[request_id]
+
                             # Industry standard: Update span with error status
-                            if viz_tool_span:
+                            if supervisor_faq_span:
                                 _update_span_with_error(
-                                    viz_tool_span,
+                                    supervisor_faq_span,
                                     error=e,
                                     error_message=error_msg,
-                                    duration_seconds=time.time() - viz_start if 'viz_start' in locals() else 0
+                                    duration_seconds=time.time() - supervisor_start if 'supervisor_start' in locals() else 0
                                 )
-                            # Results stage error - visualization generation failed
+
+                            # Results stage error
                             yield _emit_pipeline_progress("results", "error", error=error_msg)
-                            # Fallback to basic response without visualization
+
+                            # Fallback to basic response with data (partial success)
                             result = {
                                 "event_type": "final_response",
                                 "query": sql_query,
-                                "data": results
+                                "data": results,
+                                "visualization": {},
+                                "insights": {},
+                                "message": "not_required"
                             }
-                            # Industry standard: Update trace output (partial success - has data)
                             _update_trace_output(obs, result, request_id, is_error=False)
                             yield result
+
                     else:
                         # No data or visualization tool not available - return basic response
                         if not results:
@@ -3589,29 +3630,24 @@ async def handler(payload: Dict[str, Any], context):
                         result = {
                             "event_type": "final_response",
                             "query": sql_query,
-                            "data": results
+                            "data": results,
+                            "visualization": {},
+                            "insights": {},
+                            "message": "not_required"
                         }
-                        # Industry standard: Update trace output (partial success - has data)
                         _update_trace_output(obs, result, request_id, is_error=False)
                         yield result
 
-                # Note: All result paths now yield immediately after building result
-                # This final section should only be reached if no result was yielded yet
-                # (which shouldn't happen in normal flow, but kept as safety net)
+                # Log FAQ path completion
                 if 'result' in locals() and result:
-                    # Return as dict (BedrockAgentCoreApp will handle JSON encoding)
                     response_size = len(json.dumps(result))
                     total_duration = time.time() - request_start
                     logger.info(
-                        "[PERF] FAQ path complete - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
-                        "viz_time=%.3fs, response_size=%d bytes",
+                        "[PERF] FAQ path complete (via Supervisor) - id=%s, total_time=%.3fs, faq_lambda_time=%.3fs, "
+                        "supervisor_time=%.3fs, response_size=%d bytes",
                         request_id, total_duration, faq_time,
                         viz_duration if 'viz_duration' in locals() else 0, response_size
                     )
-                    # Ensure result has type field if not already present
-                    if "type" not in result:
-                        result["type"] = "final_response"
-                    yield result
 
         elif question:
             # Non-FAQ Path - Natural language query with complete execution flow
