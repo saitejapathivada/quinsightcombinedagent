@@ -1137,9 +1137,9 @@ export default function App() {
       const finalEvent = event as FinalResponseStreamEvent;
       const responseData = finalEvent.data;
 
-      // Helper to check if a value indicates "not called" or empty
+      // Helper to check if a value indicates "not called", "not required", or empty
       const isNotCalledOrEmpty = (value: any): boolean => {
-        if (value === 'not_called' || value === null || value === undefined) return true;
+        if (value === 'not_called' || value === 'not_required' || value === null || value === undefined) return true;
         if (Array.isArray(value) && value.length === 0) return true;
         if (typeof value === 'object' && Object.keys(value).length === 0) return true;
         return false;
@@ -1162,7 +1162,10 @@ export default function App() {
 
       if (isConversationalResponse) {
         // Build message from explicit message field OR from non-standard fields OR from accumulated stream text
-        let messageText = responseData.message || '';
+        // Filter out 'not_required' as it indicates no message needed
+        let messageText = (responseData.message && responseData.message !== 'not_required')
+          ? responseData.message
+          : '';
 
         // If no explicit message, build from other fields in the response
         if (!messageText) {
@@ -1342,7 +1345,10 @@ export default function App() {
       
       // Add user message
       addConversationMessage('user', queryText);
-      
+
+      // Clear input field after submission
+      setQuery("");
+
       // Ensure we have a session ID
       let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
       if (!currentSessionId) {
@@ -2037,6 +2043,7 @@ export default function App() {
           infrastructureSpend={infrastructureSpend}
           steps={steps}
           thinkingText={currentThinking}
+          showPipelineProgress={showPipelineProgress}
           onQueryChange={setQuery}
           onQuerySubmit={handleQuerySubmit}
           onRetry={handleRetry}
