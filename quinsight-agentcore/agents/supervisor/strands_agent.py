@@ -3474,6 +3474,22 @@ Instructions:
                                             accumulated_text += delta_text
                                             text_received_from_deltas = True
 
+                                            # Yield streaming event to client (same as non-FAQ path)
+                                            yield {
+                                                "event_type": "supervisor_text_delta",
+                                                "source": "supervisor_agent",
+                                                "timestamp": int(time.time() * 1000),
+                                                "data": {
+                                                    "delta": delta_text,
+                                                    "content_block_index": 0,
+                                                    "accumulated_length": len(accumulated_text)
+                                                },
+                                                "metadata": {
+                                                    "request_id": request_id,
+                                                    "session_id": session_id or request_id
+                                                }
+                                            }
+
                                     # Handle AgentResult - extract final_message (authoritative source, same as non-FAQ path)
                                     elif hasattr(event, 'stop_reason') and hasattr(event, 'message') and hasattr(event, 'metrics'):
                                         supervisor_duration = time.time() - supervisor_start
