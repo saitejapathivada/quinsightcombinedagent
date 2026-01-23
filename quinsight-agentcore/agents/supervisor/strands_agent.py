@@ -3463,11 +3463,11 @@ Instructions:
                                 viz_duration = 0
 
                                 async for event in stream:
-                                    # Handle different event types
-                                    if hasattr(event, 'data'):
-                                        # Text streaming event
-                                        if hasattr(event.data, 'text'):
-                                            accumulated_text += event.data.text
+                                    # Handle TextStreamEvent - extract text from delta (same as non-FAQ path)
+                                    if isinstance(event, TextStreamEvent):
+                                        delta_text = event.delta.get("text", "") if isinstance(event.delta, dict) else ""
+                                        if delta_text:
+                                            accumulated_text += delta_text
                                     elif hasattr(event, 'stop_reason'):
                                         # Stream completed
                                         viz_duration = time.time() - supervisor_start
@@ -3477,6 +3477,7 @@ Instructions:
                                                 "component": "supervisor",
                                                 "request_id": request_id,
                                                 "duration_seconds": viz_duration,
+                                                "accumulated_text_length": len(accumulated_text),
                                                 "event": "faq_supervisor_complete"
                                             }
                                         )
