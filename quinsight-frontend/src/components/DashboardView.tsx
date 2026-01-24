@@ -9,7 +9,7 @@ import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { CheckCircle, Loader2, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { CheckCircle, Loader2, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen } from "lucide-react";
 import { 
   type QueryResponse,
   type SessionMetrics,
@@ -199,7 +199,7 @@ export function DashboardView({
             onClick={toggleLeftSidebar}
             className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
           >
-            <ChevronRight className="w-4 h-4" />
+            <PanelLeft className="w-4 h-4" />
           </Button>
         </div>
       )}
@@ -218,7 +218,7 @@ export function DashboardView({
                       onClick={toggleLeftSidebar}
                       className="p-2"
                     >
-                      <PanelLeftClose className="w-4 h-4" />
+                      <PanelLeftOpen className="w-4 h-4" />
                     </Button>
                   )}
                 </div>
@@ -230,7 +230,7 @@ export function DashboardView({
                       onClick={toggleRightSidebar}
                       className="p-2"
                     >
-                      <PanelRightClose className="w-4 h-4" />
+                      <PanelRightOpen className="w-4 h-4" />
                     </Button>
                   )}
                 </div>
@@ -402,7 +402,7 @@ export function DashboardView({
             onClick={toggleRightSidebar}
             className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <PanelRight className="w-4 h-4" />
           </Button>
         </div>
       )}
