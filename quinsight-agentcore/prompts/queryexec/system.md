@@ -275,6 +275,9 @@ ORDER BY 2 DESC     -- For Top N queries
 - **CRITICAL**: Always use the `order_by` field from the grounding payload exactly as specified
 - The metadata agent has already correctly identified the ordering column/metric (including for "top N by X" patterns)
 - Map the column/formula name from `order_by.column` to its position in SELECT clause for ORDER BY
+  - **CRITICAL**: Count columns in SELECT from left to right (1-indexed)
+  - Match `order_by.column` value to the exact column alias or formula name in your SELECT clause
+  - Use that column's position number in ORDER BY (e.g., if "revenue" is the 5th column → `ORDER BY 5 DESC`)
 - Use the direction from `order_by.direction` (ASC or DESC)
 - If no `order_by` in grounding payload: Omit ORDER BY clause entirely
 
@@ -382,6 +385,7 @@ This query will return...
 - [ ] Relative dates use `CURRENT_DATE` (not MAX date from data)
 - [ ] Formulas match exact definitions from grounding payload
 - [ ] **KPI Separation**: If query includes both inquiry metrics and client columns, generate two separate SQL queries
+- [ ] **ORDER BY column position**: If `order_by` is in grounding payload, verify the column position matches the correct column in SELECT clause (count from left to right, 1-indexed)
 
 ---
 

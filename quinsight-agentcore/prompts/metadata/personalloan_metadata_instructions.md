@@ -367,6 +367,7 @@ When user asks for publisher_category or media type classification:
 - Publisher table: quinstreet_publisher_data (use table name only, not full path)
 - Join condition: `bt_pl_summary_13mo_ctas.ld_publisher = quinstreet_publisher_data.ld_publisher`
 - Join type: LEFT (default)
+**CRITICAL**: NEVER use INNER JOIN.
 
 **Publisher Category Values (Exact Names Only):**
 1. Growth and MMP
