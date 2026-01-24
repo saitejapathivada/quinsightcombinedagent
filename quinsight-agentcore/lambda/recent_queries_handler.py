@@ -368,7 +368,8 @@ def _get_recent_queries(user_id: str, business_unit: str) -> List[Dict[str, str]
             ExpressionAttributeValues={
                 ":uid": user_id,
                 ":bu": business_unit
-            }
+            },
+            ConsistentRead=True  # Ensure we read the latest data including newly added queries
             # Note: Sorting done in application code by created_at
         )
         
