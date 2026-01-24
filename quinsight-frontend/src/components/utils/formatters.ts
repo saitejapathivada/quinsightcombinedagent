@@ -1,5 +1,6 @@
 // Currency and number formatting utilities
 import jsPDF from 'jspdf';
+import React from 'react';
 
 export const formatCurrency = (value: number): string => {
   if (value == null || isNaN(value)) return '$0.00';
@@ -868,8 +869,33 @@ export const shareViaTeams = (query: string, _reportSummary: string) => {
 export const shareViaSlack = (query: string, _reportSummary: string) => {
   const shareableLink = generateShareableLink(query, {});
   const text = encodeURIComponent(`📊 New Quinsight analysis: "${query}"\n\nView results: ${shareableLink}`);
-  
+
   // Slack share URL
   const slackUrl = `https://slack.com/intl/en-us/help/articles/115004071768?text=${text}`;
   window.open(slackUrl, '_blank');
+};
+
+// Parse markdown bold (**text**) and return JSX elements
+export const parseMarkdownBold = (text: string): React.ReactNode[] => {
+  const parts: React.ReactNode[] = [];
+  const regex = /\*\*(.+?)\*\*/g;
+  let lastIndex = 0;
+  let match;
+
+  while ((match = regex.exec(text)) !== null) {
+    // Add text before the match
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    // Add the bold text
+    parts.push(React.createElement('strong', { key: match.index }, match[1]));
+    lastIndex = regex.lastIndex;
+  }
+
+  // Add remaining text
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+
+  return parts.length > 0 ? parts : [text];
 };

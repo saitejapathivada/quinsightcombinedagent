@@ -9,7 +9,7 @@ import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { CheckCircle, Loader2, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { CheckCircle, Loader2, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen } from "lucide-react";
 import { 
   type QueryResponse,
   type SessionMetrics,
@@ -42,6 +42,7 @@ export interface DashboardViewProps {
   sessionMetrics: SessionMetrics;
   infrastructureSpend: any;
   steps: ExecutionStep[];  // Pipeline execution steps from parent
+  triggeredStepIds: Set<string>;  // Step IDs that were triggered (tracked in parent, survives view switches)
   thinkingText?: string;  // Streaming reasoning text for ThinkingIndicator
   showPipelineProgress: boolean;  // Whether to show pipeline for query flows
 
@@ -73,6 +74,7 @@ export function DashboardView({
   sessionMetrics,
   infrastructureSpend,
   steps,  // Pipeline steps from parent
+  triggeredStepIds,  // Triggered step IDs from parent (survives view switches)
   thinkingText,  // Streaming reasoning text
   showPipelineProgress: _showPipelineProgress,  // Whether to show pipeline for query flows (unused - using tool stage detection instead)
   onQueryChange,
@@ -86,28 +88,9 @@ export function DashboardView({
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
 
-  // Track which steps were triggered during processing (before final_response marks all as completed)
-  const [triggeredStepIds, setTriggeredStepIds] = useState<Set<string>>(new Set());
-
-  // Track steps that become non-pending during processing
-  useEffect(() => {
-    if (appState === 'tracing' || appState === 'running') {
-      // During processing, track steps that are triggered (status !== 'pending')
-      const currentlyTriggered = steps
-        .filter(s => s.status !== 'pending')
-        .map(s => s.id);
-
-      setTriggeredStepIds(prev => {
-        const newSet = new Set(prev);
-        currentlyTriggered.forEach(id => newSet.add(id));
-        return newSet;
-      });
-    } else if (appState === 'empty') {
-      // Reset when starting a new query
-      setTriggeredStepIds(new Set());
-    }
-    // When appState === 'results', keep the existing triggeredStepIds (locked state)
-  }, [steps, appState]);
+  // Filter visible steps using triggeredStepIds from parent (survives view mode switches)
+  const visibleSteps = steps.filter(step => triggeredStepIds.has(step.id));
+  const hasVisibleSteps = visibleSteps.length > 0;
 
   // Load sidebar collapse states from localStorage
   useEffect(() => {
@@ -216,7 +199,7 @@ export function DashboardView({
             onClick={toggleLeftSidebar}
             className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
           >
-            <ChevronRight className="w-4 h-4" />
+            <PanelLeft className="w-4 h-4" />
           </Button>
         </div>
       )}
@@ -235,7 +218,7 @@ export function DashboardView({
                       onClick={toggleLeftSidebar}
                       className="p-2"
                     >
-                      <PanelLeftClose className="w-4 h-4" />
+                      <PanelLeftOpen className="w-4 h-4" />
                     </Button>
                   )}
                 </div>
@@ -247,7 +230,7 @@ export function DashboardView({
                       onClick={toggleRightSidebar}
                       className="p-2"
                     >
-                      <PanelRightClose className="w-4 h-4" />
+                      <PanelRightOpen className="w-4 h-4" />
                     </Button>
                   )}
                 </div>
@@ -285,19 +268,12 @@ export function DashboardView({
 
           <div className="flex-1 overflow-y-auto relative z-10 scroll-thin">
             <div className="max-w-6xl mx-auto p-6 space-y-6">
-              {/* Industry standard: Only show stages that were actually triggered during processing */}
-              {(() => {
-                // Filter steps to only show those that were tracked as triggered
-                const visibleSteps = steps.filter(step => triggeredStepIds.has(step.id));
-                const hasVisibleSteps = visibleSteps.length > 0;
-                return (
-                  <ExecutionStepper
-                    steps={visibleSteps}
-                    isVisible={(appState === 'tracing' || appState === 'running' || appState === 'results') && !isViewingRecentQuery && hasVisibleSteps}
-                    isCompleted={appState === 'results'}
-                  />
-                );
-              })()}
+              {/* Show pipeline steps that have been triggered (matching ConversationView approach) */}
+              <ExecutionStepper
+                steps={visibleSteps}
+                isVisible={(appState === 'tracing' || appState === 'running' || appState === 'results') && !isViewingRecentQuery && hasVisibleSteps}
+                isCompleted={appState === 'results'}
+              />
 
               {/* Show ThinkingIndicator while processing (tracing or running states) */}
               {(appState === 'tracing' || appState === 'running') && (
@@ -426,7 +402,7 @@ export function DashboardView({
             onClick={toggleRightSidebar}
             className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <PanelRight className="w-4 h-4" />
           </Button>
         </div>
       )}

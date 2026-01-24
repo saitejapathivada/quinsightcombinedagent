@@ -160,6 +160,30 @@ const DONUT_GRADIENTS = [
 // REMOVED: All mock data generation functions
 // All data now comes from backend API via the data prop
 
+// Helper function to calculate optimal x-axis angle based on data count
+const getXAxisAngle = (dataCount: number): number => {
+  if (dataCount <= 5) return 0;      // Horizontal for few items
+  if (dataCount <= 10) return -30;   // Slight angle for medium count
+  if (dataCount <= 15) return -45;   // More angle for more items
+  return -60;                        // Maximum angle for many items
+};
+
+// Helper function to calculate x-axis height based on angle and label length
+const getXAxisHeight = (dataCount: number, maxLabelLength: number = 10): number => {
+  const angle = Math.abs(getXAxisAngle(dataCount));
+  if (angle === 0) return 30;
+  if (angle === 30) return 50;
+  if (angle === 45) return 60;
+  // For -60 degrees with long labels, need more height
+  return Math.min(80, 60 + (maxLabelLength > 15 ? 20 : 0));
+};
+
+// Helper function to truncate long labels
+const truncateLabel = (label: string, maxLength: number = 15): string => {
+  if (!label || label.length <= maxLength) return label;
+  return label.substring(0, maxLength - 2) + '...';
+};
+
 export function ConversationVisualization({ data }: ConversationVisualizationProps) {
   // Use API data from props - no mock data fallback
   // Data should come from API response with structure: { type, chartData, description }
@@ -236,7 +260,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
   const renderVisualization = () => {
     console.log('renderVisualization called - type:', type);
     // Handle line_chart and timeseries - render as area chart
-    if (type === 'line_chart' || type === 'timeseries' || type === 'revenue_timeseries' || type === 'area_chart') {
+    if (type === 'line_chart' || type === 'line' || type === 'timeseries' || type === 'revenue_timeseries' || type === 'area_chart' || type === 'area') {
       // Get the first data key (excluding 'name' and 'label')
       const dataKeys = chartData.length > 0 ? Object.keys(chartData[0]).filter(key => key !== 'name' && key !== 'label') : [];
       const firstDataKey = dataKeys[0] || 'value';
@@ -265,19 +289,20 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
             >
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
-              <XAxis 
-                dataKey="name" 
+              <XAxis
+                dataKey="name"
                 stroke="#9CA3AF"
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
-                angle={-45}
-                textAnchor="end"
-                height={60}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
                 interval={0}
-                label={{ 
-                  value: getXAxisLabel(), 
-                  position: 'insideBottom', 
+                tickFormatter={(value) => truncateLabel(String(value))}
+                label={{
+                  value: getXAxisLabel(),
+                  position: 'insideBottom',
                   offset: -5,
                   style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                 }}
@@ -557,7 +582,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       );
     }
     
-    if (type === 'client_bar' || type === 'default_bar' || type === 'bar') {
+    if (type === 'client_bar' || type === 'default_bar' || type === 'bar' || type === 'bar_chart') {
       // Determine if we should use currency or number formatter based on data
       const firstDataPoint = chartData.length > 0 ? chartData[0] : null;
       const valueKey = firstDataPoint && 'value' in firstDataPoint ? 'value' : Object.keys(firstDataPoint || {}).find(key => key !== 'name' && key !== 'label') || 'value';
@@ -570,22 +595,23 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
             <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
             {CHART_GRADIENT_DEFINITIONS}
             <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
-            <XAxis 
-              dataKey="name" 
+            <XAxis
+              dataKey="name"
               stroke="#9CA3AF"
-                fontSize={11}
+              fontSize={11}
               tickLine={false}
               axisLine={false}
-              angle={-45}
-              textAnchor="end"
-              height={60}
-                interval={0}
-                label={{ 
-                  value: getXAxisLabel(), 
-                  position: 'insideBottom', 
-                  offset: -5,
-                  style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
-                }}
+              angle={getXAxisAngle(chartData.length)}
+              textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+              height={getXAxisHeight(chartData.length)}
+              interval={0}
+              tickFormatter={(value) => truncateLabel(String(value))}
+              label={{
+                value: getXAxisLabel(),
+                position: 'insideBottom',
+                offset: -5,
+                style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
+              }}
             />
             <YAxis 
               stroke="#9CA3AF"
@@ -641,6 +667,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
                 label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
               />
               <YAxis
@@ -690,9 +721,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
-                angle={-45}
-                textAnchor="end"
-                height={60}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
                 label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
               />
               <YAxis
@@ -740,9 +773,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
-                angle={-45}
-                textAnchor="end"
-                height={60}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
                 label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
               />
               <YAxis
@@ -834,6 +869,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
                 label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
               />
               <YAxis
@@ -884,6 +924,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
                 label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
               />
               <YAxis
@@ -931,6 +976,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
                 label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
               />
               <YAxis
@@ -1029,6 +1079,11 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
                 label={{ value: getXAxisLabel(), position: 'insideBottom', offset: -5, style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 } }}
               />
               <YAxis
@@ -1151,16 +1206,20 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
             <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 35 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
-              <XAxis 
-                dataKey="name" 
+              <XAxis
+                dataKey="name"
                 stroke="#9CA3AF"
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
-                height={40}
-                label={{ 
-                  value: getXAxisLabel(), 
-                  position: 'insideBottom', 
+                angle={getXAxisAngle(chartData.length)}
+                textAnchor={getXAxisAngle(chartData.length) === 0 ? "middle" : "end"}
+                height={getXAxisHeight(chartData.length)}
+                interval={0}
+                tickFormatter={(value) => truncateLabel(String(value))}
+                label={{
+                  value: getXAxisLabel(),
+                  position: 'insideBottom',
                   offset: -5,
                   style: { textAnchor: 'middle', fill: '#9CA3AF', fontSize: 12 }
                 }}

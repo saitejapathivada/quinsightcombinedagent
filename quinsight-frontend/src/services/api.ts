@@ -1379,6 +1379,64 @@ export interface QueryResponse {
       description: string;
         }>;
       };
+      // v2: chart property (alternative to visualization, same structure)
+      chart?: {
+        type: string;
+        title: string;
+        chart_data: {
+          data?: Array<Record<string, any>>;
+          dataKeys?: Array<{
+            key: string;
+            name: string;
+            stroke?: string;
+            strokeWidth?: number;
+            fill?: string;
+          }>;
+          xAxisKey?: string;
+          xAxisLabel?: string;
+          yAxisLabel?: string;
+          labels?: string[];
+          datasets?: Array<{
+            label: string;
+            data: number[];
+            borderColor?: string;
+            backgroundColor?: string;
+            fill?: boolean;
+            tension?: number;
+            pointRadius?: number;
+            pointHoverRadius?: number;
+            pointBackgroundColor?: string;
+            pointBorderColor?: string;
+            pointBorderWidth?: number;
+          }>;
+        };
+        gradients?: Array<{
+          id: string;
+          type: 'linear' | 'radial';
+          x1?: string;
+          y1?: string;
+          x2?: string;
+          y2?: string;
+          stops: Array<{
+            offset: string;
+            stopColor: string;
+            stopOpacity: number;
+          }>;
+        }>;
+        referenceLines?: Array<{
+          type: 'horizontal' | 'vertical';
+          value: number;
+          label?: string;
+          stroke?: string;
+          strokeDasharray?: string;
+          strokeWidth?: number;
+        }>;
+        config?: any;
+        alternative_views?: Array<{
+          type: string;
+          description: string;
+        }>;
+      };
       insights?: {
         key_findings?: string[];
         recommendations?: Array<{
@@ -2416,13 +2474,20 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
   }
   
   // Extract visualization data - handle both v1 and v2 formats
-  // v2 format: visualization has direct properties (status, kpis, data) and nested visualization
+  // v2 format: visualization has direct properties (status, kpis, data) and chart/visualization nested
   // v1 format: visualization.visualization contains everything
   const visData = visWrapper?.visualization || visWrapper;
-  const innerVisualization = (visWrapper?.visualization as any)?.visualization || visWrapper?.visualization;
-  
-  // Extract the actual chart visualization (supports nested structure)
-  const chartVisualization = innerVisualization || visData;
+
+  // Extract the actual chart visualization (supports multiple paths)
+  // Try: visWrapper.chart (v2 format), visWrapper.visualization (v1 format), or visData as fallback
+  const chartVisualization = (visWrapper as any)?.chart || visWrapper?.visualization || visData;
+
+  console.log('[API] Extracted chartVisualization:', {
+    hasChart: !!(visWrapper as any)?.chart,
+    hasVisualization: !!visWrapper?.visualization,
+    chartType: chartVisualization?.type,
+    hasChartData: !!chartVisualization?.chart_data
+  });
   
   return {
       success: true,
@@ -2434,6 +2499,8 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
         status: visWrapper.status || (visData as any)?.status || 'complete',
         kpis: visWrapper.kpis || (visData as any)?.kpis,
         data: visWrapper.data || (visData as any)?.data,
+        // Support both 'visualization' and 'chart' paths for backward compatibility
+        // ResultsStack checks: apiData.visualization?.visualization || apiData.visualization?.chart
         visualization: chartVisualization ? {
           type: chartVisualization.type || '',
           title: chartVisualization.title || '',
@@ -2442,6 +2509,19 @@ function transformBedrockResponse(bedrockResponse: BedrockAgentCoreResponse): Qu
             datasets: [],
           },
           // v2: include gradients and referenceLines
+          gradients: (chartVisualization as any).gradients,
+          referenceLines: (chartVisualization as any).referenceLines,
+          config: chartVisualization.config,
+          alternative_views: chartVisualization.alternative_views,
+        } : undefined,
+        // Also add chart property for v2 API compatibility
+        chart: chartVisualization ? {
+          type: chartVisualization.type || '',
+          title: chartVisualization.title || '',
+          chart_data: chartVisualization.chart_data || {
+            labels: [],
+            datasets: [],
+          },
           gradients: (chartVisualization as any).gradients,
           referenceLines: (chartVisualization as any).referenceLines,
           config: chartVisualization.config,

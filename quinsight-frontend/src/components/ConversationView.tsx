@@ -9,7 +9,7 @@ import { ConversationVisualization } from "./ConversationVisualization";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
-import { MessageSquare, User, Bot, Save, ChevronLeft, ChevronRight, PanelLeftClose, PanelRightClose, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target, Copy } from "lucide-react";
+import { MessageSquare, User, Bot, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target, Copy } from "lucide-react";
 import { formatCurrency, formatNumber, copyToClipboard } from "./utils/formatters";
 import { 
   type SessionMetrics,
@@ -92,7 +92,7 @@ export function ConversationView({
   onFaqClick,
   onRecentQueryClick,
   onDeleteSavedQuery,
-  onSaveConversation,
+  onSaveConversation: _onSaveConversation,
   onClearConversation,
   onMessageDisplayed,
 }: ConversationViewProps) {
@@ -136,12 +136,6 @@ export function ConversationView({
 
   const toggleRightSidebar = () => {
     setIsRightSidebarCollapsed(prev => !prev);
-  };
-
-  const saveConversation = () => {
-    if (onSaveConversation) {
-      onSaveConversation();
-    }
   };
 
   const clearConversation = () => {
@@ -448,14 +442,14 @@ export function ConversationView({
             onClick={toggleLeftSidebar}
             className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
           >
-            <ChevronRight className="w-4 h-4" />
+            <PanelLeft className="w-4 h-4" />
           </Button>
         </div>
       )}
       
       <main className="flex-1 flex flex-col min-h-0 relative z-10 h-full overflow-hidden">
         {/* Conversation Header with Sidebar Controls */}
-        <div className="border-b border-border/50 bg-background/98 backdrop-blur-sm p-4 flex-shrink-0">
+        <div className="border-b border-border/50 bg-background/98 backdrop-blur-sm px-4 py-7 flex-shrink-0">
           <div className="flex items-center justify-between max-w-4xl mx-auto">
             <div className="flex items-center gap-3">
               {!isLeftSidebarCollapsed && (
@@ -465,22 +459,12 @@ export function ConversationView({
                   onClick={toggleLeftSidebar}
                   className="p-2"
                 >
-                  <PanelLeftClose className="w-4 h-4" />
+                  <PanelLeftOpen className="w-4 h-4" />
                 </Button>
               )}
               <h2 className="text-lg font-medium">Analytics Conversation</h2>
             </div>
             <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={saveConversation}
-                disabled={conversation.length === 0}
-                className="gap-2"
-              >
-                <Save className="w-4 h-4" />
-                Save Conversation
-              </Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -496,7 +480,7 @@ export function ConversationView({
                   onClick={toggleRightSidebar}
                   className="p-2"
                 >
-                  <PanelRightClose className="w-4 h-4" />
+                  <PanelRightOpen className="w-4 h-4" />
                 </Button>
               )}
             </div>
@@ -635,7 +619,7 @@ export function ConversationView({
             onClick={toggleRightSidebar}
             className="w-10 h-10 p-0 rounded-full bg-card/90 backdrop-blur-sm border-border/50 hover:bg-card shadow-lg"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <PanelRight className="w-4 h-4" />
           </Button>
         </div>
       )}
