@@ -2119,13 +2119,14 @@ export default function App() {
 
   return (
     <div className="h-screen bg-background text-foreground dark flex flex-col">
-      <Header 
-        role={selectedRole?.name || 'Select Role'} 
+      <Header
+        role={selectedRole?.name || 'Select Role'}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onSignOut={handleSignOut}
         onLogoClick={resetDashboard}
         userInitials={userInfo?.name ? userInfo.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 3) : (userInfo?.email ? userInfo.email.substring(0, 3).toUpperCase() : 'ZJB')}
+        isModeSwitchDisabled={dashboardAppState === 'tracing' || dashboardAppState === 'running' || isProcessingConversation || isAnimating}
       />
 
       {/* Render content based on view mode */}

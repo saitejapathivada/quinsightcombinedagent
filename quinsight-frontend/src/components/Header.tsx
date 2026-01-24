@@ -17,9 +17,10 @@ export interface HeaderProps {
   onSignOut?: () => void;
   onLogoClick?: () => void;
   userInitials?: string;
+  isModeSwitchDisabled?: boolean; // Disable mode switch when request is processing
 }
 
-export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignOut, onLogoClick, userInitials = 'ZJB' }: HeaderProps) {
+export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignOut, onLogoClick, userInitials = 'ZJB', isModeSwitchDisabled = false }: HeaderProps) {
   return (
     <>
       <header className="border-b border-border/50 bg-background/95 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60">
@@ -47,26 +48,27 @@ export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignO
             
             {/* View Mode Toggle - Integrated into Header */}
             {onViewModeChange && (
-              <div className="flex items-center gap-3 ml-8">
+              <div className={`flex items-center gap-3 ml-8 ${isModeSwitchDisabled ? 'opacity-50 pointer-events-none' : ''}`}>
                 <div className="flex items-center gap-2 bg-card/50 p-1 rounded-lg border border-border/30">
                   <div className={`flex items-center gap-2 px-2 py-1 rounded-md transition-all duration-200 ${
-                    viewMode === 'dashboard' 
-                      ? 'bg-primary text-primary-foreground shadow-sm' 
+                    viewMode === 'dashboard'
+                      ? 'bg-primary text-primary-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}>
                     <BarChart3 className="w-3 h-3" />
                     <span className="text-xs font-medium">Dashboard</span>
                   </div>
-                  
-                  <Switch 
+
+                  <Switch
                     checked={viewMode === 'conversation'}
                     onCheckedChange={(checked) => onViewModeChange(checked ? 'conversation' : 'dashboard')}
                     className="data-[state=checked]:bg-primary scale-75"
+                    disabled={isModeSwitchDisabled}
                   />
-                  
+
                   <div className={`flex items-center gap-2 px-2 py-1 rounded-md transition-all duration-200 ${
-                    viewMode === 'conversation' 
-                      ? 'bg-primary text-primary-foreground shadow-sm' 
+                    viewMode === 'conversation'
+                      ? 'bg-primary text-primary-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}>
                     <MessageSquare className="w-3 h-3" />
