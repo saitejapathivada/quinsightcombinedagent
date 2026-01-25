@@ -355,7 +355,7 @@ Filter mapping:
 - "debt settlement", "SC-DS" → client_type_detail = 'SC-DS'
 - "debt management", "SC-DM" → client_type_detail = 'SC-DM'
 - "credit repair", "SC-CR" → client_type_detail = 'SC-CR'
-
+- "Solution Center", "solution center" → client_type_detail LIKE 'SC-%'
 Use client_derived for category-level reporting when user asks for "categories" or "client types".
 Use vendor_derived for individual entity analysis.
 
