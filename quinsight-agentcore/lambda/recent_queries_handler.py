@@ -413,6 +413,57 @@ def _get_recent_queries(user_id: str, business_unit: str) -> List[Dict[str, str]
         raise
 
 
+def _check_duplicate_query(user_id: str, question_text: str, business_unit: str) -> Optional[Dict]:
+    """
+    Check if a query with the same question_text already exists for the user and business_unit.
+    
+    Args:
+        user_id: User ID
+        question_text: Question text to check for duplicates
+        business_unit: Business unit to filter by
+        
+    Returns:
+        Existing query item if duplicate found, None otherwise
+    """
+    try:
+        items = []
+        last_evaluated_key = None
+        
+        # Handle pagination to get all items
+        while True:
+            query_kwargs = {
+                "KeyConditionExpression": "user_id = :uid",
+                "FilterExpression": "business_unit = :bu",
+                "ExpressionAttributeValues": {
+                    ":uid": user_id,
+                    ":bu": business_unit
+                },
+                "ConsistentRead": True
+            }
+            
+            if last_evaluated_key:
+                query_kwargs["ExclusiveStartKey"] = last_evaluated_key
+            
+            response = _recent_queries_table.query(**query_kwargs)
+            items.extend(response.get("Items", []))
+            
+            last_evaluated_key = response.get("LastEvaluatedKey")
+            if not last_evaluated_key:
+                break
+        
+        # Check if any existing query has the same question_text (exact match)
+        for item in items:
+            if item.get("question_text") == question_text:
+                return item
+        
+        return None
+        
+    except ClientError as e:
+        logger.warning("Error checking for duplicate query: %s", str(e))
+        # If there's an error checking, allow the query to be added (fail open)
+        return None
+
+
 def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
     """
     Add a query to recent queries (persists across sessions).
@@ -444,6 +495,13 @@ def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
         elif question_id.startswith("saved_"):
             logger.info("Skipping saved query from recent queries - question_id=%s", question_id)
             raise ValueError("Saved queries are not saved to recent queries")
+    
+    # Check for duplicate query (same question_text for user and business_unit)
+    existing_query = _check_duplicate_query(user_id, question_text, business_unit)
+    if existing_query:
+        logger.info("Duplicate query detected for user %s, business_unit %s - skipping add. Existing question_id=%s", 
+                   user_id, business_unit, existing_query["question_id"])
+        return existing_query["question_id"]
     
     # Create question_id with "recent_" prefix (only for natural language queries)
     question_id = f"recent_{uuid.uuid4()}"
