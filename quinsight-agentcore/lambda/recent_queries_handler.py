@@ -361,19 +361,30 @@ def _get_recent_queries(user_id: str, business_unit: str) -> List[Dict[str, str]
         List of recent queries for the user and business unit, sorted by created_at descending
     """
     try:
-        # Query by user_id (partition key), filter by business_unit
-        response = _recent_queries_table.query(
-            KeyConditionExpression="user_id = :uid",
-            FilterExpression="business_unit = :bu",
-            ExpressionAttributeValues={
-                ":uid": user_id,
-                ":bu": business_unit
-            },
-            ConsistentRead=True  # Ensure we read the latest data including newly added queries
-            # Note: Sorting done in application code by created_at
-        )
+        items = []
+        last_evaluated_key = None
         
-        items = response.get("Items", [])
+        # Handle pagination to get all items
+        while True:
+            query_kwargs = {
+                "KeyConditionExpression": "user_id = :uid",
+                "FilterExpression": "business_unit = :bu",
+                "ExpressionAttributeValues": {
+                    ":uid": user_id,
+                    ":bu": business_unit
+                },
+                "ConsistentRead": True  # Ensure we read the latest data including newly added queries
+            }
+            
+            if last_evaluated_key:
+                query_kwargs["ExclusiveStartKey"] = last_evaluated_key
+            
+            response = _recent_queries_table.query(**query_kwargs)
+            items.extend(response.get("Items", []))
+            
+            last_evaluated_key = response.get("LastEvaluatedKey")
+            if not last_evaluated_key:
+                break
         
         # Sort by created_at descending (most recent first) in application code
         items.sort(
@@ -467,18 +478,30 @@ def _cleanup_old_recent_queries(user_id: str, business_unit: str):
         business_unit: Business unit to clean up for
     """
     try:
-        # Query all items for this user and business unit
-        response = _recent_queries_table.query(
-            KeyConditionExpression="user_id = :uid",
-            FilterExpression="business_unit = :bu",
-            ExpressionAttributeValues={
-                ":uid": user_id,
-                ":bu": business_unit
-            },
-            ConsistentRead=True
-        )
+        items = []
+        last_evaluated_key = None
         
-        items = response.get("Items", [])
+        # Handle pagination to get all items
+        while True:
+            query_kwargs = {
+                "KeyConditionExpression": "user_id = :uid",
+                "FilterExpression": "business_unit = :bu",
+                "ExpressionAttributeValues": {
+                    ":uid": user_id,
+                    ":bu": business_unit
+                },
+                "ConsistentRead": True
+            }
+            
+            if last_evaluated_key:
+                query_kwargs["ExclusiveStartKey"] = last_evaluated_key
+            
+            response = _recent_queries_table.query(**query_kwargs)
+            items.extend(response.get("Items", []))
+            
+            last_evaluated_key = response.get("LastEvaluatedKey")
+            if not last_evaluated_key:
+                break
         
         # If we have more than 25 items, delete the oldest ones
         if len(items) > MAX_RECENT_QUERIES:
@@ -489,8 +512,10 @@ def _cleanup_old_recent_queries(user_id: str, business_unit: str):
                 reverse=False  # Oldest first
             )
             
-            # Delete items beyond the limit (oldest ones)
-            items_to_delete = items_sorted[MAX_RECENT_QUERIES:]
+            # Delete the oldest items (keep the MAX_RECENT_QUERIES most recent)
+            # If we have 26 items, delete the first 1 (oldest)
+            num_to_delete = len(items_sorted) - MAX_RECENT_QUERIES
+            items_to_delete = items_sorted[:num_to_delete]
             deleted_count = len(items_to_delete)
             
             with _recent_queries_table.batch_writer() as batch:
@@ -503,8 +528,8 @@ def _cleanup_old_recent_queries(user_id: str, business_unit: str):
                     )
             
             logger.info(
-                "Cleaned up %d old recent queries for user %s, business_unit %s (limit: %d)",
-                deleted_count, user_id, business_unit, MAX_RECENT_QUERIES
+                "Cleaned up %d old recent queries for user %s, business_unit %s (limit: %d, total items: %d)",
+                deleted_count, user_id, business_unit, MAX_RECENT_QUERIES, len(items)
             )
     except ClientError as e:
         logger.warning("Error cleaning up old recent queries: %s", str(e))
