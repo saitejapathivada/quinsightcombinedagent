@@ -560,10 +560,15 @@ export default function App() {
     dashboardAppStateRef.current = dashboardAppState;
   }, [dashboardAppState]);
 
+  // Track if we've already checked for reset on mount (prevents multiple resets)
+  const hasCheckedResetOnMount = useRef(false);
+  
   // Reset dashboard to home screen if query was running when page refreshed
   // (Can't resume a running query after refresh - SSE stream is lost)
   useEffect(() => {
-    if (viewMode === 'dashboard' && (dashboardAppState === 'tracing' || dashboardAppState === 'running')) {
+    // Only check once on mount after persisted state is loaded
+    if (!hasCheckedResetOnMount.current && viewMode === 'dashboard' && (dashboardAppState === 'tracing' || dashboardAppState === 'running')) {
+      hasCheckedResetOnMount.current = true;
       // Reset to empty state if query was running
       setDashboardAppState('empty');
       setDashboardSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
@@ -572,7 +577,7 @@ export default function App() {
       setDashboardCurrentThinking('');
       // Keep queryResult if it exists (completed queries should still show results)
     }
-  }, []); // Run only on mount
+  }, [viewMode, dashboardAppState]); // Include dependencies so it runs when state is loaded
 
   // Restore dashboard appState when queryResult is loaded from sessionStorage
   useEffect(() => {
