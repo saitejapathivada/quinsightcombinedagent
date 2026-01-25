@@ -416,6 +416,7 @@ def _get_recent_queries(user_id: str, business_unit: str) -> List[Dict[str, str]
 def _check_duplicate_query(user_id: str, question_text: str, business_unit: str) -> Optional[Dict]:
     """
     Check if a query with the same question_text already exists for the user and business_unit.
+    Comparison is case-insensitive and ignores leading/trailing whitespace.
     
     Args:
         user_id: User ID
@@ -451,9 +452,14 @@ def _check_duplicate_query(user_id: str, question_text: str, business_unit: str)
             if not last_evaluated_key:
                 break
         
-        # Check if any existing query has the same question_text (exact match)
+        # Normalize the input question_text for comparison (case-insensitive, trim whitespace)
+        normalized_input = question_text.strip().lower()
+        
+        # Check if any existing query has the same question_text (case-insensitive, ignoring whitespace)
         for item in items:
-            if item.get("question_text") == question_text:
+            existing_text = item.get("question_text", "")
+            normalized_existing = existing_text.strip().lower()
+            if normalized_existing == normalized_input:
                 return item
         
         return None
@@ -497,11 +503,23 @@ def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
             raise ValueError("Saved queries are not saved to recent queries")
     
     # Check for duplicate query (same question_text for user and business_unit)
+    # If duplicate found, delete old entry and add new one with fresh timestamp
     existing_query = _check_duplicate_query(user_id, question_text, business_unit)
     if existing_query:
-        logger.info("Duplicate query detected for user %s, business_unit %s - skipping add. Existing question_id=%s", 
-                   user_id, business_unit, existing_query["question_id"])
-        return existing_query["question_id"]
+        # Delete the old duplicate entry so we can add a fresh one
+        old_question_id = existing_query["question_id"]
+        try:
+            _recent_queries_table.delete_item(
+                Key={
+                    "user_id": user_id,
+                    "question_id": old_question_id
+                }
+            )
+            logger.info("Deleted old duplicate query for user %s, business_unit %s: question_id=%s", 
+                       user_id, business_unit, old_question_id)
+        except ClientError as e:
+            logger.warning("Error deleting old duplicate query: %s", str(e))
+            # Continue to add new query even if deletion fails
     
     # Create question_id with "recent_" prefix (only for natural language queries)
     question_id = f"recent_{uuid.uuid4()}"
@@ -515,7 +533,7 @@ def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
         "created_at": created_at  # ISO format string for sorting and display
     }
     
-    # Add the new query
+    # Add the new query (with fresh timestamp, will appear at top)
     _recent_queries_table.put_item(Item=item)
     
     # Clean up old recent queries if we now have more than 25
