@@ -3391,7 +3391,7 @@ async def handler(payload: Dict[str, Any], context):
                         'question_id': question_id
                     }
 
-                    # Build context message for Supervisor (NO raw data, just summary)
+                    # Build context message for Supervisor (INCLUDE actual results data)
                     faq_context_message = f"""This is a pre-executed FAQ query.
 
 FAQ Question ID: {question_id}
@@ -3402,10 +3402,14 @@ Results Summary:
 - Rows returned: {row_count}
 - Columns: {', '.join(columns)}
 
+Results Data (JSON - use this EXACT data):
+{json.dumps(results, default=str)}
 Instructions:
 - DO NOT call metadata_agent_tool
 - DO NOT call query_exec_agent_tool
-- ONLY call visualization_agent_tool with sql_query="{sql_query}" and the results
+- ONLY call visualization_agent_tool with:
+  sql_query="{sql_query}"
+ results={json.dumps(results, default=str)}
 - Return the standard JSON response format with query, data, visualization, and insights
 """
 

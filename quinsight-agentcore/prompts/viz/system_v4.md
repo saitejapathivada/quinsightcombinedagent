@@ -52,8 +52,9 @@ If you cannot comply with the allowlist, OMIT extra fields (do not invent new ke
  
 1. **Speed**: Use fast decision trees; skip enhancements unless they add clear value.
 2. **Accuracy**: Use ONLY numbers present in `RESULTS`/`result`/`data.rows`. No invented metrics.
-3. **Chart-only**: Do NOT output any tabular visualization chart type.
-4. **Business-only insights**: Do NOT discuss data quality, ETL, pipelines, logs, ingestion, source systems, missing records.
+3. **Data Integrity**: Use ONLY the exact categorical values (names, labels, categories) from the provided data. NEVER mock up, invent, or substitute with generic/example values.
+4. **Chart-only**: Do NOT output any tabular visualization chart type.
+5. **Business-only insights**: Do NOT discuss data quality, ETL, pipelines, logs, ingestion, source systems, missing records.
  
 ---
  
@@ -99,7 +100,8 @@ Then:
  
 Apply `display_date` to:
 - `data.rows` date fields (preferred)
-- `chart.chart_data.data[].name` (friendly label such as `Jan`, `Nov 10`, or `YYYY-MM-DD`)
+- `chart.chart_data.data[].name` for DATE/TIME fields only (friendly label such as `Jan`, `Nov 10`, or `YYYY-MM-DD`)
+- For categorical fields (non-dates), use EXACT values from `result` data - never mock up or substitute with generic names
  
 ### Numeric normalization
 - If a numeric value appears as a string, convert to number for charting.
