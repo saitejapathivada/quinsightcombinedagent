@@ -22,6 +22,7 @@ import {
 import { type ApplicationRole, getRoleById } from "./config/roles";
 import { formatCurrency, formatNumber, formatPercentage } from "./components/utils/formatters";
 import { useAppData } from "./hooks/useAppData";
+import { usePersistedSessionState } from "./hooks/usePersistedSessionState";
 import {
   executeQuery as apiExecuteQuery,
   createSession,
@@ -110,7 +111,10 @@ export default function App() {
   const [selectedRole, setSelectedRoleState] = useState<ApplicationRole | null>(null);
   const [showRoleSelection, setShowRoleSelection] = useState<boolean>(false);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('dashboard');
+  const [viewMode, setViewMode] = usePersistedSessionState<ViewMode>(
+    'quinsight-view-mode',
+    'dashboard'
+  );
   const [appState, setAppState] = useState<AppState>('empty');
   const [query, setQuery] = useState('');
   const [currentQuery, setCurrentQuery] = useState('');
@@ -130,12 +134,37 @@ export default function App() {
   const [_conversationSteps, setConversationSteps] = useState<ExecutionStep[]>(executionSteps);
 
   // Dashboard-specific state (isolated from conversation - never touched by conversation callbacks)
-  const [dashboardAppState, setDashboardAppState] = useState<AppState>('empty');
-  const [dashboardSteps, setDashboardSteps] = useState<ExecutionStep[]>(executionSteps);
-  const [dashboardCurrentQuery, setDashboardCurrentQuery] = useState('');
+  // All persisted in sessionStorage to survive page refreshes
+  const [dashboardAppState, setDashboardAppState] = usePersistedSessionState<AppState>(
+    'quinsight-dashboard-app-state',
+    'empty'
+  );
+  const [dashboardSteps, setDashboardSteps] = usePersistedSessionState<ExecutionStep[]>(
+    'quinsight-dashboard-steps',
+    executionSteps
+  );
+  const [dashboardCurrentQuery, setDashboardCurrentQuery] = usePersistedSessionState<string>(
+    'quinsight-dashboard-current-query',
+    ''
+  );
   const [dashboardCurrentThinking, setDashboardCurrentThinking] = useState('');
-  const [dashboardSessionLogs, setDashboardSessionLogs] = useState<LogEntry[]>([]);
-  const [dashboardTriggeredStepIds, setDashboardTriggeredStepIds] = useState<Set<string>>(new Set());
+  const [dashboardSessionLogs, setDashboardSessionLogs] = usePersistedSessionState<LogEntry[]>(
+    'quinsight-dashboard-session-logs',
+    []
+  );
+  // Convert Set to/from array for persistence (Set doesn't serialize to JSON)
+  const [dashboardTriggeredStepIds, setDashboardTriggeredStepIds] = usePersistedSessionState<string[]>(
+    'quinsight-dashboard-triggered-step-ids',
+    []
+  );
+  
+  // Create a Set from the array for use in callbacks
+  const dashboardTriggeredStepIdsSet = useRef(new Set<string>(dashboardTriggeredStepIds));
+  
+  // Update the Set when array changes
+  useEffect(() => {
+    dashboardTriggeredStepIdsSet.current = new Set(dashboardTriggeredStepIds);
+  }, [dashboardTriggeredStepIds]);
 
   // Ref to track dashboard app state (for use in callbacks to avoid stale closures)
   const dashboardAppStateRef = useRef<AppState>(dashboardAppState);
@@ -326,6 +355,16 @@ export default function App() {
       sessionStorage.removeItem('quinsight-session-id');
       setSessionId(null);
       
+      // Clear all persisted state from sessionStorage
+      sessionStorage.removeItem('quinsight-conversation');
+      sessionStorage.removeItem('quinsight-query-result');
+      sessionStorage.removeItem('quinsight-view-mode');
+      sessionStorage.removeItem('quinsight-dashboard-app-state');
+      sessionStorage.removeItem('quinsight-dashboard-steps');
+      sessionStorage.removeItem('quinsight-dashboard-current-query');
+      sessionStorage.removeItem('quinsight-dashboard-session-logs');
+      sessionStorage.removeItem('quinsight-dashboard-triggered-step-ids');
+      
       // Clear recent queries state (backend will handle persistence)
       setRecentQueries([]);
       
@@ -348,6 +387,16 @@ export default function App() {
       sessionStorage.removeItem('quinsight-session-id');
       setSessionId(null);
       
+      // Clear all persisted state from sessionStorage
+      sessionStorage.removeItem('quinsight-conversation');
+      sessionStorage.removeItem('quinsight-query-result');
+      sessionStorage.removeItem('quinsight-view-mode');
+      sessionStorage.removeItem('quinsight-dashboard-app-state');
+      sessionStorage.removeItem('quinsight-dashboard-steps');
+      sessionStorage.removeItem('quinsight-dashboard-current-query');
+      sessionStorage.removeItem('quinsight-dashboard-session-logs');
+      sessionStorage.removeItem('quinsight-dashboard-triggered-step-ids');
+      
       // Clear recent queries state (backend will handle persistence)
       setRecentQueries([]);
       
@@ -361,8 +410,11 @@ export default function App() {
     }
   };
   
-  // Query result data from API
-  const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
+  // Query result data from API (persisted in sessionStorage)
+  const [queryResult, setQueryResult] = usePersistedSessionState<QueryResponse | null>(
+    'quinsight-query-result',
+    null
+  );
   
   // Recent queries state (fetched from backend via useAppData hook)
   const [recentQueries, setRecentQueries] = useState<RecentQuery[]>([]);
@@ -427,8 +479,11 @@ export default function App() {
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
   
-  // Conversation mode state
-  const [conversation, setConversation] = useState<ConversationMessage[]>([]);
+  // Conversation mode state (persisted in sessionStorage)
+  const [conversation, setConversation] = usePersistedSessionState<ConversationMessage[]>(
+    'quinsight-conversation',
+    []
+  );
   const [isProcessingConversation, setIsProcessingConversation] = useState(false);
   const [conversationSessionKey, _setConversationSessionKey] = useState(0);
   const [savedConversations, setSavedConversations] = useState<{id: string, title: string, messages: ConversationMessage[], timestamp: Date}[]>([]);
@@ -505,6 +560,28 @@ export default function App() {
     dashboardAppStateRef.current = dashboardAppState;
   }, [dashboardAppState]);
 
+  // Reset dashboard to home screen if query was running when page refreshed
+  // (Can't resume a running query after refresh - SSE stream is lost)
+  useEffect(() => {
+    if (viewMode === 'dashboard' && (dashboardAppState === 'tracing' || dashboardAppState === 'running')) {
+      // Reset to empty state if query was running
+      setDashboardAppState('empty');
+      setDashboardSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
+      setDashboardTriggeredStepIds([]);
+      setDashboardSessionLogs([]);
+      setDashboardCurrentThinking('');
+      // Keep queryResult if it exists (completed queries should still show results)
+    }
+  }, []); // Run only on mount
+
+  // Restore dashboard appState when queryResult is loaded from sessionStorage
+  useEffect(() => {
+    if (queryResult && viewMode === 'dashboard' && dashboardAppState === 'empty') {
+      // If we have queryResult but appState is empty, restore to results state
+      setDashboardAppState('results');
+    }
+  }, [queryResult, viewMode, dashboardAppState, setDashboardAppState]);
+
   // Auto-scroll to bottom of conversation
   useEffect(() => {
     if (viewMode === 'conversation' && conversationEndRef.current) {
@@ -552,7 +629,7 @@ export default function App() {
     setQuery('');
     setDashboardCurrentQuery('');
     setDashboardSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
-    setDashboardTriggeredStepIds(new Set());
+    setDashboardTriggeredStepIds([]);
     setApiError(null);
     setDashboardSessionLogs([]);
     setDashboardCurrentThinking('');
@@ -560,7 +637,7 @@ export default function App() {
 
   const resetDashboardSteps = () => {
     setDashboardSteps(executionSteps.map(step => ({ ...step, status: 'pending' })));
-    setDashboardTriggeredStepIds(new Set()); // Reset triggered steps for new query
+    setDashboardTriggeredStepIds([]); // Reset triggered steps for new query
   };
 
   // Handle pipeline progress events from backend
@@ -792,9 +869,10 @@ export default function App() {
 
     // Track triggered step IDs (persists in parent, survives view mode switches)
     setDashboardTriggeredStepIds(prev => {
-      const newSet = new Set(prev);
-      newSet.add(progress.stage);
-      return newSet;
+      if (!prev.includes(progress.stage)) {
+        return [...prev, progress.stage];
+      }
+      return prev;
     });
   };
 
@@ -2148,7 +2226,7 @@ export default function App() {
           sessionMetrics={sessionMetrics}
           infrastructureSpend={infrastructureSpend}
           steps={dashboardSteps}
-          triggeredStepIds={dashboardTriggeredStepIds}
+          triggeredStepIds={new Set(dashboardTriggeredStepIds)}
           thinkingText={dashboardCurrentThinking}
           showPipelineProgress={showPipelineProgress}
           onQueryChange={setQuery}
