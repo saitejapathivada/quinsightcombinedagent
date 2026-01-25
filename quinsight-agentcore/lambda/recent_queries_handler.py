@@ -413,9 +413,9 @@ def _get_recent_queries(user_id: str, business_unit: str) -> List[Dict[str, str]
         raise
 
 
-def _check_duplicate_query(user_id: str, question_text: str, business_unit: str) -> Optional[Dict]:
+def _check_duplicate_queries(user_id: str, question_text: str, business_unit: str) -> List[Dict]:
     """
-    Check if a query with the same question_text already exists for the user and business_unit.
+    Check if queries with the same question_text already exist for the user and business_unit.
     Comparison is case-insensitive and ignores leading/trailing whitespace.
     
     Args:
@@ -424,7 +424,7 @@ def _check_duplicate_query(user_id: str, question_text: str, business_unit: str)
         business_unit: Business unit to filter by
         
     Returns:
-        Existing query item if duplicate found, None otherwise
+        List of existing query items if duplicates found, empty list otherwise
     """
     try:
         items = []
@@ -455,19 +455,20 @@ def _check_duplicate_query(user_id: str, question_text: str, business_unit: str)
         # Normalize the input question_text for comparison (case-insensitive, trim whitespace)
         normalized_input = question_text.strip().lower()
         
-        # Check if any existing query has the same question_text (case-insensitive, ignoring whitespace)
+        # Find all existing queries with the same question_text (case-insensitive, ignoring whitespace)
+        duplicates = []
         for item in items:
             existing_text = item.get("question_text", "")
             normalized_existing = existing_text.strip().lower()
             if normalized_existing == normalized_input:
-                return item
+                duplicates.append(item)
         
-        return None
+        return duplicates
         
     except ClientError as e:
-        logger.warning("Error checking for duplicate query: %s", str(e))
+        logger.warning("Error checking for duplicate queries: %s", str(e))
         # If there's an error checking, allow the query to be added (fail open)
-        return None
+        return []
 
 
 def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
@@ -502,24 +503,25 @@ def _add_recent_query(user_id: str, body: Dict, business_unit: str) -> str:
             logger.info("Skipping saved query from recent queries - question_id=%s", question_id)
             raise ValueError("Saved queries are not saved to recent queries")
     
-    # Check for duplicate query (same question_text for user and business_unit)
-    # If duplicate found, delete old entry and add new one with fresh timestamp
-    existing_query = _check_duplicate_query(user_id, question_text, business_unit)
-    if existing_query:
-        # Delete the old duplicate entry so we can add a fresh one
-        old_question_id = existing_query["question_id"]
-        try:
-            _recent_queries_table.delete_item(
-                Key={
-                    "user_id": user_id,
-                    "question_id": old_question_id
-                }
-            )
-            logger.info("Deleted old duplicate query for user %s, business_unit %s: question_id=%s", 
-                       user_id, business_unit, old_question_id)
-        except ClientError as e:
-            logger.warning("Error deleting old duplicate query: %s", str(e))
-            # Continue to add new query even if deletion fails
+    # Check for duplicate queries (same question_text for user and business_unit)
+    # If duplicates found, delete all old entries and add new one with fresh timestamp
+    existing_queries = _check_duplicate_queries(user_id, question_text, business_unit)
+    if existing_queries:
+        # Delete all old duplicate entries so we can add a fresh one
+        for existing_query in existing_queries:
+            old_question_id = existing_query["question_id"]
+            try:
+                _recent_queries_table.delete_item(
+                    Key={
+                        "user_id": user_id,
+                        "question_id": old_question_id
+                    }
+                )
+                logger.info("Deleted old duplicate query for user %s, business_unit %s: question_id=%s", 
+                           user_id, business_unit, old_question_id)
+            except ClientError as e:
+                logger.warning("Error deleting old duplicate query %s: %s", old_question_id, str(e))
+                # Continue to delete other duplicates and add new query even if one deletion fails
     
     # Create question_id with "recent_" prefix (only for natural language queries)
     question_id = f"recent_{uuid.uuid4()}"
