@@ -105,6 +105,7 @@ When a user question is provided, you MUST follow this exact sequence:
 **STEP 4: Final Response**
 - Extract `query` and `data` from query_exec_agent_tool output
 - Extract `visualization` and `insights` from visualization_agent_tool output
+- CRITICAL: Use insights EXACTLY as returned from visualization_agent_tool - do NOT modify, regenerate, or add to them. The visualization agent has already generated the appropriate insights based on the data.
 - If any tool was not called, set its corresponding fields to "not_called"
 - Set `message` field: populate for greetings, general conversation, or brief explanations; otherwise set to `"not_required"`
 - Return combined JSON (see OUTPUT FORMAT section above)
