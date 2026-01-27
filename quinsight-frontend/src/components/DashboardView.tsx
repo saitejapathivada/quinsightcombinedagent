@@ -24,6 +24,16 @@ const logoImage = '/vite.svg'; // Placeholder - replace with your logo
 
 type AppState = 'empty' | 'tracing' | 'running' | 'results';
 
+// Tab status type for progressive rendering
+type TabStatus = 'pending' | 'processing' | 'complete';
+
+export interface TabStates {
+  query: { status: TabStatus; data: any };
+  data: { status: TabStatus; data: any };
+  visualization: { status: TabStatus; data: any };
+  insights: { status: TabStatus; data: any };
+}
+
 export interface DashboardViewProps {
   // State props
   appState: AppState;
@@ -45,6 +55,8 @@ export interface DashboardViewProps {
   triggeredStepIds: Set<string>;  // Step IDs that were triggered (tracked in parent, survives view switches)
   thinkingText?: string;  // Streaming reasoning text for ThinkingIndicator
   showPipelineProgress: boolean;  // Whether to show pipeline for query flows
+  tabStates?: TabStates;  // Progressive rendering tab states
+  showOutputCard?: boolean;  // Whether to show output card (for progressive rendering)
 
   // Handler props
   onQueryChange: (query: string) => void;
@@ -77,6 +89,8 @@ export function DashboardView({
   triggeredStepIds,  // Triggered step IDs from parent (survives view switches)
   thinkingText,  // Streaming reasoning text
   showPipelineProgress: _showPipelineProgress,  // Whether to show pipeline for query flows (unused - using tool stage detection instead)
+  tabStates,  // Progressive rendering tab states
+  showOutputCard,  // Whether to show output card immediately
   onQueryChange,
   onQuerySubmit,
   onRetry,
@@ -288,10 +302,11 @@ export function DashboardView({
 
               <div className="relative z-10">
                 <ResultsStack
-                  isVisible={appState === 'running' || appState === 'results'}
+                  isVisible={showOutputCard || appState === 'running' || appState === 'results'}
                   query={currentQuery}
                   onSaveQuery={onSaveQuery}
                   apiData={queryResult?.data}
+                  tabStates={tabStates}
                 />
               </div>
 
