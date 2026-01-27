@@ -208,7 +208,12 @@ SELECT
 ```
 
 **Rules:**
-- Include ALL columns from grounding payload
+- Include grouping columns from grounding payload (columns used in GROUP BY)
+- Include formulas from grounding payload (calculated metrics)
+- **CRITICAL - Exclude Intermediate Calculation Columns**: When a formula is present in the grounding payload, analyze the user question to determine which columns to include in SELECT:
+  - **If user question mentions ONLY the formula name** (without mentioning the underlying columns used in the formula expression): Include only the grouping columns and the formula result. Exclude the intermediate calculation columns that are used within the formula expression but not explicitly requested by the user.
+  - **If user question explicitly mentions both the formula AND one or more underlying columns**: Include all explicitly mentioned columns plus the formula result.
+  - **How to identify intermediate columns**: Look at the formula expression in the grounding payload. Any columns referenced in the formula expression (e.g., in aggregations, divisions, subtractions) are intermediate calculation columns. These should be excluded unless the user question explicitly mentions them.
 - Include both date columns in FROM if table has them
 - Use COALESCE for all aggregations
 - Use NULLIF for all divisions
