@@ -2444,6 +2444,217 @@ def _save_session_messages(session_id: Optional[str], messages: List[Any]):
     )
 
 
+def _validate_and_clean_messages(messages: List[Any]) -> List[Any]:
+    """
+    Validate and clean conversation messages before sending to Claude API.
+
+    Fixes 3 common Bedrock API validation errors:
+    1. "If an assistant message contains thinking blocks, first block must be thinking"
+       - Reorders content blocks: thinking first, then text, then toolUse
+    2. "tool_use ids found without tool_result blocks immediately after"
+       - Removes orphan toolUse blocks that have no matching toolResult
+    3. "number of toolResult blocks exceeds number of toolUse blocks"
+       - Removes extra toolResult blocks that have no matching toolUse
+
+    Args:
+        messages: List of conversation messages
+
+    Returns:
+        Cleaned list of messages safe for Claude API
+    """
+    if not messages:
+        return []
+
+    cleaned_messages = []
+
+    # First pass: collect all toolUse IDs from assistant messages
+    # and all toolResult IDs from user messages
+    all_tool_use_ids = set()
+    all_tool_result_ids = set()
+
+    for msg in messages:
+        if not msg:
+            continue
+
+        # Get message role and content
+        role = msg.get('role') if isinstance(msg, dict) else getattr(msg, 'role', None)
+        content = msg.get('content', []) if isinstance(msg, dict) else getattr(msg, 'content', [])
+
+        if not content or not isinstance(content, list):
+            continue
+
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+
+            # Track toolUse IDs (from assistant messages)
+            if 'toolUse' in block:
+                tool_use = block['toolUse']
+                tool_use_id = tool_use.get('toolUseId') if isinstance(tool_use, dict) else getattr(tool_use, 'toolUseId', None)
+                if tool_use_id:
+                    all_tool_use_ids.add(tool_use_id)
+
+            # Track toolResult IDs (from user messages)
+            if 'toolResult' in block:
+                tool_result = block['toolResult']
+                tool_result_id = tool_result.get('toolUseId') if isinstance(tool_result, dict) else getattr(tool_result, 'toolUseId', None)
+                if tool_result_id:
+                    all_tool_result_ids.add(tool_result_id)
+
+    # Find matched pairs (toolUse IDs that have corresponding toolResults)
+    matched_tool_ids = all_tool_use_ids & all_tool_result_ids
+
+    orphan_tool_use_count = len(all_tool_use_ids - matched_tool_ids)
+    orphan_tool_result_count = len(all_tool_result_ids - matched_tool_ids)
+
+    if orphan_tool_use_count > 0 or orphan_tool_result_count > 0:
+        logger.info(
+            "Message validation: found orphan tool blocks to clean",
+            extra={
+                "component": "supervisor",
+                "total_tool_use_ids": len(all_tool_use_ids),
+                "total_tool_result_ids": len(all_tool_result_ids),
+                "matched_tool_ids": len(matched_tool_ids),
+                "orphan_tool_use": orphan_tool_use_count,
+                "orphan_tool_result": orphan_tool_result_count,
+                "event": "message_validation_analysis"
+            }
+        )
+
+    # Second pass: clean each message
+    for msg in messages:
+        if not msg:
+            continue
+
+        # Handle both dict and object-style messages
+        if isinstance(msg, dict):
+            role = msg.get('role')
+            content = msg.get('content', [])
+        else:
+            role = getattr(msg, 'role', None)
+            content = getattr(msg, 'content', [])
+
+        if not role:
+            continue
+
+        # Process content blocks
+        if not content or not isinstance(content, list):
+            # Keep messages with simple string content or empty content
+            cleaned_messages.append(msg)
+            continue
+
+        # Clean content blocks based on role
+        cleaned_content = []
+
+        if role == 'assistant':
+            # For assistant messages:
+            # 1. Separate content by type
+            # 2. Reorder: thinking first, then text, then toolUse
+            # 3. Only include toolUse blocks that have matching toolResults
+
+            thinking_blocks = []
+            text_blocks = []
+            tool_use_blocks = []
+            other_blocks = []
+
+            for block in content:
+                if not isinstance(block, dict):
+                    other_blocks.append(block)
+                    continue
+
+                # Identify block type
+                if 'thinking' in block or 'reasoningContent' in block:
+                    thinking_blocks.append(block)
+                elif 'text' in block:
+                    text_blocks.append(block)
+                elif 'toolUse' in block:
+                    # Only include if there's a matching toolResult
+                    tool_use = block['toolUse']
+                    tool_use_id = tool_use.get('toolUseId') if isinstance(tool_use, dict) else getattr(tool_use, 'toolUseId', None)
+                    if tool_use_id and tool_use_id in matched_tool_ids:
+                        tool_use_blocks.append(block)
+                    else:
+                        logger.debug(
+                            "Removing orphan toolUse block",
+                            extra={
+                                "component": "supervisor",
+                                "tool_use_id": tool_use_id[:20] if tool_use_id else None,
+                                "event": "orphan_tool_use_removed"
+                            }
+                        )
+                else:
+                    other_blocks.append(block)
+
+            # Rebuild content in correct order: thinking -> text -> toolUse -> other
+            cleaned_content = thinking_blocks + text_blocks + tool_use_blocks + other_blocks
+
+        elif role == 'user':
+            # For user messages:
+            # Only include toolResult blocks that have matching toolUse
+            for block in content:
+                if not isinstance(block, dict):
+                    cleaned_content.append(block)
+                    continue
+
+                if 'toolResult' in block:
+                    tool_result = block['toolResult']
+                    tool_result_id = tool_result.get('toolUseId') if isinstance(tool_result, dict) else getattr(tool_result, 'toolUseId', None)
+                    if tool_result_id and tool_result_id in matched_tool_ids:
+                        cleaned_content.append(block)
+                    else:
+                        logger.debug(
+                            "Removing orphan toolResult block",
+                            extra={
+                                "component": "supervisor",
+                                "tool_result_id": tool_result_id[:20] if tool_result_id else None,
+                                "event": "orphan_tool_result_removed"
+                            }
+                        )
+                else:
+                    cleaned_content.append(block)
+        else:
+            # For other roles (system, etc.), keep as-is
+            cleaned_content = content
+
+        # Skip empty assistant messages (all content was removed)
+        if role == 'assistant' and not cleaned_content:
+            logger.debug(
+                "Removing empty assistant message after cleaning",
+                extra={"component": "supervisor", "event": "empty_message_removed"}
+            )
+            continue
+
+        # Create cleaned message
+        if isinstance(msg, dict):
+            cleaned_msg = dict(msg)
+            cleaned_msg['content'] = cleaned_content
+        else:
+            # For object-style messages, create a dict copy
+            cleaned_msg = {
+                'role': role,
+                'content': cleaned_content
+            }
+            # Copy other attributes if present
+            for attr in ['name', 'tool_call_id']:
+                if hasattr(msg, attr):
+                    cleaned_msg[attr] = getattr(msg, attr)
+
+        cleaned_messages.append(cleaned_msg)
+
+    if len(cleaned_messages) != len(messages):
+        logger.info(
+            "Message validation: removed empty messages",
+            extra={
+                "component": "supervisor",
+                "original_message_count": len(messages),
+                "cleaned_message_count": len(cleaned_messages),
+                "event": "message_validation_complete"
+            }
+        )
+
+    return cleaned_messages
+
+
 def _create_supervisor_agent(session_id: Optional[str] = None) -> Tuple[Any, Optional[str]]:
     """
     Create a new Supervisor Agent instance per request with session-based conversation history.
@@ -2465,7 +2676,14 @@ def _create_supervisor_agent(session_id: Optional[str] = None) -> Tuple[Any, Opt
     conversation_manager = state['conversation_manager']
     previous_messages = state['messages']
 
-    # Create agent with previous messages to maintain conversation context
+    # Validate and clean messages before using them
+    # This fixes 3 Bedrock API validation errors:
+    # 1. Thinking blocks must come first in assistant messages
+    # 2. toolUse must have matching toolResult
+    # 3. toolResult must have matching toolUse
+    cleaned_messages = _validate_and_clean_messages(previous_messages) if previous_messages else None
+
+    # Create agent with cleaned messages to maintain conversation context
     # The 'messages' parameter initializes the agent's conversation history
     agent = Agent(
         model=model,                          # Shared (stateless)
@@ -2474,16 +2692,17 @@ def _create_supervisor_agent(session_id: Optional[str] = None) -> Tuple[Any, Opt
         tools=_tools,                         # Shared (stateless)
         callback_handler=None,                # No custom callback handler
         conversation_manager=conversation_manager,
-        messages=previous_messages if previous_messages else None  # Load previous conversation
+        messages=cleaned_messages  # Load validated previous conversation
     )
 
     if previous_messages:
         logger.info(
-            "Initialized agent with previous messages from session",
+            "Initialized agent with validated messages from session",
             extra={
                 "component": "supervisor",
                 "session_id": session_id[:20] if session_id else None,
-                "previous_message_count": len(previous_messages),
+                "original_message_count": len(previous_messages),
+                "cleaned_message_count": len(cleaned_messages) if cleaned_messages else 0,
                 "event": "agent_initialized_with_history"
             }
         )
