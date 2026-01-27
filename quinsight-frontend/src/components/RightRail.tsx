@@ -203,7 +203,7 @@ export function RightRail({ sessionMetrics, infrastructureSpend }: RightRailProp
                 </>
               ) : (
                 <p className="text-xs text-emerald-200/60 italic">
-                  Infrastructure spend data not available. Waiting for API response...
+                  No data available
                 </p>
               )}
             </div>

@@ -496,7 +496,10 @@ export default function App() {
   const accumulatedStreamTextRef = useRef<string>('');
   const previousMessageIdsRef = useRef<string[]>([]); // Track all message IDs to identify intermediate messages
   const finalMessageProcessedRef = useRef<Set<string>>(new Set()); // Track which message IDs have received final supervisor_message
-  
+
+  // Track which tools have been rendered progressively (to prevent duplicates)
+  const renderedToolsRef = useRef<Set<string>>(new Set());
+
   // Use refs to track intervals for proper cleanup
   const stepIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const stepTimeoutRefs = useRef<Set<NodeJS.Timeout>>(new Set());
@@ -1296,26 +1299,23 @@ export default function App() {
         return;
       }
 
-      // Handle toolResult messages - mark tool as completed and update pipeline steps
+      // Handle toolResult messages - parse and render tool output progressively
       if (contentItem?.toolResult) {
-        const toolId = contentItem.toolResult.toolUseId;
-        const status = contentItem.toolResult.status;
+        const toolResult = contentItem.toolResult;
+        const toolId = toolResult.toolUseId;
+        const status = toolResult.status;
 
-        console.log('[SUPERVISOR_STREAM_HANDLER] Tool result:', toolId, status);
+        console.log('[SUPERVISOR_STREAM_HANDLER] Tool result received:', toolId, status);
 
-        // Find the tool name from the log entry to determine which stage to update
+        // Update session logs (existing functionality)
         setSessionLogs(prevLogs => {
           const logEntry = prevLogs.find(log => log.id === `tool_${toolId}`);
           if (logEntry) {
-            // Determine stage from the log message
-            // Note: 'results' stage is NOT marked completed here - it's marked completed when final_response arrives
             let stageId: string | null = null;
             if (logEntry.message.includes('metadata')) stageId = 'metadata';
             else if (logEntry.message.includes('SQL') || logEntry.message.includes('query')) stageId = 'sql';
-            // Don't mark 'results' as completed here - wait for final_response
-            // else if (logEntry.message.includes('visualization')) stageId = 'results';
+            else if (logEntry.message.includes('visualization')) stageId = 'results';
 
-            // Update pipeline steps to mark this stage as completed (except 'results')
             if (stageId) {
               setSteps(prevSteps => prevSteps.map(step =>
                 step.id === stageId ? { ...step, status: 'completed' as const } : step
@@ -1323,13 +1323,135 @@ export default function App() {
             }
           }
 
-          // Update the log entry
           return prevLogs.map(log =>
             log.id === `tool_${toolId}`
               ? { ...log, status: 'completed' as const, duration: (new Date().getTime() - log.timestamp.getTime()) / 1000 }
               : log
           );
         });
+
+        // NEW: Parse and render tool results progressively
+        if (status === 'success') {
+          try {
+            const resultContent = toolResult.content;
+            if (resultContent && Array.isArray(resultContent) && resultContent[0]?.text) {
+              const resultText = resultContent[0].text;
+              const toolOutput = JSON.parse(resultText);
+              const agentName = toolOutput._agent_metrics?.agent_name;
+
+              console.log('[PROGRESSIVE_RENDER] Tool completed:', agentName, {
+                hasQuery: !!toolOutput.query,
+                hasData: !!toolOutput.data,
+                hasVisualization: !!toolOutput.visualization
+              });
+
+              // Render based on agent type
+              if (agentName === 'queryexec' && !renderedToolsRef.current.has('queryexec')) {
+                // Mark as rendered
+                renderedToolsRef.current.add('queryexec');
+
+                // Always render SQL query (show "No data available" if empty)
+                console.log('[PROGRESSIVE_RENDER] Rendering query immediately');
+                addConversationMessage('assistant-query', 'Query', { sql: toolOutput.query || '' });
+
+                // Always render data table (show "No data available" if empty)
+                const dataArray = Array.isArray(toolOutput.data) ? toolOutput.data : [];
+                console.log('[PROGRESSIVE_RENDER] Rendering data table immediately:', dataArray.length, 'rows');
+                addConversationMessage('assistant-data', 'Data', {
+                  tableData: dataArray,
+                  convertedData: dataArray,
+                  kpis: []  // KPIs will be updated when viz tool completes
+                });
+
+                // Update pipeline progress
+                setSteps(prevSteps => prevSteps.map(step =>
+                  step.id === 'sql' || step.id === 'execution'
+                    ? { ...step, status: 'completed' as const }
+                    : step
+                ));
+              }
+
+              if (agentName === 'viz' && !renderedToolsRef.current.has('viz')) {
+                // Mark as rendered
+                renderedToolsRef.current.add('viz');
+
+                const viz = toolOutput.visualization || {};
+
+                // Update existing data message with KPIs if available
+                if (viz.kpis && viz.kpis.length > 0) {
+                  console.log('[PROGRESSIVE_RENDER] Updating data message with KPIs');
+                  // Update the last data message to include KPIs
+                  setConversation(prev => {
+                    const lastDataMsgIndex = [...prev].reverse().findIndex(m => m.type === 'assistant-data');
+                    if (lastDataMsgIndex !== -1) {
+                      const actualIndex = prev.length - 1 - lastDataMsgIndex;
+                      const updatedMessages = [...prev];
+                      updatedMessages[actualIndex] = {
+                        ...updatedMessages[actualIndex],
+                        data: {
+                          ...updatedMessages[actualIndex].data,
+                          kpis: viz.kpis
+                        }
+                      };
+                      return updatedMessages;
+                    }
+                    return prev;
+                  });
+                }
+
+                // Always render visualization chart (show "No data available" if empty)
+                console.log('[PROGRESSIVE_RENDER] Rendering visualization immediately');
+                if (viz.chart || viz.visualization) {
+                  const transformed = transformVisualization(viz);
+                  addConversationMessage('assistant-visualization', 'Visualization', {
+                    description: transformed.title,
+                    type: transformed.chartType,
+                    chartData: transformed.chartData,
+                    config: transformed.config,
+                    dataKeys: transformed.dataKeys,
+                    xAxisLabel: transformed.xAxisLabel,
+                    yAxisLabel: transformed.yAxisLabel,
+                    referenceLines: transformed.referenceLines,
+                    gradients: transformed.gradients,
+                    alternativeViews: transformed.alternativeViews
+                  });
+                } else {
+                  // No chart data - render empty visualization
+                  addConversationMessage('assistant-visualization', 'Visualization', {
+                    description: '',
+                    type: '',
+                    chartData: [],
+                    config: {},
+                    dataKeys: []
+                  });
+                }
+
+                // Always render insights (show "No data available" if empty)
+                const insights = viz.insights || {};
+                console.log('[PROGRESSIVE_RENDER] Rendering insights immediately');
+                addConversationMessage('assistant-insights', 'Insights', {
+                  key_findings: insights.key_findings || [],
+                  strategic_analysis: insights.strategic_analysis || [],
+                  recommendations: insights.recommendations || []
+                });
+
+                // Update pipeline progress
+                setSteps(prevSteps => prevSteps.map(step =>
+                  step.id === 'results' ? { ...step, status: 'completed' as const } : step
+                ));
+              }
+
+              // Metadata agent - just log, nothing to render
+              if (agentName === 'metadata') {
+                renderedToolsRef.current.add('metadata');
+                console.log('[PROGRESSIVE_RENDER] Metadata completed (nothing to render)');
+              }
+            }
+          } catch (parseError) {
+            console.error('[PROGRESSIVE_RENDER] Failed to parse tool result:', parseError);
+          }
+        }
+
         return;
       }
 
@@ -1422,59 +1544,79 @@ export default function App() {
         }
       } else {
         // Structured response with query/data/visualization/insights
-        // Add SQL query message
-        if (responseData.query && responseData.query !== 'not_called') {
-          addConversationMessage('assistant-query', 'Query', { sql: responseData.query });
+        // Only render components that weren't already rendered progressively
+        // Always show all 4 cards (with "No data available" if empty)
+
+        // Add SQL query message (only if not already rendered)
+        if (!renderedToolsRef.current.has('queryexec')) {
+          console.log('[FINAL_RESPONSE] Rendering query (not rendered progressively)');
+          const queryValue = (responseData.query && responseData.query !== 'not_called') ? responseData.query : '';
+          addConversationMessage('assistant-query', 'Query', { sql: queryValue });
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping query - already rendered progressively');
         }
 
-        // Add data message (only if there's actual data)
-        if (responseData.data && responseData.data !== 'not_called' && Array.isArray(responseData.data) && responseData.data.length > 0) {
+        // Add data message (only if not already rendered)
+        if (!renderedToolsRef.current.has('queryexec')) {
+          console.log('[FINAL_RESPONSE] Rendering data (not rendered progressively)');
+          const dataArray = (responseData.data && responseData.data !== 'not_called' && Array.isArray(responseData.data))
+            ? responseData.data
+            : [];
           addConversationMessage('assistant-data', 'Data', {
-            tableData: responseData.data,
-            convertedData: responseData.data,
+            tableData: dataArray,
+            convertedData: dataArray,
             kpis: responseData.visualization?.kpis || []
           });
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping data - already rendered progressively');
         }
 
-        // Add visualization message using universal transformer (only if valid visualization data)
-        if (responseData.visualization && responseData.visualization !== 'not_called' && typeof responseData.visualization === 'object') {
-          const viz = responseData.visualization;
-          const transformed = transformVisualization(viz);
+        // Add visualization message (only if not already rendered)
+        if (!renderedToolsRef.current.has('viz')) {
+          console.log('[FINAL_RESPONSE] Rendering visualization (not rendered progressively)');
+          if (responseData.visualization && responseData.visualization !== 'not_called' && typeof responseData.visualization === 'object') {
+            const viz = responseData.visualization;
+            const transformed = transformVisualization(viz);
 
-          console.log('[FINAL_RESPONSE] Visualization transformed:', {
-            chartType: transformed.chartType,
-            chartDataLength: transformed.chartData.length,
-            chartDataSample: transformed.chartData.slice(0, 2),
-            dataKeys: transformed.dataKeys
-          });
-
-          addConversationMessage('assistant-visualization', 'Visualization', {
-            description: transformed.title,
-            type: transformed.chartType,
-            chartData: transformed.chartData,
-            config: transformed.config,
-            dataKeys: transformed.dataKeys,
-            xAxisLabel: transformed.xAxisLabel,
-            yAxisLabel: transformed.yAxisLabel,
-            referenceLines: transformed.referenceLines,
-            gradients: transformed.gradients,
-            alternativeViews: transformed.alternativeViews
-          });
-        }
-
-        // Add insights message (only if there are actual insights)
-        if (responseData.insights && responseData.insights !== 'not_called' && typeof responseData.insights === 'object') {
-          const hasFindings = responseData.insights.key_findings && responseData.insights.key_findings.length > 0;
-          const hasAnalysis = responseData.insights.strategic_analysis && responseData.insights.strategic_analysis.length > 0;
-          const hasRecommendations = responseData.insights.recommendations && responseData.insights.recommendations.length > 0;
-
-          if (hasFindings || hasAnalysis || hasRecommendations) {
-            addConversationMessage('assistant-insights', 'Insights', {
-              key_findings: responseData.insights.key_findings || [],
-              strategic_analysis: responseData.insights.strategic_analysis || [],
-              recommendations: responseData.insights.recommendations || []
+            addConversationMessage('assistant-visualization', 'Visualization', {
+              description: transformed.title,
+              type: transformed.chartType,
+              chartData: transformed.chartData,
+              config: transformed.config,
+              dataKeys: transformed.dataKeys,
+              xAxisLabel: transformed.xAxisLabel,
+              yAxisLabel: transformed.yAxisLabel,
+              referenceLines: transformed.referenceLines,
+              gradients: transformed.gradients,
+              alternativeViews: transformed.alternativeViews
+            });
+          } else {
+            // No visualization data - render empty
+            addConversationMessage('assistant-visualization', 'Visualization', {
+              description: '',
+              type: '',
+              chartData: [],
+              config: {},
+              dataKeys: []
             });
           }
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping visualization - already rendered progressively');
+        }
+
+        // Add insights message (only if not already rendered)
+        if (!renderedToolsRef.current.has('viz')) {
+          console.log('[FINAL_RESPONSE] Rendering insights (not rendered progressively)');
+          const insights = (responseData.insights && responseData.insights !== 'not_called' && typeof responseData.insights === 'object')
+            ? responseData.insights
+            : {};
+          addConversationMessage('assistant-insights', 'Insights', {
+            key_findings: insights.key_findings || [],
+            strategic_analysis: insights.strategic_analysis || [],
+            recommendations: insights.recommendations || []
+          });
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping insights - already rendered progressively');
         }
       }
 
@@ -1546,6 +1688,9 @@ export default function App() {
       accumulatedStreamTextRef.current = '';
       previousMessageIdsRef.current = [];
       finalMessageProcessedRef.current.clear();
+
+      // Reset rendered tools tracking for new query
+      renderedToolsRef.current.clear();
       
       // Clear thinking messages for new query
       setThinkingMessages([]);
@@ -1622,7 +1767,10 @@ export default function App() {
       const errorMessage = handleApiError(error);
       setApiError(errorMessage);
       setIsProcessingConversation(false);
-      
+
+      // Clear rendered tools tracking on error
+      renderedToolsRef.current.clear();
+
       // Add error message to conversation
       addConversationMessage('assistant-streaming', errorMessage);
     }
@@ -1774,10 +1922,15 @@ export default function App() {
 
         // Clear any existing timers
         clearConversationTimers();
-        
+
+        // Reset streaming and rendered tools refs for new query
+        streamingMessageIdRef.current = null;
+        accumulatedStreamTextRef.current = '';
+        renderedToolsRef.current.clear();
+
         // Add user message
         addConversationMessage('user', questionText);
-        
+
         // Create or get session ID
         let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
         if (!currentSessionId) {
@@ -1795,7 +1948,7 @@ export default function App() {
         } else if (currentSessionId !== sessionId) {
           setSessionId(currentSessionId);
         }
-        
+
         // Call FAQ API with supervisor stream handler, progress callback, and thinking callback
         await executeFaqById(
           questionId,
@@ -1822,11 +1975,14 @@ export default function App() {
         const errorMessage = handleApiError(error);
         setApiError(errorMessage);
         setIsProcessingConversation(false);
-        
+
+        // Clear rendered tools tracking on error
+        renderedToolsRef.current.clear();
+
         // Add error message to conversation
         addConversationMessage('assistant-streaming', errorMessage);
       }
-      
+
       return;
     }
     

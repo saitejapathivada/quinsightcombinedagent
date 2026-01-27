@@ -919,7 +919,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       }
 
       // No data available in chart_data
-      return <div className="text-slate-400 text-center py-8">No chart data available</div>;
+      return <div className="text-slate-400 text-center py-8">No data available</div>;
     }
 
     // Default bar chart for other data types (fallback when no chart_data from API)
@@ -928,7 +928,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
 
     // Safety check: ensure tableData exists and has at least one element
     if (!tableData || !Array.isArray(tableData) || tableData.length === 0 || !tableData[0]) {
-      return <div className="text-slate-400 text-center py-8">No data available to visualize</div>;
+      return <div className="text-slate-400 text-center py-8">No data available</div>;
     }
 
     // Transform tableData to ConversationVisualization format
@@ -937,7 +937,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     );
 
     if (!firstDataKey) {
-      return <div className="text-slate-400 text-center py-8">No numeric data to visualize</div>;
+      return <div className="text-slate-400 text-center py-8">No data available</div>;
     }
 
     // Prepare data for ConversationVisualization
@@ -1163,8 +1163,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           </div>
           ) : (
             <div className="text-center py-12">
-              <p className="text-slate-400 text-lg">No data returned</p>
-              <p className="text-slate-500 text-sm mt-2">The query executed successfully but returned no results.</p>
+              <p className="text-slate-400 text-lg">No data available</p>
             </div>
           )}
         </TabsContent>
