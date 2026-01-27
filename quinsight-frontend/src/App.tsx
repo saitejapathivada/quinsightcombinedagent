@@ -1046,12 +1046,24 @@ export default function App() {
                 dashboardRenderedToolsRef.current.add('viz');
 
                 const viz = toolOutput.visualization || {};
-                console.log('[DASHBOARD_PROGRESSIVE] Rendering visualization and insights');
+                console.log('[DASHBOARD_PROGRESSIVE] Rendering visualization and insights', {
+                  hasChart: !!viz.chart,
+                  hasVisualization: !!viz.visualization,
+                  hasInsights: !!viz.insights,
+                  chartType: viz.chart?.type || viz.visualization?.type
+                });
 
                 // Transform visualization
                 const transformed = viz.chart || viz.visualization ? transformVisualization(viz) : null;
+                
+                // Extract xAxisKey and yAxisKey from chart_data (needed for horizontal bar charts)
+                const chartDataObj = viz.chart?.chart_data || viz.visualization?.chart_data;
+                const xAxisKey = chartDataObj?.xAxisKey;
+                const yAxisKey = chartDataObj?.yAxisKey;
 
                 // Update queryResult with visualization data
+                // ResultsStack expects: apiData.visualization.visualization OR apiData.visualization.chart
+                // And apiData.insights at root level
                 setQueryResult(prev => {
                   if (!prev) {
                     return {
@@ -1059,42 +1071,20 @@ export default function App() {
                       data: {
                         sqlQuery: '',
                         tableData: [],
-                        summary: {
-                          visualization: {
-                            kpis: viz.kpis || [],
-                            visualization: transformed ? {
-                              type: transformed.chartType,
-                              title: transformed.title,
-                              chart_data: {
-                                data: transformed.chartData,
-                                dataKeys: transformed.dataKeys,
-                                xAxisLabel: transformed.xAxisLabel,
-                                yAxisLabel: transformed.yAxisLabel
-                              },
-                              referenceLines: transformed.referenceLines,
-                              gradients: transformed.gradients,
-                              config: transformed.config
-                            } : undefined,
-                            insights: viz.insights || {}
-                          }
-                        }
-                      }
-                    };
-                  }
-                  return {
-                    ...prev,
-                    data: {
-                      ...prev.data,
-                      summary: {
-                        ...prev.data?.summary,
+                        summary: {},
                         visualization: {
+                          status: viz.status || 'complete',
                           kpis: viz.kpis || [],
+                          data: viz.data,
+                          // Store chart data in both 'visualization' and 'chart' properties for compatibility
                           visualization: transformed ? {
                             type: transformed.chartType,
                             title: transformed.title,
                             chart_data: {
                               data: transformed.chartData,
                               dataKeys: transformed.dataKeys,
+                              xAxisKey: xAxisKey,
+                              yAxisKey: yAxisKey,
                               xAxisLabel: transformed.xAxisLabel,
                               yAxisLabel: transformed.yAxisLabel
                             },
@@ -1102,18 +1092,93 @@ export default function App() {
                             gradients: transformed.gradients,
                             config: transformed.config
                           } : undefined,
-                          insights: viz.insights || {}
-                        }
+                          chart: transformed ? {
+                            type: transformed.chartType,
+                            title: transformed.title,
+                            chart_data: {
+                              data: transformed.chartData,
+                              dataKeys: transformed.dataKeys,
+                              xAxisKey: xAxisKey,
+                              yAxisKey: yAxisKey,
+                              xAxisLabel: transformed.xAxisLabel,
+                              yAxisLabel: transformed.yAxisLabel
+                            },
+                            referenceLines: transformed.referenceLines,
+                            gradients: transformed.gradients,
+                            config: transformed.config
+                          } : undefined,
+                          insights: viz.insights || {},
+                          metadata: viz.metadata
+                        },
+                        // Store insights at root level (ResultsStack checks both locations)
+                        insights: viz.insights || {}
                       }
+                    };
+                  }
+                  return {
+                    ...prev,
+                    data: {
+                      ...prev.data,
+                      visualization: {
+                        status: viz.status || 'complete',
+                        kpis: viz.kpis || [],
+                        data: viz.data,
+                        // Store chart data in both 'visualization' and 'chart' properties for compatibility
+                        visualization: transformed ? {
+                          type: transformed.chartType,
+                          title: transformed.title,
+                          chart_data: {
+                            data: transformed.chartData,
+                            dataKeys: transformed.dataKeys,
+                            xAxisKey: xAxisKey,
+                            yAxisKey: yAxisKey,
+                            xAxisLabel: transformed.xAxisLabel,
+                            yAxisLabel: transformed.yAxisLabel
+                          },
+                          referenceLines: transformed.referenceLines,
+                          gradients: transformed.gradients,
+                          config: transformed.config
+                        } : undefined,
+                        chart: transformed ? {
+                          type: transformed.chartType,
+                          title: transformed.title,
+                          chart_data: {
+                            data: transformed.chartData,
+                            dataKeys: transformed.dataKeys,
+                            xAxisKey: xAxisKey,
+                            yAxisKey: yAxisKey,
+                            xAxisLabel: transformed.xAxisLabel,
+                            yAxisLabel: transformed.yAxisLabel
+                          },
+                          referenceLines: transformed.referenceLines,
+                          gradients: transformed.gradients,
+                          config: transformed.config
+                        } : undefined,
+                        insights: viz.insights || {},
+                        metadata: viz.metadata
+                      },
+                      // Store insights at root level (ResultsStack checks both locations)
+                      insights: viz.insights || prev.data?.insights
                     }
                   };
                 });
 
-                // Mark visualization and insights tabs as complete
+                // Check if insights actually exist before marking as complete
+                const insightsData = viz.insights || {};
+                const hasRealInsights = 
+                  (insightsData.key_findings && Array.isArray(insightsData.key_findings) && insightsData.key_findings.length > 0) ||
+                  (insightsData.strategic_analysis && Array.isArray(insightsData.strategic_analysis) && insightsData.strategic_analysis.length > 0) ||
+                  (insightsData.recommendations && Array.isArray(insightsData.recommendations) && insightsData.recommendations.length > 0);
+
+                // Mark visualization tab as complete (always complete when viz agent finishes)
+                // Only mark insights tab as complete if real insights exist
                 setDashboardTabStates(prev => ({
                   ...prev,
                   visualization: { status: 'complete', data: transformed },
-                  insights: { status: 'complete', data: viz.insights || {} }
+                  insights: { 
+                    status: hasRealInsights ? 'complete' : 'processing', 
+                    data: insightsData 
+                  }
                 }));
 
                 // Update pipeline steps
@@ -1138,6 +1203,179 @@ export default function App() {
           }
         }
         return;
+      }
+    } else if (event.event_type === 'final_response') {
+      // Handle final_response event for dashboard mode - update insights if they weren't in streamed response
+      const finalEvent = event as FinalResponseStreamEvent;
+      const responseData = finalEvent.data;
+
+      console.log('[DASHBOARD_FINAL_RESPONSE] Processing final_response event:', {
+        hasVisualization: !!responseData.visualization,
+        hasInsights: !!responseData.insights
+      });
+
+      // Check if we have insights in final_response that weren't in the streamed response
+      if (responseData.insights && typeof responseData.insights === 'object' && responseData.insights !== 'not_called') {
+        const finalInsights = responseData.insights;
+        const hasRealInsights = 
+          (finalInsights.key_findings && Array.isArray(finalInsights.key_findings) && finalInsights.key_findings.length > 0) ||
+          (finalInsights.strategic_analysis && Array.isArray(finalInsights.strategic_analysis) && finalInsights.strategic_analysis.length > 0) ||
+          (finalInsights.recommendations && Array.isArray(finalInsights.recommendations) && finalInsights.recommendations.length > 0);
+
+        // Only update if we have real insights
+        if (hasRealInsights) {
+          console.log('[DASHBOARD_FINAL_RESPONSE] Updating insights from final_response');
+          
+          // Update queryResult with insights from final_response
+          setQueryResult(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              data: {
+                ...prev.data,
+                insights: finalInsights,
+                // Also update visualization.insights if it exists
+                visualization: prev.data?.visualization ? {
+                  ...prev.data.visualization,
+                  insights: finalInsights
+                } : undefined
+              }
+            };
+          });
+
+          // Mark insights tab as complete now that we have real insights
+          setDashboardTabStates(prev => ({
+            ...prev,
+            insights: { status: 'complete', data: finalInsights }
+          }));
+        }
+      }
+
+      // Also update visualization if it's in final_response and wasn't in streamed response
+      if (responseData.visualization && 
+          typeof responseData.visualization === 'object' && 
+          responseData.visualization !== 'not_called' &&
+          !dashboardRenderedToolsRef.current.has('viz')) {
+        console.log('[DASHBOARD_FINAL_RESPONSE] Updating visualization from final_response');
+        const viz = responseData.visualization;
+        const transformed = transformVisualization(viz);
+        
+        // Extract xAxisKey and yAxisKey from chart_data
+        const chartDataObj = viz.chart?.chart_data || viz.visualization?.chart_data;
+        const xAxisKey = chartDataObj?.xAxisKey;
+        const yAxisKey = chartDataObj?.yAxisKey;
+
+        setQueryResult(prev => {
+          if (!prev) {
+            return {
+              success: true,
+              data: {
+                sqlQuery: '',
+                tableData: [],
+                summary: {},
+                visualization: {
+                  status: viz.status || 'complete',
+                  kpis: viz.kpis || [],
+                  data: viz.data,
+                  visualization: transformed ? {
+                    type: transformed.chartType,
+                    title: transformed.title,
+                    chart_data: {
+                      data: transformed.chartData,
+                      dataKeys: transformed.dataKeys,
+                      xAxisKey: xAxisKey,
+                      yAxisKey: yAxisKey,
+                      xAxisLabel: transformed.xAxisLabel,
+                      yAxisLabel: transformed.yAxisLabel
+                    },
+                    referenceLines: transformed.referenceLines,
+                    gradients: transformed.gradients,
+                    config: transformed.config
+                  } : undefined,
+                  chart: transformed ? {
+                    type: transformed.chartType,
+                    title: transformed.title,
+                    chart_data: {
+                      data: transformed.chartData,
+                      dataKeys: transformed.dataKeys,
+                      xAxisKey: xAxisKey,
+                      yAxisKey: yAxisKey,
+                      xAxisLabel: transformed.xAxisLabel,
+                      yAxisLabel: transformed.yAxisLabel
+                    },
+                    referenceLines: transformed.referenceLines,
+                    gradients: transformed.gradients,
+                    config: transformed.config
+                  } : undefined,
+                  insights: viz.insights || responseData.insights || {},
+                  metadata: viz.metadata
+                },
+                insights: responseData.insights || viz.insights || {}
+              }
+            };
+          }
+          return {
+            ...prev,
+            data: {
+              ...prev.data,
+              visualization: {
+                status: viz.status || 'complete',
+                kpis: viz.kpis || [],
+                data: viz.data,
+                visualization: transformed ? {
+                  type: transformed.chartType,
+                  title: transformed.title,
+                  chart_data: {
+                    data: transformed.chartData,
+                    dataKeys: transformed.dataKeys,
+                    xAxisKey: xAxisKey,
+                    yAxisKey: yAxisKey,
+                    xAxisLabel: transformed.xAxisLabel,
+                    yAxisLabel: transformed.yAxisLabel
+                  },
+                  referenceLines: transformed.referenceLines,
+                  gradients: transformed.gradients,
+                  config: transformed.config
+                } : undefined,
+                chart: transformed ? {
+                  type: transformed.chartType,
+                  title: transformed.title,
+                  chart_data: {
+                    data: transformed.chartData,
+                    dataKeys: transformed.dataKeys,
+                    xAxisKey: xAxisKey,
+                    yAxisKey: yAxisKey,
+                    xAxisLabel: transformed.xAxisLabel,
+                    yAxisLabel: transformed.yAxisLabel
+                  },
+                  referenceLines: transformed.referenceLines,
+                  gradients: transformed.gradients,
+                  config: transformed.config
+                } : undefined,
+                insights: viz.insights || responseData.insights || prev.data?.visualization?.insights,
+                metadata: viz.metadata
+              },
+              insights: responseData.insights || viz.insights || prev.data?.insights
+            }
+          };
+        });
+
+        const insightsData = viz.insights || responseData.insights || {};
+        const hasRealInsights = 
+          (insightsData.key_findings && Array.isArray(insightsData.key_findings) && insightsData.key_findings.length > 0) ||
+          (insightsData.strategic_analysis && Array.isArray(insightsData.strategic_analysis) && insightsData.strategic_analysis.length > 0) ||
+          (insightsData.recommendations && Array.isArray(insightsData.recommendations) && insightsData.recommendations.length > 0);
+
+        setDashboardTabStates(prev => ({
+          ...prev,
+          visualization: { status: 'complete', data: transformed },
+          insights: { 
+            status: hasRealInsights ? 'complete' : 'processing', 
+            data: insightsData 
+          }
+        }));
+
+        dashboardRenderedToolsRef.current.add('viz');
       }
     }
   };
