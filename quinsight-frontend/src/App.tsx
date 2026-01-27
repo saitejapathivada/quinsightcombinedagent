@@ -703,6 +703,10 @@ export default function App() {
     setApiError(null);
     setDashboardSessionLogs([]);
     setDashboardCurrentThinking('');
+    // Reset output card and tab states to show welcome screen
+    setShowDashboardOutputCard(false);
+    setDashboardTabStates(initialTabStates);
+    dashboardRenderedToolsRef.current.clear();
   };
 
   const resetDashboardSteps = () => {
