@@ -195,17 +195,25 @@ export function ConversationView({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h4 className="font-medium text-primary">📝 Query</h4>
-                  <button
-                    onClick={() => copyToClipboard(message.data?.sql || '')}
-                    className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/50 transition-colors"
-                    title="Copy query"
-                  >
-                    <Copy className="w-4 h-4" />
-                  </button>
+                  {message.data?.sql && (
+                    <button
+                      onClick={() => copyToClipboard(message.data?.sql || '')}
+                      className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/50 transition-colors"
+                      title="Copy query"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
-                <pre className="bg-muted/20 p-3 rounded text-sm overflow-x-auto">
-                  <code>{message.data?.sql}</code>
-                </pre>
+                {message.data?.sql ? (
+                  <pre className="bg-muted/20 p-3 rounded text-sm overflow-x-auto">
+                    <code>{message.data.sql}</code>
+                  </pre>
+                ) : (
+                  <div className="bg-muted/20 p-4 rounded text-center text-muted-foreground text-sm">
+                    No data available
+                  </div>
+                )}
               </div>
             )}
             
@@ -246,7 +254,7 @@ export function ConversationView({
                   <div className="flex items-center gap-2 mb-3">
                     <span className="text-sm font-medium">Total Records:</span>
                     <span className="text-lg font-semibold text-primary">
-                      {message.data?.tableData?.length ? formatNumber(message.data.tableData.length) : '0'}
+                      {message.data?.tableData?.length ? message.data.tableData.length.toLocaleString() : '0'}
                     </span>
                   </div>
 
@@ -397,6 +405,16 @@ export function ConversationView({
                       </li>
                     ))}
                   </ul>
+                )}
+
+                {/* No data available fallback */}
+                {(!message.data?.key_findings || message.data.key_findings.length === 0) &&
+                 (!message.data?.strategic_analysis || message.data.strategic_analysis.length === 0) &&
+                 (!message.data?.recommendations || message.data.recommendations.length === 0) &&
+                 (!message.data?.insights || !Array.isArray(message.data.insights) || message.data.insights.length === 0) && (
+                  <div className="bg-muted/20 p-4 rounded text-center text-muted-foreground text-sm">
+                    No data available
+                  </div>
                 )}
               </div>
             )}

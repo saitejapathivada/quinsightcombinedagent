@@ -220,6 +220,13 @@ interface ResultsStackProps {
     // Message for conversational responses (when no structured data is returned)
     message?: string;
   };
+  // Tab states for progressive rendering (blinking indicators)
+  tabStates?: {
+    query: { status: 'pending' | 'processing' | 'complete'; data: any };
+    data: { status: 'pending' | 'processing' | 'complete'; data: any };
+    visualization: { status: 'pending' | 'processing' | 'complete'; data: any };
+    insights: { status: 'pending' | 'processing' | 'complete'; data: any };
+  };
 }
 
 type SentimentType = 'positive' | 'negative' | null;
@@ -360,8 +367,38 @@ const DONUT_GRADIENTS = [
 // If API data is not available, an empty state is shown
 
 export { ResultsStack };
-export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }: ResultsStackProps) {
-  console.log('[ResultsStack] Component rendering, isVisible:', isVisible, 'query:', query?.substring(0, 50));
+
+// Tab Status Indicator Component - shows blinking/complete dots
+// forceProcessing: when true, always show processing state (used when data hasn't arrived yet)
+const TabStatusIndicator = ({ status, forceProcessing = false }: { status: 'pending' | 'processing' | 'complete'; forceProcessing?: boolean }) => {
+  const effectiveStatus = forceProcessing ? 'processing' : status;
+
+  if (effectiveStatus === 'complete') {
+    return (
+      <span
+        style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#4ade80', display: 'inline-block', flexShrink: 0 }}
+      />
+    );
+  }
+  if (effectiveStatus === 'processing') {
+    // Yellow blinking dot for processing state - using same pattern as green pulse
+    return (
+      <div
+        className="w-2 h-2 rounded-full animate-pulse"
+        style={{ backgroundColor: '#eab308', flexShrink: 0 }}
+      />
+    );
+  }
+  // pending - gray dot
+  return (
+    <span
+      style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#64748b', display: 'inline-block', flexShrink: 0 }}
+    />
+  );
+};
+
+export default function ResultsStack({ isVisible, query, onSaveQuery, apiData, tabStates }: ResultsStackProps) {
+  console.log('[ResultsStack] Component rendering, isVisible:', isVisible, 'query:', query?.substring(0, 50), 'tabStates:', tabStates);
 
   const [activeTab, setActiveTab] = useState("data");
   const [sentiment, setSentiment] = useState<SentimentType>(null);
@@ -379,27 +416,35 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     return null;
   }
 
-  // Show component if apiData exists (even if tableData is empty) - we want to show the query
-  // Only hide if apiData doesn't exist at all (still processing)
-  if (!apiData) {
-    console.log('[ResultsStack] Early return - no apiData');
+  // Progressive rendering: show loading state if tabStates is provided (even without apiData)
+  // This allows the output card to appear immediately with loading skeletons
+  if (!apiData && !tabStates) {
+    console.log('[ResultsStack] Early return - no apiData and no tabStates');
     return null;
   }
 
-  console.log('[ResultsStack] apiData received:', {
-    hasVisualization: !!apiData.visualization,
-    hasNestedVisualization: !!apiData.visualization?.visualization,
-    hasChart: !!apiData.visualization?.chart,
-    chartType: apiData.visualization?.chart?.type || apiData.visualization?.visualization?.type,
-    hasChartData: !!(apiData.visualization?.chart?.chart_data || apiData.visualization?.visualization?.chart_data),
-    chartDataKeys: Object.keys(apiData.visualization?.chart?.chart_data || apiData.visualization?.visualization?.chart_data || {}),
-    chartDataLength: (apiData.visualization?.chart?.chart_data?.data || apiData.visualization?.visualization?.chart_data?.data)?.length,
-    tableDataLength: apiData.tableData?.length,
-    apiDataKeys: Object.keys(apiData || {})
-  });
+  // If we have tabStates but no apiData, we're in progressive loading mode
+  const isLoadingMode = !apiData && !!tabStates;
 
-  // Check if we have data
-  const hasData = apiData.tableData && Array.isArray(apiData.tableData) && apiData.tableData.length > 0 && apiData.tableData[0];
+  // Only log apiData details if apiData exists
+  if (apiData) {
+    console.log('[ResultsStack] apiData received:', {
+      hasVisualization: !!apiData.visualization,
+      hasNestedVisualization: !!apiData.visualization?.visualization,
+      hasChart: !!apiData.visualization?.chart,
+      chartType: apiData.visualization?.chart?.type || apiData.visualization?.visualization?.type,
+      hasChartData: !!(apiData.visualization?.chart?.chart_data || apiData.visualization?.visualization?.chart_data),
+      chartDataKeys: Object.keys(apiData.visualization?.chart?.chart_data || apiData.visualization?.visualization?.chart_data || {}),
+      chartDataLength: (apiData.visualization?.chart?.chart_data?.data || apiData.visualization?.visualization?.chart_data?.data)?.length,
+      tableDataLength: apiData.tableData?.length,
+      apiDataKeys: Object.keys(apiData || {})
+    });
+  } else {
+    console.log('[ResultsStack] Progressive loading mode - no apiData yet, tabStates:', tabStates);
+  }
+
+  // Check if we have data (safe access with optional chaining)
+  const hasData = apiData?.tableData && Array.isArray(apiData.tableData) && apiData.tableData.length > 0 && apiData.tableData[0];
 
   // Extract axis labels from config (supports both new and old formats)
   // Support both visualization.visualization and visualization.chart paths
@@ -431,33 +476,35 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     return '';
   };
 
-  // Use API data only
+  // Use API data only (with safe access for loading mode)
   // Support both visualization.visualization and visualization.chart paths from backend
-  const chartData = apiData.visualization?.visualization || apiData.visualization?.chart;
+  const chartData = apiData?.visualization?.visualization || apiData?.visualization?.chart;
 
-  console.log('[ResultsStack] Extracted chartData:', {
-    chartDataExists: !!chartData,
-    chartDataType: chartData?.type,
-    chartDataTitle: chartData?.title,
-    hasChartData: !!chartData?.chart_data,
-    chartDataInnerKeys: Object.keys(chartData?.chart_data || {}),
-    chartDataInnerDataLength: chartData?.chart_data?.data?.length,
-    firstDataPoint: chartData?.chart_data?.data?.[0]
-  });
+  if (chartData) {
+    console.log('[ResultsStack] Extracted chartData:', {
+      chartDataExists: !!chartData,
+      chartDataType: chartData?.type,
+      chartDataTitle: chartData?.title,
+      hasChartData: !!chartData?.chart_data,
+      chartDataInnerKeys: Object.keys(chartData?.chart_data || {}),
+      chartDataInnerDataLength: chartData?.chart_data?.data?.length,
+      firstDataPoint: chartData?.chart_data?.data?.[0]
+    });
+  }
 
   const data = {
     type: chartData?.type || 'default',
-    tableData: apiData.tableData || [], // Ensure it's always an array
-    summary: apiData.summary
+    tableData: apiData?.tableData || [], // Ensure it's always an array
+    summary: apiData?.summary
   };
 
-  const sqlQuery = apiData.sqlQuery || '-- SQL query will be generated by backend';
-  const visualization = apiData.visualization;
+  const sqlQuery = apiData?.sqlQuery || '';
+  const visualization = apiData?.visualization;
 
   // Merge insights from both visualization.insights AND root-level apiData.insights
   // Backend sends insights at root level (apiData.insights), not nested in visualization
   // Use same defensive parsing as conversation mode (App.tsx lines 1086-1097)
-  const rawInsights = apiData.insights;
+  const rawInsights = apiData?.insights;
   const rawVizInsights = visualization?.insights;
 
   // Type guard: check if object and not array (matches conversation mode)
@@ -480,13 +527,13 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                       mergedInsights.strategic_analysis.length > 0 ||
                       mergedInsights.recommendations.length > 0;
   const hasVisualization = !!chartData;
-  const isMessageOnly = apiData.message &&
+  const isMessageOnly = apiData?.message &&
                         !hasData &&
                         !hasVisualization &&
                         !hasInsights &&
-                        (!apiData.sqlQuery ||
-                         apiData.sqlQuery === '-- SQL query will be generated by backend' ||
-                         apiData.sqlQuery === 'not_called');
+                        (!apiData?.sqlQuery ||
+                         apiData?.sqlQuery === '-- SQL query will be generated by backend' ||
+                         apiData?.sqlQuery === 'not_called');
 
   // Icon mapping for KPIs
   const getKpiIcon = (iconName: string) => {
@@ -679,7 +726,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           feedback: 'like',
           question: query,
           query: sqlQuery,
-          data: apiData.tableData || [],
+          data: apiData?.tableData || [],
           activeRole,
           visualization: chartData || undefined,
           insights,
@@ -744,7 +791,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           feedback: 'dislike',
           question: query,
           query: sqlQuery,
-          data: apiData.tableData || [],
+          data: apiData?.tableData || [],
           activeRole,
           visualization: chartData || undefined,
           insights,
@@ -833,7 +880,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       if (chartType === 'table') {
         // For table type, show the actual data table
         // The chart_data contains the data to display
-        const tableRows = chartInnerData.data || apiData.tableData || [];
+        const tableRows = chartInnerData.data || apiData?.tableData || [];
         const columns = visualization?.data?.columns || Object.keys(tableRows[0] || {});
         
         if (tableRows.length === 0) {
@@ -919,7 +966,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       }
 
       // No data available in chart_data
-      return <div className="text-slate-400 text-center py-8">No chart data available</div>;
+      return <div className="text-slate-400 text-center py-8">No data available</div>;
     }
 
     // Default bar chart for other data types (fallback when no chart_data from API)
@@ -928,7 +975,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
 
     // Safety check: ensure tableData exists and has at least one element
     if (!tableData || !Array.isArray(tableData) || tableData.length === 0 || !tableData[0]) {
-      return <div className="text-slate-400 text-center py-8">No data available to visualize</div>;
+      return <div className="text-slate-400 text-center py-8">No data available</div>;
     }
 
     // Transform tableData to ConversationVisualization format
@@ -937,7 +984,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
     );
 
     if (!firstDataKey) {
-      return <div className="text-slate-400 text-center py-8">No numeric data to visualize</div>;
+      return <div className="text-slate-400 text-center py-8">No data available</div>;
     }
 
     // Prepare data for ConversationVisualization
@@ -1108,30 +1155,44 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
       {isMessageOnly ? (
         <div className="p-6">
           <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
-            <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">{apiData.message ? parseMarkdownBold(apiData.message) : ''}</p>
+            <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">{apiData?.message ? parseMarkdownBold(apiData.message) : ''}</p>
           </div>
         </div>
       ) : (
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <div className="border-b border-slate-700">
           <TabsList className="grid w-full grid-cols-4 bg-transparent h-12">
-            <TabsTrigger value="data" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400">
-              Data
+            <TabsTrigger value="data" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400 flex items-center justify-center gap-2">
+              <span>Data</span>
+              {tabStates && <TabStatusIndicator status={tabStates.data.status} forceProcessing={isLoadingMode} />}
             </TabsTrigger>
-            <TabsTrigger value="visualization" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400">
-              Visualization
+            <TabsTrigger value="visualization" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400 flex items-center justify-center gap-2">
+              <span>Visualization</span>
+              {tabStates && <TabStatusIndicator status={tabStates.visualization.status} forceProcessing={isLoadingMode} />}
             </TabsTrigger>
-            <TabsTrigger value="insights" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400">
-              Insights
+            <TabsTrigger value="insights" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400 flex items-center justify-center gap-2">
+              <span>Insights</span>
+              {tabStates && <TabStatusIndicator status={tabStates.insights.status} forceProcessing={isLoadingMode} />}
             </TabsTrigger>
-            <TabsTrigger value="query" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400">
-              Query
+            <TabsTrigger value="query" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400 flex items-center justify-center gap-2">
+              <span>Query</span>
+              {tabStates && <TabStatusIndicator status={tabStates.query.status} forceProcessing={isLoadingMode} />}
             </TabsTrigger>
           </TabsList>
         </div>
 
         <TabsContent value="data" className="p-6">
-          {hasData && data.tableData[0] ? (
+          {/* Show loading skeleton if tab is processing */}
+          {tabStates?.data.status === 'processing' ? (
+            <div className="space-y-3">
+              <div className="h-4 bg-slate-700/50 rounded animate-pulse w-full" />
+              <div className="h-4 bg-slate-700/50 rounded animate-pulse w-5/6" />
+              <div className="h-4 bg-slate-700/50 rounded animate-pulse w-4/6" />
+              <div className="text-center py-4">
+                <p className="text-slate-400 text-sm">Loading data...</p>
+              </div>
+            </div>
+          ) : hasData && data.tableData[0] ? (
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
@@ -1148,9 +1209,9 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                   <TableRow key={index} className="border-slate-700">
                     {Object.entries(row).map(([key, value]: [string, any]) => (
                       <TableCell key={key} className="text-slate-200">
-                        {isCurrencyField(key) 
+                        {isCurrencyField(key)
                           ? formatCurrency(value)
-                          : typeof value === 'number' 
+                          : typeof value === 'number'
                             ? formatNumber(value)
                             : value
                         }
@@ -1163,17 +1224,36 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
           </div>
           ) : (
             <div className="text-center py-12">
-              <p className="text-slate-400 text-lg">No data returned</p>
-              <p className="text-slate-500 text-sm mt-2">The query executed successfully but returned no results.</p>
+              <p className="text-slate-400 text-lg">No data available</p>
             </div>
           )}
         </TabsContent>
 
         <TabsContent value="visualization" className="p-6">
-          {renderVisualization()}
+          {/* Show loading skeleton if tab is processing */}
+          {tabStates?.visualization.status === 'processing' || tabStates?.visualization.status === 'pending' ? (
+            <div className="space-y-4">
+              <div className="h-64 bg-slate-700/30 rounded-lg animate-pulse flex items-center justify-center">
+                <p className="text-slate-400 text-sm">Loading visualization...</p>
+              </div>
+            </div>
+          ) : (
+            renderVisualization()
+          )}
         </TabsContent>
 
         <TabsContent value="insights" className="p-6">
+          {/* Show loading skeleton if tab is processing */}
+          {tabStates?.insights.status === 'processing' || tabStates?.insights.status === 'pending' ? (
+            <div className="space-y-4">
+              <div className="h-20 bg-slate-700/30 rounded-lg animate-pulse" />
+              <div className="h-16 bg-slate-700/30 rounded-lg animate-pulse" />
+              <div className="h-16 bg-slate-700/30 rounded-lg animate-pulse" />
+              <div className="text-center py-4">
+                <p className="text-slate-400 text-sm">Loading insights...</p>
+              </div>
+            </div>
+          ) : (
           <div className="space-y-6">
             {/* KPIs Section */}
             {visualization?.kpis && visualization.kpis.length > 0 && (
@@ -1243,7 +1323,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                 <div className="w-6 h-6 rounded-full bg-cyan-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
                   <Info className="w-3 h-3 text-cyan-400" />
                 </div>
-                <p className="text-slate-200 leading-relaxed">{parseMarkdownBold(insight)}</p>
+                <p className="text-slate-200 leading-relaxed">{insight ? parseMarkdownBold(insight) : ''}</p>
               </div>
             ))}
                 </div>
@@ -1260,7 +1340,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                       <div className="w-6 h-6 rounded-full bg-purple-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
                         <Info className="w-3 h-3 text-purple-400" />
                       </div>
-                      <p className="text-slate-200 leading-relaxed">{parseMarkdownBold(analysis)}</p>
+                      <p className="text-slate-200 leading-relaxed">{analysis ? parseMarkdownBold(analysis) : ''}</p>
                     </div>
                   ))}
                 </div>
@@ -1308,7 +1388,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
                               </span>
                             )}
                           </div>
-                          <p className="text-slate-200 leading-relaxed">{parseMarkdownBold(rec.text)}</p>
+                          <p className="text-slate-200 leading-relaxed">{rec.text ? parseMarkdownBold(rec.text) : ''}</p>
                           
                           {/* v2: Metrics display */}
                           {rec.metrics && (rec.metrics.impact || rec.metrics.deviation) && (
@@ -1348,17 +1428,32 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
             )}
 
             {/* Show empty state if no insights data */}
-            {(!visualization?.kpis || visualization.kpis.length === 0) && 
-             generateInsights().length === 0 && 
+            {(!visualization?.kpis || visualization.kpis.length === 0) &&
+             generateInsights().length === 0 &&
              generateRecommendations().length === 0 && (
               <div className="text-center py-12">
                 <p className="text-slate-400">No insights available</p>
               </div>
             )}
           </div>
+          )}
         </TabsContent>
 
         <TabsContent value="query" className="p-6">
+          {/* Show loading skeleton if tab is processing */}
+          {tabStates?.query.status === 'processing' ? (
+            <div className="bg-slate-800 rounded-lg p-4 border border-slate-700">
+              <div className="h-4 bg-slate-700/50 rounded animate-pulse w-1/4 mb-4" />
+              <div className="space-y-2">
+                <div className="h-3 bg-slate-700/50 rounded animate-pulse w-full" />
+                <div className="h-3 bg-slate-700/50 rounded animate-pulse w-5/6" />
+                <div className="h-3 bg-slate-700/50 rounded animate-pulse w-4/6" />
+              </div>
+              <div className="text-center py-4">
+                <p className="text-slate-400 text-sm">Loading query...</p>
+              </div>
+            </div>
+          ) : (
           <div className="bg-slate-800 rounded-lg p-4 border border-slate-700">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
@@ -1378,6 +1473,7 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData }:
               {sqlQuery}
             </pre>
           </div>
+          )}
         </TabsContent>
       </Tabs>
       )}

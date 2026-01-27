@@ -194,7 +194,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
     return (
       <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
         <div className="text-center text-slate-400">
-          No visualization data available. Waiting for API response...
+          No data available
         </div>
       </div>
     );
@@ -1261,7 +1261,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
     return (
       <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
         <div className="text-center text-slate-400">
-          Chart type "{type}" not supported or no data available.
+          No data available
         </div>
       </div>
     );
@@ -1275,7 +1275,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
     return (
       <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-6">
         <div className="text-center text-slate-400">
-          Chart type "{type}" not supported or renderVisualization returned null.
+          No data available
         </div>
       </div>
     );

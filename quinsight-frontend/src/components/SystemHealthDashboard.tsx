@@ -212,7 +212,7 @@ export function SystemHealthDashboard({ systemMetrics = [], databaseMetrics = []
           </div>
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground/60 italic">
-              No system metrics available. Waiting for API response...
+              No data available
             </p>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-700/30">
@@ -243,7 +243,7 @@ export function SystemHealthDashboard({ systemMetrics = [], databaseMetrics = []
           </div>
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground/60 italic">
-              No database metrics available. Waiting for API response...
+              No data available
             </p>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-700/30">

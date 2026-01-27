@@ -169,6 +169,32 @@ export default function App() {
   // Ref to track dashboard app state (for use in callbacks to avoid stale closures)
   const dashboardAppStateRef = useRef<AppState>(dashboardAppState);
 
+  // Dashboard tab states for progressive rendering
+  // Each tab tracks: 'pending' (waiting) | 'processing' (blinking) | 'complete' (green)
+  type TabStatus = 'pending' | 'processing' | 'complete';
+  interface DashboardTabStates {
+    query: { status: TabStatus; data: any };
+    data: { status: TabStatus; data: any };
+    visualization: { status: TabStatus; data: any };
+    insights: { status: TabStatus; data: any };
+  }
+  const initialTabStates: DashboardTabStates = {
+    query: { status: 'pending', data: null },
+    data: { status: 'pending', data: null },
+    visualization: { status: 'pending', data: null },
+    insights: { status: 'pending', data: null }
+  };
+  const [dashboardTabStates, setDashboardTabStates] = usePersistedSessionState<DashboardTabStates>(
+    'quinsight-dashboard-tab-states',
+    initialTabStates
+  );
+  const [showDashboardOutputCard, setShowDashboardOutputCard] = usePersistedSessionState<boolean>(
+    'quinsight-dashboard-show-output',
+    false
+  );
+  // Ref to track rendered tools in dashboard mode (prevents duplicate renders)
+  const dashboardRenderedToolsRef = useRef(new Set<string>());
+
   // Initialize Azure AD and check authentication on mount
   useEffect(() => {
     const initializeAuth = async () => {
@@ -485,6 +511,7 @@ export default function App() {
     []
   );
   const [isProcessingConversation, setIsProcessingConversation] = useState(false);
+  const [pendingLockRelease, setPendingLockRelease] = useState<number | null>(null); // Query sequence waiting for lock release
   const [conversationSessionKey, _setConversationSessionKey] = useState(0);
   const [savedConversations, setSavedConversations] = useState<{id: string, title: string, messages: ConversationMessage[], timestamp: Date}[]>([]);
   const [_thinkingMessages, setThinkingMessages] = useState<ConversationMessage[]>([]); // Store intermediate thinking messages
@@ -496,7 +523,17 @@ export default function App() {
   const accumulatedStreamTextRef = useRef<string>('');
   const previousMessageIdsRef = useRef<string[]>([]); // Track all message IDs to identify intermediate messages
   const finalMessageProcessedRef = useRef<Set<string>>(new Set()); // Track which message IDs have received final supervisor_message
-  
+
+  // Track which tools have been rendered progressively (to prevent duplicates)
+  const renderedToolsRef = useRef<Set<string>>(new Set());
+
+  // Track query sequence to ignore stale responses from previous queries
+  // This is incremented each time a new query starts
+  const querySequenceRef = useRef<number>(0);
+
+  // Track dashboard query sequence to ignore stale responses from previous queries (same as conversation mode)
+  const dashboardQuerySequenceRef = useRef<number>(0);
+
   // Use refs to track intervals for proper cleanup
   const stepIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const stepTimeoutRefs = useRef<Set<NodeJS.Timeout>>(new Set());
@@ -537,6 +574,34 @@ export default function App() {
       setIsRightSidebarCollapsed(JSON.parse(storedRightCollapsed));
     }
   }, []);
+
+  // Release lock after viz message is actually PAINTED on screen
+  useEffect(() => {
+    if (pendingLockRelease !== null) {
+      // Check if viz message exists in conversation (in memory)
+      const hasVizMessage = conversation.some(m => m.type === 'assistant-visualization');
+      const hasInsightsMessage = conversation.some(m => m.type === 'assistant-insights');
+
+      if (hasVizMessage && hasInsightsMessage) {
+        // Wait for browser to actually PAINT the screen
+        // Double requestAnimationFrame ensures the paint is complete
+        // First RAF: scheduled before next paint
+        // Second RAF: scheduled after the paint completes
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            // Verify this is still the current query (not a stale pending release)
+            if (pendingLockRelease === querySequenceRef.current) {
+              console.log('[LOCK_RELEASE] Viz and Insights PAINTED on screen - releasing lock for sequence:', pendingLockRelease);
+              setIsProcessingConversation(false);
+            } else {
+              console.log('[LOCK_RELEASE] Stale pending release - sequence mismatch:', pendingLockRelease, 'vs current:', querySequenceRef.current);
+            }
+            setPendingLockRelease(null);
+          });
+        });
+      }
+    }
+  }, [conversation, pendingLockRelease]);
 
   // Save data to localStorage whenever it changes
   // Saved queries are now stored in backend, no longer using localStorage
@@ -888,6 +953,195 @@ export default function App() {
     setDashboardCurrentThinking(thinkingData.thinking);
   };
 
+  // Dashboard-specific supervisor stream handler for progressive rendering
+  const handleDashboardSupervisorStream = (event: SupervisorStreamEvent, querySequence?: number) => {
+    // Check if this event belongs to the current query (sequence check) - prevents stale results from Q1 appearing in Q2
+    if (querySequence !== undefined && querySequence !== dashboardQuerySequenceRef.current) {
+      console.log('[DASHBOARD_SUPERVISOR_STREAM] Ignoring stale event from query', querySequence, '- current is', dashboardQuerySequenceRef.current);
+      return;
+    }
+
+    console.log('[DASHBOARD_SUPERVISOR_STREAM] Event received:', event.event_type, 'sequence:', querySequence);
+
+    if (event.event_type === 'supervisor_message') {
+      const messageEvent = event as SupervisorMessageEvent;
+      const contentItem = messageEvent.data.content[0];
+
+      // Handle toolUse - update tab to 'processing' (blinking)
+      if (contentItem?.toolUse) {
+        const toolName = contentItem.toolUse.name;
+        console.log('[DASHBOARD_SUPERVISOR_STREAM] Tool called:', toolName);
+
+        // Set appropriate tabs to processing based on which tool is running
+        if (toolName === 'query_exec_agent_tool') {
+          setDashboardTabStates(prev => ({
+            ...prev,
+            query: { ...prev.query, status: 'processing' },
+            data: { ...prev.data, status: 'processing' }
+          }));
+        } else if (toolName === 'visualization_agent_tool') {
+          setDashboardTabStates(prev => ({
+            ...prev,
+            visualization: { ...prev.visualization, status: 'processing' },
+            insights: { ...prev.insights, status: 'processing' }
+          }));
+        }
+        return;
+      }
+
+      // Handle toolResult - parse and update tab data progressively
+      if (contentItem?.toolResult) {
+        const toolResult = contentItem.toolResult;
+        const status = toolResult.status;
+
+        if (status === 'success') {
+          try {
+            const resultContent = toolResult.content;
+            if (resultContent && Array.isArray(resultContent) && resultContent[0]?.text) {
+              const resultText = resultContent[0].text;
+              const toolOutput = JSON.parse(resultText);
+              const agentName = toolOutput._agent_metrics?.agent_name;
+
+              console.log('[DASHBOARD_PROGRESSIVE] Tool completed:', agentName, {
+                hasQuery: !!toolOutput.query,
+                hasData: !!toolOutput.data,
+                hasVisualization: !!toolOutput.visualization
+              });
+
+              // Handle queryexec agent result
+              if (agentName === 'queryexec' && !dashboardRenderedToolsRef.current.has('queryexec')) {
+                dashboardRenderedToolsRef.current.add('queryexec');
+
+                const dataArray = Array.isArray(toolOutput.data) ? toolOutput.data : [];
+                console.log('[DASHBOARD_PROGRESSIVE] Rendering query and data:', dataArray.length, 'rows');
+
+                // Update queryResult with partial data (query + data)
+                setQueryResult(prev => ({
+                  success: true,
+                  data: {
+                    ...prev?.data,
+                    sqlQuery: toolOutput.query || '',
+                    tableData: dataArray,
+                    summary: prev?.data?.summary || {}
+                  }
+                }));
+
+                // Mark query and data tabs as complete
+                setDashboardTabStates(prev => ({
+                  ...prev,
+                  query: { status: 'complete', data: toolOutput.query || '' },
+                  data: { status: 'complete', data: dataArray }
+                }));
+
+                // Update pipeline steps
+                setDashboardSteps(prevSteps => prevSteps.map(step =>
+                  step.id === 'sql' || step.id === 'execution'
+                    ? { ...step, status: 'completed' as const }
+                    : step
+                ));
+              }
+
+              // Handle viz agent result
+              if (agentName === 'viz' && !dashboardRenderedToolsRef.current.has('viz')) {
+                dashboardRenderedToolsRef.current.add('viz');
+
+                const viz = toolOutput.visualization || {};
+                console.log('[DASHBOARD_PROGRESSIVE] Rendering visualization and insights');
+
+                // Transform visualization
+                const transformed = viz.chart || viz.visualization ? transformVisualization(viz) : null;
+
+                // Update queryResult with visualization data
+                setQueryResult(prev => {
+                  if (!prev) {
+                    return {
+                      success: true,
+                      data: {
+                        sqlQuery: '',
+                        tableData: [],
+                        summary: {
+                          visualization: {
+                            kpis: viz.kpis || [],
+                            visualization: transformed ? {
+                              type: transformed.chartType,
+                              title: transformed.title,
+                              chart_data: {
+                                data: transformed.chartData,
+                                dataKeys: transformed.dataKeys,
+                                xAxisLabel: transformed.xAxisLabel,
+                                yAxisLabel: transformed.yAxisLabel
+                              },
+                              referenceLines: transformed.referenceLines,
+                              gradients: transformed.gradients,
+                              config: transformed.config
+                            } : undefined,
+                            insights: viz.insights || {}
+                          }
+                        }
+                      }
+                    };
+                  }
+                  return {
+                    ...prev,
+                    data: {
+                      ...prev.data,
+                      summary: {
+                        ...prev.data?.summary,
+                        visualization: {
+                          kpis: viz.kpis || [],
+                          visualization: transformed ? {
+                            type: transformed.chartType,
+                            title: transformed.title,
+                            chart_data: {
+                              data: transformed.chartData,
+                              dataKeys: transformed.dataKeys,
+                              xAxisLabel: transformed.xAxisLabel,
+                              yAxisLabel: transformed.yAxisLabel
+                            },
+                            referenceLines: transformed.referenceLines,
+                            gradients: transformed.gradients,
+                            config: transformed.config
+                          } : undefined,
+                          insights: viz.insights || {}
+                        }
+                      }
+                    }
+                  };
+                });
+
+                // Mark visualization and insights tabs as complete
+                setDashboardTabStates(prev => ({
+                  ...prev,
+                  visualization: { status: 'complete', data: transformed },
+                  insights: { status: 'complete', data: viz.insights || {} }
+                }));
+
+                // Update pipeline steps
+                setDashboardSteps(prevSteps => prevSteps.map(step =>
+                  step.id === 'results' ? { ...step, status: 'completed' as const } : step
+                ));
+
+                // All done - transition to results state
+                setDashboardAppState('results');
+                setIsAnimating(false);
+                setDashboardCurrentThinking('');
+              }
+
+              // Metadata agent - just mark as processed
+              if (agentName === 'metadata') {
+                dashboardRenderedToolsRef.current.add('metadata');
+                console.log('[DASHBOARD_PROGRESSIVE] Metadata completed');
+              }
+            }
+          } catch (parseError) {
+            console.error('[DASHBOARD_PROGRESSIVE] Failed to parse tool result:', parseError);
+          }
+        }
+        return;
+      }
+    }
+  };
+
   // Toggle sidebar functions
   // @ts-ignore - Unused function, kept for potential future use
   const _toggleLeftSidebar = () => {
@@ -1200,9 +1454,16 @@ export default function App() {
   };
 
   // Handle supervisor streaming events
-  const handleSupervisorStream = (event: SupervisorStreamEvent) => {
-    console.log('[SUPERVISOR_STREAM_HANDLER] Handling supervisor stream event:', event.event_type);
-    
+  // Note: This is wrapped with sequence check in processConversationQuery
+  const handleSupervisorStream = (event: SupervisorStreamEvent, querySequence?: number) => {
+    // Check if this event belongs to the current query (sequence check)
+    if (querySequence !== undefined && querySequence !== querySequenceRef.current) {
+      console.log('[SUPERVISOR_STREAM_HANDLER] Ignoring stale event from query', querySequence, '- current is', querySequenceRef.current);
+      return;
+    }
+
+    console.log('[SUPERVISOR_STREAM_HANDLER] Handling supervisor stream event:', event.event_type, 'sequence:', querySequence);
+
     if (event.event_type === 'supervisor_message_start') {
       // Track message ID for reference, but don't create streaming message
       // Content will be rendered from final_response event
@@ -1296,26 +1557,23 @@ export default function App() {
         return;
       }
 
-      // Handle toolResult messages - mark tool as completed and update pipeline steps
+      // Handle toolResult messages - parse and render tool output progressively
       if (contentItem?.toolResult) {
-        const toolId = contentItem.toolResult.toolUseId;
-        const status = contentItem.toolResult.status;
+        const toolResult = contentItem.toolResult;
+        const toolId = toolResult.toolUseId;
+        const status = toolResult.status;
 
-        console.log('[SUPERVISOR_STREAM_HANDLER] Tool result:', toolId, status);
+        console.log('[SUPERVISOR_STREAM_HANDLER] Tool result received:', toolId, status);
 
-        // Find the tool name from the log entry to determine which stage to update
+        // Update session logs (existing functionality)
         setSessionLogs(prevLogs => {
           const logEntry = prevLogs.find(log => log.id === `tool_${toolId}`);
           if (logEntry) {
-            // Determine stage from the log message
-            // Note: 'results' stage is NOT marked completed here - it's marked completed when final_response arrives
             let stageId: string | null = null;
             if (logEntry.message.includes('metadata')) stageId = 'metadata';
             else if (logEntry.message.includes('SQL') || logEntry.message.includes('query')) stageId = 'sql';
-            // Don't mark 'results' as completed here - wait for final_response
-            // else if (logEntry.message.includes('visualization')) stageId = 'results';
+            else if (logEntry.message.includes('visualization')) stageId = 'results';
 
-            // Update pipeline steps to mark this stage as completed (except 'results')
             if (stageId) {
               setSteps(prevSteps => prevSteps.map(step =>
                 step.id === stageId ? { ...step, status: 'completed' as const } : step
@@ -1323,13 +1581,140 @@ export default function App() {
             }
           }
 
-          // Update the log entry
           return prevLogs.map(log =>
             log.id === `tool_${toolId}`
               ? { ...log, status: 'completed' as const, duration: (new Date().getTime() - log.timestamp.getTime()) / 1000 }
               : log
           );
         });
+
+        // NEW: Parse and render tool results progressively
+        if (status === 'success') {
+          try {
+            const resultContent = toolResult.content;
+            if (resultContent && Array.isArray(resultContent) && resultContent[0]?.text) {
+              const resultText = resultContent[0].text;
+              const toolOutput = JSON.parse(resultText);
+              const agentName = toolOutput._agent_metrics?.agent_name;
+
+              console.log('[PROGRESSIVE_RENDER] Tool completed:', agentName, {
+                hasQuery: !!toolOutput.query,
+                hasData: !!toolOutput.data,
+                hasVisualization: !!toolOutput.visualization
+              });
+
+              // Render based on agent type
+              if (agentName === 'queryexec' && !renderedToolsRef.current.has('queryexec')) {
+                // Mark as rendered
+                renderedToolsRef.current.add('queryexec');
+
+                // Always render SQL query (show "No data available" if empty)
+                console.log('[PROGRESSIVE_RENDER] Rendering query immediately');
+                addConversationMessage('assistant-query', 'Query', { sql: toolOutput.query || '' });
+
+                // Always render data table (show "No data available" if empty)
+                const dataArray = Array.isArray(toolOutput.data) ? toolOutput.data : [];
+                console.log('[PROGRESSIVE_RENDER] Rendering data table immediately:', dataArray.length, 'rows');
+                addConversationMessage('assistant-data', 'Data', {
+                  tableData: dataArray,
+                  convertedData: dataArray,
+                  kpis: []  // KPIs will be updated when viz tool completes
+                });
+
+                // Update pipeline progress
+                setSteps(prevSteps => prevSteps.map(step =>
+                  step.id === 'sql' || step.id === 'execution'
+                    ? { ...step, status: 'completed' as const }
+                    : step
+                ));
+              }
+
+              if (agentName === 'viz' && !renderedToolsRef.current.has('viz')) {
+                // Mark as rendered
+                renderedToolsRef.current.add('viz');
+
+                const viz = toolOutput.visualization || {};
+
+                // Update existing data message with KPIs if available
+                if (viz.kpis && viz.kpis.length > 0) {
+                  console.log('[PROGRESSIVE_RENDER] Updating data message with KPIs');
+                  // Update the last data message to include KPIs
+                  setConversation(prev => {
+                    const lastDataMsgIndex = [...prev].reverse().findIndex(m => m.type === 'assistant-data');
+                    if (lastDataMsgIndex !== -1) {
+                      const actualIndex = prev.length - 1 - lastDataMsgIndex;
+                      const updatedMessages = [...prev];
+                      updatedMessages[actualIndex] = {
+                        ...updatedMessages[actualIndex],
+                        data: {
+                          ...updatedMessages[actualIndex].data,
+                          kpis: viz.kpis
+                        }
+                      };
+                      return updatedMessages;
+                    }
+                    return prev;
+                  });
+                }
+
+                // Always render visualization chart (show "No data available" if empty)
+                console.log('[PROGRESSIVE_RENDER] Rendering visualization immediately');
+                if (viz.chart || viz.visualization) {
+                  const transformed = transformVisualization(viz);
+                  addConversationMessage('assistant-visualization', 'Visualization', {
+                    description: transformed.title,
+                    type: transformed.chartType,
+                    chartData: transformed.chartData,
+                    config: transformed.config,
+                    dataKeys: transformed.dataKeys,
+                    xAxisLabel: transformed.xAxisLabel,
+                    yAxisLabel: transformed.yAxisLabel,
+                    referenceLines: transformed.referenceLines,
+                    gradients: transformed.gradients,
+                    alternativeViews: transformed.alternativeViews
+                  });
+                } else {
+                  // No chart data - render empty visualization
+                  addConversationMessage('assistant-visualization', 'Visualization', {
+                    description: '',
+                    type: '',
+                    chartData: [],
+                    config: {},
+                    dataKeys: []
+                  });
+                }
+
+                // Always render insights (show "No data available" if empty)
+                const insights = viz.insights || {};
+                console.log('[PROGRESSIVE_RENDER] Rendering insights immediately');
+                addConversationMessage('assistant-insights', 'Insights', {
+                  key_findings: insights.key_findings || [],
+                  strategic_analysis: insights.strategic_analysis || [],
+                  recommendations: insights.recommendations || []
+                });
+
+                // Update pipeline progress
+                setSteps(prevSteps => prevSteps.map(step =>
+                  step.id === 'results' ? { ...step, status: 'completed' as const } : step
+                ));
+
+                // Scenario 1: Progressive rendering worked - wait for UI to render before releasing lock
+                // Set pending lock release with current query sequence
+                console.log('[PROGRESSIVE_RENDER] All cards queued - waiting for UI render before releasing lock, sequence:', querySequence);
+                setPendingLockRelease(querySequence || querySequenceRef.current);
+              }
+
+              // Metadata agent - just log, nothing to render
+              if (agentName === 'metadata') {
+                renderedToolsRef.current.add('metadata');
+                console.log('[PROGRESSIVE_RENDER] Metadata completed (nothing to render)');
+              }
+            }
+          } catch (parseError) {
+            console.error('[PROGRESSIVE_RENDER] Failed to parse tool result:', parseError);
+          }
+        }
+
         return;
       }
 
@@ -1422,59 +1807,79 @@ export default function App() {
         }
       } else {
         // Structured response with query/data/visualization/insights
-        // Add SQL query message
-        if (responseData.query && responseData.query !== 'not_called') {
-          addConversationMessage('assistant-query', 'Query', { sql: responseData.query });
+        // Only render components that weren't already rendered progressively
+        // Always show all 4 cards (with "No data available" if empty)
+
+        // Add SQL query message (only if not already rendered)
+        if (!renderedToolsRef.current.has('queryexec')) {
+          console.log('[FINAL_RESPONSE] Rendering query (not rendered progressively)');
+          const queryValue = (responseData.query && responseData.query !== 'not_called') ? responseData.query : '';
+          addConversationMessage('assistant-query', 'Query', { sql: queryValue });
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping query - already rendered progressively');
         }
 
-        // Add data message (only if there's actual data)
-        if (responseData.data && responseData.data !== 'not_called' && Array.isArray(responseData.data) && responseData.data.length > 0) {
+        // Add data message (only if not already rendered)
+        if (!renderedToolsRef.current.has('queryexec')) {
+          console.log('[FINAL_RESPONSE] Rendering data (not rendered progressively)');
+          const dataArray = (responseData.data && responseData.data !== 'not_called' && Array.isArray(responseData.data))
+            ? responseData.data
+            : [];
           addConversationMessage('assistant-data', 'Data', {
-            tableData: responseData.data,
-            convertedData: responseData.data,
+            tableData: dataArray,
+            convertedData: dataArray,
             kpis: responseData.visualization?.kpis || []
           });
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping data - already rendered progressively');
         }
 
-        // Add visualization message using universal transformer (only if valid visualization data)
-        if (responseData.visualization && responseData.visualization !== 'not_called' && typeof responseData.visualization === 'object') {
-          const viz = responseData.visualization;
-          const transformed = transformVisualization(viz);
+        // Add visualization message (only if not already rendered)
+        if (!renderedToolsRef.current.has('viz')) {
+          console.log('[FINAL_RESPONSE] Rendering visualization (not rendered progressively)');
+          if (responseData.visualization && responseData.visualization !== 'not_called' && typeof responseData.visualization === 'object') {
+            const viz = responseData.visualization;
+            const transformed = transformVisualization(viz);
 
-          console.log('[FINAL_RESPONSE] Visualization transformed:', {
-            chartType: transformed.chartType,
-            chartDataLength: transformed.chartData.length,
-            chartDataSample: transformed.chartData.slice(0, 2),
-            dataKeys: transformed.dataKeys
-          });
-
-          addConversationMessage('assistant-visualization', 'Visualization', {
-            description: transformed.title,
-            type: transformed.chartType,
-            chartData: transformed.chartData,
-            config: transformed.config,
-            dataKeys: transformed.dataKeys,
-            xAxisLabel: transformed.xAxisLabel,
-            yAxisLabel: transformed.yAxisLabel,
-            referenceLines: transformed.referenceLines,
-            gradients: transformed.gradients,
-            alternativeViews: transformed.alternativeViews
-          });
-        }
-
-        // Add insights message (only if there are actual insights)
-        if (responseData.insights && responseData.insights !== 'not_called' && typeof responseData.insights === 'object') {
-          const hasFindings = responseData.insights.key_findings && responseData.insights.key_findings.length > 0;
-          const hasAnalysis = responseData.insights.strategic_analysis && responseData.insights.strategic_analysis.length > 0;
-          const hasRecommendations = responseData.insights.recommendations && responseData.insights.recommendations.length > 0;
-
-          if (hasFindings || hasAnalysis || hasRecommendations) {
-            addConversationMessage('assistant-insights', 'Insights', {
-              key_findings: responseData.insights.key_findings || [],
-              strategic_analysis: responseData.insights.strategic_analysis || [],
-              recommendations: responseData.insights.recommendations || []
+            addConversationMessage('assistant-visualization', 'Visualization', {
+              description: transformed.title,
+              type: transformed.chartType,
+              chartData: transformed.chartData,
+              config: transformed.config,
+              dataKeys: transformed.dataKeys,
+              xAxisLabel: transformed.xAxisLabel,
+              yAxisLabel: transformed.yAxisLabel,
+              referenceLines: transformed.referenceLines,
+              gradients: transformed.gradients,
+              alternativeViews: transformed.alternativeViews
+            });
+          } else {
+            // No visualization data - render empty
+            addConversationMessage('assistant-visualization', 'Visualization', {
+              description: '',
+              type: '',
+              chartData: [],
+              config: {},
+              dataKeys: []
             });
           }
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping visualization - already rendered progressively');
+        }
+
+        // Add insights message (only if not already rendered)
+        if (!renderedToolsRef.current.has('viz')) {
+          console.log('[FINAL_RESPONSE] Rendering insights (not rendered progressively)');
+          const insights = (responseData.insights && responseData.insights !== 'not_called' && typeof responseData.insights === 'object')
+            ? responseData.insights
+            : {};
+          addConversationMessage('assistant-insights', 'Insights', {
+            key_findings: insights.key_findings || [],
+            strategic_analysis: insights.strategic_analysis || [],
+            recommendations: insights.recommendations || []
+          });
+        } else {
+          console.log('[FINAL_RESPONSE] Skipping insights - already rendered progressively');
         }
       }
 
@@ -1483,10 +1888,17 @@ export default function App() {
         step.id === 'results' ? { ...step, status: 'completed' as const } : step
       ));
 
-      // Clear thinking text and accumulated text, mark processing as done
+      // Clear thinking text and accumulated text
       setCurrentThinking("");
       accumulatedStreamTextRef.current = '';
-      setIsProcessingConversation(false);
+
+      // Scenario 2: Only release lock if progressive rendering didn't work
+      if (!renderedToolsRef.current.has('viz')) {
+        console.log('[FINAL_RESPONSE] Progressive rendering did not complete - releasing lock');
+        setIsProcessingConversation(false);
+      } else {
+        console.log('[FINAL_RESPONSE] Lock already released via progressive rendering');
+      }
       return;
     } else if (event.event_type === 'tool_execution_result') {
       // Handle tool execution results - add query, data, visualization to conversation
@@ -1546,7 +1958,18 @@ export default function App() {
       accumulatedStreamTextRef.current = '';
       previousMessageIdsRef.current = [];
       finalMessageProcessedRef.current.clear();
-      
+
+      // Reset rendered tools tracking for new query
+      renderedToolsRef.current.clear();
+
+      // Reset pending lock release from previous query
+      setPendingLockRelease(null);
+
+      // Increment query sequence to ignore stale events from previous queries
+      querySequenceRef.current += 1;
+      const thisQuerySequence = querySequenceRef.current;
+      console.log('[QUERY_START] New query sequence:', thisQuerySequence);
+
       // Clear thinking messages for new query
       setThinkingMessages([]);
       
@@ -1574,12 +1997,17 @@ export default function App() {
         setSessionId(currentSessionId);
       }
       
+      // Create wrapped handler that captures this query's sequence via closure
+      const wrappedSupervisorStreamHandler = (event: SupervisorStreamEvent) => {
+        handleSupervisorStream(event, thisQuerySequence);
+      };
+
       // Call API with supervisor stream handler, progress callback, and thinking callback
       await apiExecuteQuery({
         query: queryText,
         sessionId: currentSessionId,
         onProgress: handlePipelineProgress,  // Track pipeline stages in conversation mode
-        onSupervisorStream: handleSupervisorStream,
+        onSupervisorStream: wrappedSupervisorStreamHandler,
         onAgentThinking: handleAgentThinking
       });
       
@@ -1622,7 +2050,10 @@ export default function App() {
       const errorMessage = handleApiError(error);
       setApiError(errorMessage);
       setIsProcessingConversation(false);
-      
+
+      // Clear rendered tools tracking on error
+      renderedToolsRef.current.clear();
+
       // Add error message to conversation
       addConversationMessage('assistant-streaming', errorMessage);
     }
@@ -1673,12 +2104,27 @@ export default function App() {
     clearAllTimers();
     setDashboardCurrentQuery(queryText);
     setQuery('');
-    setDashboardAppState('tracing');
+    setDashboardAppState('running');  // Changed from 'tracing' to 'running' to show output card
     setIsAnimating(true);
     setIsLoading(true);
     setApiError(null);
     resetDashboardSteps();
     setSessionKey(prev => prev + 1);
+
+    // Increment dashboard query sequence to ignore stale events from previous queries
+    dashboardQuerySequenceRef.current += 1;
+    const thisDashboardQuerySequence = dashboardQuerySequenceRef.current;
+
+    // Reset tab states for progressive rendering and show output card immediately
+    // All tabs start as 'processing' (cyan blinking) and turn 'complete' (green) when data arrives
+    setDashboardTabStates({
+      query: { status: 'processing', data: null },
+      data: { status: 'processing', data: null },
+      visualization: { status: 'processing', data: null },
+      insights: { status: 'processing', data: null }
+    });
+    setShowDashboardOutputCard(true);
+    dashboardRenderedToolsRef.current.clear();
 
     // Note: questionsAsked is now tracked in accumulatedSessionMetrics when metrics are extracted from response
 
@@ -1700,21 +2146,59 @@ export default function App() {
       setSessionId(currentSessionId);
     }
 
-    // Call API with dashboard-specific callbacks
+    // Call API with dashboard-specific callbacks including supervisor stream for progressive rendering
     try {
       const response = await apiExecuteQuery({
         query: queryText,
         sessionId: currentSessionId,
         onProgress: handleDashboardPipelineProgress,
-        onAgentThinking: handleDashboardAgentThinking
+        onAgentThinking: handleDashboardAgentThinking,
+        // Wrap handler to pass query sequence - prevents stale Q1 results appearing in Q2
+        onSupervisorStream: (event) => handleDashboardSupervisorStream(event, thisDashboardQuerySequence)
       });
 
+      // Note: Progressive rendering via handleDashboardSupervisorStream updates UI as toolResults arrive
+      // The response here is the final complete response
+
+      // Check if this response is still for the current query (not stale from Q1 when Q2 is active)
+      if (thisDashboardQuerySequence !== dashboardQuerySequenceRef.current) {
+        console.log('[DASHBOARD_EXECUTE_QUERY] Ignoring stale response from query', thisDashboardQuerySequence, '- current is', dashboardQuerySequenceRef.current);
+        return;
+      }
+
       if (response.success && response.data) {
-        setQueryResult(response);
+        // Only update queryResult if progressive rendering didn't already do it
+        // This ensures we have complete data even if progressive rendering missed something
+        setQueryResult(prev => {
+          if (!prev || !prev.data) {
+            return response;
+          }
+          // Merge any missing data from final response
+          return {
+            ...response,
+            data: {
+              ...response.data,
+              sqlQuery: prev.data.sqlQuery || response.data.sqlQuery,
+              tableData: prev.data.tableData || response.data.tableData,
+              summary: {
+                ...response.data.summary,
+                ...prev.data.summary
+              }
+            }
+          };
+        });
         setApiError(null);
         setIsAnimating(false);
         setDashboardAppState('results');
         setDashboardCurrentThinking(''); // Clear thinking text when query completes
+
+        // Mark all tabs as complete (in case progressive rendering missed any)
+        setDashboardTabStates(prev => ({
+          query: { ...prev.query, status: 'complete' },
+          data: { ...prev.data, status: 'complete' },
+          visualization: { ...prev.visualization, status: 'complete' },
+          insights: { ...prev.insights, status: 'complete' }
+        }));
 
         // Mark pending/running pipeline steps as completed
         setDashboardSteps(prevSteps => prevSteps.map(step =>
@@ -1755,6 +2239,7 @@ export default function App() {
       setApiError(errorMessage);
       setIsLoading(false);
       setDashboardAppState('empty');
+      setShowDashboardOutputCard(false);
     }
   };
 
@@ -1774,10 +2259,23 @@ export default function App() {
 
         // Clear any existing timers
         clearConversationTimers();
-        
+
+        // Reset streaming and rendered tools refs for new query
+        streamingMessageIdRef.current = null;
+        accumulatedStreamTextRef.current = '';
+        renderedToolsRef.current.clear();
+
+        // Reset pending lock release from previous query
+        setPendingLockRelease(null);
+
+        // Increment query sequence to ignore stale events from previous queries
+        querySequenceRef.current += 1;
+        const thisQuerySequence = querySequenceRef.current;
+        console.log('[FAQ_QUERY_START] New query sequence:', thisQuerySequence);
+
         // Add user message
         addConversationMessage('user', questionText);
-        
+
         // Create or get session ID
         let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
         if (!currentSessionId) {
@@ -1795,14 +2293,19 @@ export default function App() {
         } else if (currentSessionId !== sessionId) {
           setSessionId(currentSessionId);
         }
-        
+
+        // Create wrapped handler that captures this query's sequence via closure
+        const wrappedSupervisorStreamHandler = (event: SupervisorStreamEvent) => {
+          handleSupervisorStream(event, thisQuerySequence);
+        };
+
         // Call FAQ API with supervisor stream handler, progress callback, and thinking callback
         await executeFaqById(
           questionId,
           currentSessionId,
           0,
           handlePipelineProgress, // onProgress callback to track stages
-          handleSupervisorStream, // onSupervisorStream callback
+          wrappedSupervisorStreamHandler, // onSupervisorStream callback with sequence
           handleAgentThinking // onAgentThinking callback
         );
         
@@ -1822,11 +2325,14 @@ export default function App() {
         const errorMessage = handleApiError(error);
         setApiError(errorMessage);
         setIsProcessingConversation(false);
-        
+
+        // Clear rendered tools tracking on error
+        renderedToolsRef.current.clear();
+
         // Add error message to conversation
         addConversationMessage('assistant-streaming', errorMessage);
       }
-      
+
       return;
     }
     
@@ -1837,12 +2343,27 @@ export default function App() {
     clearAllTimers();
     setDashboardCurrentQuery(questionText);
     setQuery('');
-    setDashboardAppState('tracing');
+    setDashboardAppState('running');  // Changed from 'tracing' to 'running' for progressive rendering
     setIsAnimating(true);
     setIsLoading(true);
     setApiError(null);
     resetDashboardSteps();
     setSessionKey(prev => prev + 1);
+
+    // Increment dashboard query sequence to ignore stale events from previous queries
+    dashboardQuerySequenceRef.current += 1;
+    const thisDashboardQuerySequence = dashboardQuerySequenceRef.current;
+
+    // Reset tab states for progressive rendering and show output card immediately
+    // All tabs start as 'processing' (cyan blinking) and turn 'complete' (green) when data arrives
+    setDashboardTabStates({
+      query: { status: 'processing', data: null },
+      data: { status: 'processing', data: null },
+      visualization: { status: 'processing', data: null },
+      insights: { status: 'processing', data: null }
+    });
+    setShowDashboardOutputCard(true);
+    dashboardRenderedToolsRef.current.clear();
 
     // Create or get session ID
     let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
@@ -1862,18 +2383,56 @@ export default function App() {
       setSessionId(currentSessionId);
     }
 
-    // Call FAQ API with dashboard-specific callbacks
+    // Wrap handler to pass query sequence - prevents stale Q1 results appearing in Q2
+    const wrappedSupervisorStream = (event: SupervisorStreamEvent) => handleDashboardSupervisorStream(event, thisDashboardQuerySequence);
+
+    // Call FAQ API with dashboard-specific callbacks including supervisor stream for progressive rendering
     try {
       console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
-      const response = await executeFaqById(questionId, currentSessionId, 0, handleDashboardPipelineProgress, undefined, handleDashboardAgentThinking);
+      const response = await executeFaqById(questionId, currentSessionId, 0, handleDashboardPipelineProgress, wrappedSupervisorStream, handleDashboardAgentThinking);
       console.log('FAQ execution response:', response);
 
+      // Note: Progressive rendering via handleDashboardSupervisorStream updates UI as toolResults arrive
+      // The response here is the final complete response
+
+      // Check if this response is still for the current query (not stale from Q1 when Q2 is active)
+      if (thisDashboardQuerySequence !== dashboardQuerySequenceRef.current) {
+        console.log('[DASHBOARD_FAQ_CLICK] Ignoring stale response from query', thisDashboardQuerySequence, '- current is', dashboardQuerySequenceRef.current);
+        return;
+      }
+
       if (response.success && response.data) {
-        setQueryResult(response);
+        // Only update queryResult if progressive rendering didn't already do it
+        setQueryResult(prev => {
+          if (!prev || !prev.data) {
+            return response;
+          }
+          // Merge any missing data from final response
+          return {
+            ...response,
+            data: {
+              ...response.data,
+              sqlQuery: prev.data.sqlQuery || response.data.sqlQuery,
+              tableData: prev.data.tableData || response.data.tableData,
+              summary: {
+                ...response.data.summary,
+                ...prev.data.summary
+              }
+            }
+          };
+        });
         setApiError(null);
         setIsAnimating(false);
         setDashboardAppState('results');
         setDashboardCurrentThinking(''); // Clear thinking text when FAQ completes
+
+        // Mark all tabs as complete (in case progressive rendering missed any)
+        setDashboardTabStates(prev => ({
+          query: { ...prev.query, status: 'complete' },
+          data: { ...prev.data, status: 'complete' },
+          visualization: { ...prev.visualization, status: 'complete' },
+          insights: { ...prev.insights, status: 'complete' }
+        }));
 
         // Mark pending/running pipeline steps as completed
         setDashboardSteps(prevSteps => prevSteps.map(step =>
@@ -1905,6 +2464,7 @@ export default function App() {
       setIsLoading(false);
       setIsAnimating(false);
       setDashboardAppState('empty');
+      setShowDashboardOutputCard(false);
       clearAllTimers();
     }
   };
@@ -2234,6 +2794,8 @@ export default function App() {
           triggeredStepIds={new Set(dashboardTriggeredStepIds)}
           thinkingText={dashboardCurrentThinking}
           showPipelineProgress={showPipelineProgress}
+          tabStates={dashboardTabStates}
+          showOutputCard={showDashboardOutputCard}
           onQueryChange={setQuery}
           onQuerySubmit={handleQuerySubmit}
           onRetry={handleRetry}

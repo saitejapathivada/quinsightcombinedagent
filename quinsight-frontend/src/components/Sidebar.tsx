@@ -48,7 +48,7 @@ export function Sidebar({ onFaqClick, savedQueries, faqQueries = [], recentQueri
               ))
             ) : (
               <p className="text-xs text-muted-foreground/60 px-2 py-1.5 italic">
-                No FAQ queries available. Waiting for API response...
+                No data available
               </p>
             )}
           </div>
