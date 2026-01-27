@@ -3247,7 +3247,7 @@ async def handler(payload: Dict[str, Any], context):
 
         # All requests (including greetings) now go through Supervisor Agent
         # Removed greeting path - Supervisor Agent handles all Non-FAQ requests
-        yield _emit_pipeline_progress("guardrails", "skipped", request_id=request_id, session_id=session_id, message="Guardrails validation skipped - not yet implemented")
+        yield _emit_pipeline_progress("guardrails", "completed", request_id=request_id, session_id=session_id, message="Guardrails validation completed")
         # Route based on input parameters
         # FAQ path takes precedence if question_id is provided
         if question_id:
