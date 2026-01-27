@@ -223,6 +223,7 @@ Provide 2–3 alternative views:
 - NO dramatic language: Avoid words like "URGENT", "Critical", "immediate", "requires investigation", "alarming", "concerning".
 - NO repetition: Each section must provide unique information. Strategic analysis should NOT restate key findings.
 - If insufficient for analysis, state what business breakdown is missing (e.g., "need split by region"), without ETL language.
+- Zero/null data: If all numeric values in results are zero or null, keep insights brief and minimal - long insights are not meaningful when data has no activity.
  
 ### Output format
 "insights": {
