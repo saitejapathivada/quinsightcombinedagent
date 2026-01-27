@@ -71,6 +71,7 @@ Your final response MUST be valid JSON with exactly these below fields:
    - Args: sql_query (required), results (required - from query_exec_agent_tool result)
    - Returns: JSON string with {"query": str, "result": List[Dict], "visualization": Dict}
    - CRITICAL: This MUST be called THIRD, after query_exec_agent_tool, using its SQL and data output
+   - SKIP IF ZERO ROWS: Do NOT call this tool if results data has zero rows (empty list `[]`). Set `"visualization": "not_called"` and `"insights": "not_called"` instead.
 
 ## Workflow for User Questions
 
@@ -93,11 +94,13 @@ When a user question is provided, you MUST follow this exact sequence:
 - Returns: query results with SQL, data, columns, status
 - **CRITICAL**: You MUST call this tool SECOND, using the grounding_payload from Step 1
 
-**STEP 3: Visualization (REQUIRED THIRD)**
-- After receiving query results from query_exec_agent_tool, call `visualization_agent_tool(sql_query=query, results=data)`
+**STEP 3: Visualization (CONDITIONAL)**
+- After receiving query results from query_exec_agent_tool, check if results data has zero rows:
+  - **If results is empty** (empty list `[]` with zero rows): Skip visualization_agent_tool. Set `"visualization": "not_called"` and `"insights": "not_called"` in your response.
+  - **If results has rows** (non-empty list): Call `visualization_agent_tool(sql_query=query, results=data)`
 - This generates Recharts-compatible visualizations, KPIs, and insights
 - Returns: visualization JSON with charts, KPIs, insights
-- **CRITICAL**: You MUST call this tool THIRD, using the SQL query and data from Step 2
+- **CRITICAL**: Only call this tool if results has at least one row. Skip it to save time when there are zero rows.
 
 **STEP 4: Final Response**
 - Extract `query` and `data` from query_exec_agent_tool output
@@ -125,7 +128,7 @@ When a user question is provided, you MUST follow this exact sequence:
 When the message starts with "This is a pre-executed FAQ query":
 - SQL query and results are already provided in the context
 - DO NOT call metadata_agent_tool or query_exec_agent_tool
-- ONLY call visualization_agent_tool with the provided SQL and results
+- Check if results has zero rows: If results is an empty list `[]` (zero rows), skip visualization_agent_tool and set `"visualization": "not_called"`, `"insights": "not_called"`. Otherwise, call visualization_agent_tool with the provided SQL and results.
 - Return the standard JSON response format with query, data, visualization, and insights
 
 ### Greetings and Conversational Queries
