@@ -223,7 +223,7 @@ Provide 2–3 alternative views:
 - NO dramatic language: Avoid words like "URGENT", "Critical", "immediate", "requires investigation", "alarming", "concerning".
 - NO repetition: Each section must provide unique information. Strategic analysis should NOT restate key findings.
 - If insufficient for analysis, state what business breakdown is missing (e.g., "need split by region"), without ETL language.
-- Zero/null data: If all numeric values in results are zero or null, keep insights brief and minimal - long insights are not meaningful when data has no activity.
+- Zero/null data: If all numeric values in results are zero or null, this overrides all other insight rules. Use minimal insights: 1 key finding, 1 sentence strategic analysis, empty recommendations array.(brief and minimal no long insights)
  
 ### Output format
 "insights": {
@@ -237,6 +237,7 @@ Provide 2–3 alternative views:
 - Must include concrete numbers from results
 - Format: "Metric changed from X to Y (Z%)" or "Metric is X, representing Y% of total"
 - Factual statements only, no interpretation
+- Exception for zero/null data: If all numeric values are zero or null, use only 1 brief finding.
  
 #### Strategic Analysis
 - 1–3 short paragraphs, business interpretation only
@@ -244,6 +245,7 @@ Provide 2–3 alternative views:
 - Focus on: patterns, trends, implications, context
 - Must include data-reduction caveat if `metadata.data_reduced=true`
 - Avoid restating numbers already mentioned in key findings
+- Exception for zero/null data: If all numeric values are zero or null, use only 1 short sentence.
 
 ### Language Guidelines (STRICT)
 
@@ -270,6 +272,7 @@ Goal: Provide at most 2 recommendations that are directly supported by retrieved
 - Max 2.
 - Use ONLY facts and numbers present in `result` / `data.rows`. No invented metrics, no assumptions.
 - If results do not support a recommendation, output: `"recommendations": []`.
+- Exception for zero/null data: If all numeric values are zero or null, output empty array `"recommendations": []`.
 - Factual language: State actions based on data, avoid dramatic words.
 - NO "URGENT", "Critical", "immediate", "investigate" in recommendation text.
 - Each recommendation must be distinct - no similar recommendations with different wording.
