@@ -534,6 +534,21 @@ export default function App() {
   // Track dashboard query sequence to ignore stale responses from previous queries (same as conversation mode)
   const dashboardQuerySequenceRef = useRef<number>(0);
 
+  // Question queue for conversation mode - ensures questions are processed sequentially
+  // This prevents race conditions where Q2 is sent before Q1's context is saved
+  // Each queue item contains: { query: string, messageShown: boolean }
+  const conversationQueueRef = useRef<Array<{ query: string; messageShown: boolean }>>([]);
+  const isProcessingQueueRef = useRef<boolean>(false);
+  // Track the current processing query (to show in conversation on first pipeline_progress)
+  const currentProcessingQueryRef = useRef<string | null>(null);
+  const currentQueryMessageShownRef = useRef<boolean>(false);
+  // State for queue display (triggers re-render when queue changes) - shared between modes
+  const [queuedQuestions, setQueuedQuestions] = useState<string[]>([]);
+
+  // Dashboard queue refs - similar to conversation queue
+  const dashboardQueueRef = useRef<Array<{ query: string }>>([]);
+  const isDashboardProcessingQueueRef = useRef<boolean>(false);
+
   // Use refs to track intervals for proper cleanup
   const stepIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const stepTimeoutRefs = useRef<Set<NodeJS.Timeout>>(new Set());
@@ -717,6 +732,17 @@ export default function App() {
   // Handle pipeline progress events from backend
   const handlePipelineProgress: PipelineProgressCallback = (progress: PipelineProgressEvent) => {
     console.log('Pipeline progress received:', progress);
+
+    // Show queued user message on first pipeline event (router starting)
+    // This creates the illusion that processing just started
+    if (viewMode === 'conversation' &&
+        currentProcessingQueryRef.current &&
+        !currentQueryMessageShownRef.current &&
+        progress.stage === 'router') {
+      addConversationMessage('user', currentProcessingQueryRef.current);
+      currentQueryMessageShownRef.current = true;
+      console.log(`[QUEUE] Showing user message on pipeline start: "${currentProcessingQueryRef.current.substring(0, 50)}..."`);
+    }
 
     // Detect query vs conversational flow from the router event
     // Show pipeline only when router confirms it's a query flow (Non-FAQ or FAQ path)
@@ -1564,15 +1590,16 @@ export default function App() {
     });
   };
 
-  const addConversationMessage = (type: ConversationMessageType, content: string, data?: any) => {
+  const addConversationMessage = (type: ConversationMessageType, content: string, data?: any, isQueued?: boolean) => {
     const message: ConversationMessage = {
       id: `msg-${Date.now()}-${Math.random()}`,
       type,
       content,
       data,
-      timestamp: new Date()
+      timestamp: new Date(),
+      isQueued: isQueued
     };
-    
+
     setConversation(prev => [...prev, message]);
     return message;
   };
@@ -2214,12 +2241,9 @@ export default function App() {
 
       // Clear thinking messages for new query
       setThinkingMessages([]);
-      
-      // Add user message
-      addConversationMessage('user', queryText);
 
-      // Clear input field after submission
-      setQuery("");
+      // Note: User message and input clearing are now handled by handleQuerySubmit
+      // before this function is called (via the queue system)
 
       // Ensure we have a session ID
       let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
@@ -2301,6 +2325,52 @@ export default function App() {
     }
   };
 
+  // Process the conversation queue - ensures questions are handled one at a time
+  const processConversationQueue = async () => {
+    // If already processing or queue is empty, do nothing
+    if (isProcessingQueueRef.current || conversationQueueRef.current.length === 0) {
+      return;
+    }
+
+    isProcessingQueueRef.current = true;
+    const queueItem = conversationQueueRef.current.shift()!;
+    const { query: queryText, messageShown } = queueItem;
+
+    // Update queue state for UI
+    setQueuedQuestions(conversationQueueRef.current.map(q => q.query));
+
+    // Track current processing query - message will be shown on first pipeline_progress (if not already shown)
+    currentProcessingQueryRef.current = queryText;
+    currentQueryMessageShownRef.current = messageShown;
+
+    console.log(`[QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (message already shown: ${messageShown})`);
+
+    try {
+      await processConversationQuery(queryText);
+      console.log(`[QUEUE] Completed: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}"`);
+    } catch (error) {
+      console.error(`[QUEUE] Error processing: "${queryText.substring(0, 50)}..."`, error);
+      // On error, show the message if it wasn't shown yet
+      if (!currentQueryMessageShownRef.current && currentProcessingQueryRef.current) {
+        addConversationMessage('user', currentProcessingQueryRef.current);
+      }
+    } finally {
+      isProcessingQueueRef.current = false;
+      currentProcessingQueryRef.current = null;
+      currentQueryMessageShownRef.current = false;
+
+      if (conversationQueueRef.current.length === 0) {
+        console.log('[QUEUE] Queue empty');
+        setQueuedQuestions([]);
+      } else {
+        console.log(`[QUEUE] ${conversationQueueRef.current.length} question(s) remaining in queue`);
+      }
+
+      // Process next question in queue
+      processConversationQueue();
+    }
+  };
+
   const saveConversation = () => {
     if (conversation.length === 0) return;
     
@@ -2319,6 +2389,30 @@ export default function App() {
     setConversation([]);
   };
 
+  // Cancel a queued question by index - works for both conversation and dashboard modes
+  const handleCancelQueuedQuestion = (index: number) => {
+    if (viewMode === 'conversation') {
+      if (index < 0 || index >= conversationQueueRef.current.length) {
+        console.log(`[QUEUE] Invalid index to cancel: ${index}`);
+        return;
+      }
+      const cancelledQuestion = conversationQueueRef.current[index].query;
+      conversationQueueRef.current.splice(index, 1);
+      setQueuedQuestions(conversationQueueRef.current.map(q => q.query));
+      console.log(`[QUEUE] Cancelled conversation question #${index + 1}: "${cancelledQuestion.substring(0, 50)}..." (${conversationQueueRef.current.length} remaining)`);
+    } else {
+      // Dashboard mode
+      if (index < 0 || index >= dashboardQueueRef.current.length) {
+        console.log(`[DASHBOARD_QUEUE] Invalid index to cancel: ${index}`);
+        return;
+      }
+      const cancelledQuestion = dashboardQueueRef.current[index].query;
+      dashboardQueueRef.current.splice(index, 1);
+      setQueuedQuestions(dashboardQueueRef.current.map(q => q.query));
+      console.log(`[DASHBOARD_QUEUE] Cancelled question #${index + 1}: "${cancelledQuestion.substring(0, 50)}..." (${dashboardQueueRef.current.length} remaining)`);
+    }
+  };
+
   // Mark a conversation message as displayed (typewriter animation completed)
   // This prevents re-animation when switching between modes
   const handleMessageDisplayed = (messageId: string) => {
@@ -2335,18 +2429,93 @@ export default function App() {
 
   const executeQuery = async (queryText: string, _isRetry = false) => {
     if (viewMode === 'conversation') {
-      processConversationQuery(queryText);
+      // Use queue for conversation mode to ensure sequential processing
+      // Check if this message should be queued (not shown yet) or shown immediately
+      const shouldQueue = conversationQueueRef.current.length > 0 || isProcessingQueueRef.current;
+
+      // Clear input field immediately
+      setQuery("");
+
+      if (shouldQueue) {
+        // Queue is not empty or we're processing - DON'T show message yet
+        // It will be shown when first pipeline_progress arrives
+        conversationQueueRef.current.push({ query: queryText, messageShown: false });
+        // Update state to show queue indicator in UI
+        setQueuedQuestions(conversationQueueRef.current.map(q => q.query));
+        console.log(`[QUEUE] Queued (hidden): "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (queue length: ${conversationQueueRef.current.length})`);
+      } else {
+        // Queue is empty and not processing - show message immediately and process
+        addConversationMessage('user', queryText);
+        conversationQueueRef.current.push({ query: queryText, messageShown: true });
+        console.log(`[QUEUE] Added to queue: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (queue length: ${conversationQueueRef.current.length})`);
+      }
+
+      // Try to process the queue
+      processConversationQueue();
       return;
     }
 
-    // Dashboard mode - use dashboard-specific state
+    // Dashboard mode - use queue for sequential processing
+    const shouldQueueDashboard = dashboardQueueRef.current.length > 0 || isDashboardProcessingQueueRef.current;
+
+    // Clear input field immediately
+    setQuery('');
+
+    if (shouldQueueDashboard) {
+      // Add to dashboard queue
+      dashboardQueueRef.current.push({ query: queryText });
+      setQueuedQuestions(dashboardQueueRef.current.map(q => q.query));
+      console.log(`[DASHBOARD_QUEUE] Queued: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (queue length: ${dashboardQueueRef.current.length})`);
+      return;
+    }
+
+    // Not queued - add to queue and process
+    dashboardQueueRef.current.push({ query: queryText });
+    processDashboardQueue();
+  };
+
+  // Process dashboard queue - one query at a time
+  const processDashboardQueue = async () => {
+    if (isDashboardProcessingQueueRef.current || dashboardQueueRef.current.length === 0) {
+      return;
+    }
+
+    isDashboardProcessingQueueRef.current = true;
+    const queueItem = dashboardQueueRef.current.shift()!;
+    const queryText = queueItem.query;
+
+    // Update queue state for UI
+    setQueuedQuestions(dashboardQueueRef.current.map(q => q.query));
+    console.log(`[DASHBOARD_QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}"`);
+
+    try {
+      await executeDashboardQueryInternal(queryText);
+      console.log(`[DASHBOARD_QUEUE] Completed: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}"`);
+    } catch (error) {
+      console.error(`[DASHBOARD_QUEUE] Error: "${queryText.substring(0, 50)}..."`, error);
+    } finally {
+      isDashboardProcessingQueueRef.current = false;
+
+      if (dashboardQueueRef.current.length === 0) {
+        console.log('[DASHBOARD_QUEUE] Queue empty');
+        setQueuedQuestions([]);
+      } else {
+        console.log(`[DASHBOARD_QUEUE] ${dashboardQueueRef.current.length} question(s) remaining`);
+        // Process next question
+        processDashboardQueue();
+      }
+    }
+  };
+
+  // Internal dashboard query execution
+  const executeDashboardQueryInternal = async (queryText: string) => {
+    // Dashboard execution logic
     setIsViewingRecentQuery(false);
     setQueryResult(null);
     setDashboardSessionLogs([]);
     clearAllTimers();
     setDashboardCurrentQuery(queryText);
-    setQuery('');
-    setDashboardAppState('running');  // Changed from 'tracing' to 'running' to show output card
+    setDashboardAppState('running');
     setIsAnimating(true);
     setIsLoading(true);
     setApiError(null);
@@ -3011,7 +3180,9 @@ export default function App() {
         onSignOut={handleSignOut}
         onLogoClick={resetDashboard}
         userInitials={userInfo?.name ? userInfo.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 3) : (userInfo?.email ? userInfo.email.substring(0, 3).toUpperCase() : 'ZJB')}
-        isModeSwitchDisabled={dashboardAppState === 'tracing' || dashboardAppState === 'running' || isProcessingConversation || isAnimating}
+        isModeSwitchDisabled={dashboardAppState === 'tracing' || dashboardAppState === 'running' || isProcessingConversation || isAnimating || queuedQuestions.length > 0}
+        queuedQuestions={queuedQuestions}
+        onCancelQueuedQuestion={handleCancelQueuedQuestion}
       />
 
       {/* Render content based on view mode */}

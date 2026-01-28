@@ -37,6 +37,7 @@ export interface ConversationMessage {
   timestamp: Date;
   isStreaming?: boolean; // For streaming messages that are still being updated
   hasBeenDisplayed?: boolean; // Track if typewriter animation has completed (prevents re-animation on mode switch)
+  isQueued?: boolean; // For messages that are queued but not yet being processed (shown faded)
 }
 
 export interface ConversationViewProps {
@@ -146,20 +147,26 @@ export function ConversationView({
 
   const renderConversationMessage = (message: ConversationMessage) => {
     const isUser = message.type === 'user';
+    const isQueued = message.isQueued === true;
 
     return (
-      <div className={`flex gap-3 mb-6 ${isUser ? 'justify-end' : 'justify-start'}`}>
+      <div className={`flex gap-3 mb-6 ${isUser ? 'justify-end' : 'justify-start'} ${isQueued ? 'transition-opacity duration-300' : ''}`}>
         {!isUser && (
           <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
             <Bot className="w-4 h-4 text-primary-foreground" />
           </div>
         )}
-        
+
         <div className={`max-w-[80%] ${isUser ? 'order-first' : ''}`}>
-          <Card className={`p-4 ${isUser ? 'bg-primary text-primary-foreground ml-auto' : 'bg-card'}`}>
+          <Card className={`p-4 ${isUser ? 'bg-primary text-primary-foreground ml-auto' : 'bg-card'} ${isQueued ? 'opacity-50' : ''}`}>
             {message.type === 'user' && (
-              <div>
-                <p>{message.content}</p>
+              <div className="flex items-center gap-2">
+                <p className="flex-1">{message.content}</p>
+                {isQueued && (
+                  <span className="text-xs bg-primary-foreground/20 text-primary-foreground px-2 py-0.5 rounded-full whitespace-nowrap">
+                    Queued
+                  </span>
+                )}
               </div>
             )}
 
@@ -550,40 +557,34 @@ export function ConversationView({
                               isCompleted={steps.every(s => s.status === 'completed' || s.status === 'skipped')}
                               compact={true}
                             />
-                            {/* Thinking Indicator - only shows while processing */}
-                            {isProcessingConversation && (
-                              <Card className="p-4 bg-card">
-                                <ThinkingIndicator
-                                  isVisible={true}
-                                  isProcessing={true}
-                                  thinkingText={thinkingText}
-                                />
-                              </Card>
-                            )}
+                            {/* Thinking Indicator moved to bottom of conversation */}
                           </div>
                         </div>
                       )}
 
-                      {/* Show ThinkingIndicator for conversational messages (no pipeline) */}
-                      {isLastUserMessage && isProcessingConversation && !showPipelineProgress && (
-                        <div className="flex gap-3 mb-6 justify-start">
-                          <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
-                            <Bot className="w-4 h-4 text-primary-foreground" />
-                          </div>
-                          <div className="max-w-[80%]">
-                            <Card className="p-4 bg-card">
-                              <ThinkingIndicator
-                                isVisible={true}
-                                isProcessing={true}
-                                thinkingText={thinkingText}
-                              />
-                            </Card>
-                          </div>
-                        </div>
-                      )}
+                      {/* Thinking Indicator moved to bottom of conversation */}
                     </div>
                   );
                 })}
+
+                {/* Thinking Indicator - shows at BOTTOM of conversation while processing */}
+                {isProcessingConversation && (
+                  <div className="flex gap-3 mb-6 justify-start">
+                    <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
+                      <Bot className="w-4 h-4 text-primary-foreground" />
+                    </div>
+                    <div className="max-w-[80%]">
+                      <Card className="p-4 bg-card">
+                        <ThinkingIndicator
+                          isVisible={true}
+                          isProcessing={true}
+                          thinkingText={thinkingText}
+                        />
+                      </Card>
+                    </div>
+                  </div>
+                )}
+
                 <div ref={conversationEndRef} />
               </div>
             )}

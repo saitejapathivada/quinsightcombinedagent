@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Badge } from "./ui/badge";
 import { Switch } from "./ui/switch";
 import {
@@ -8,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { BarChart3, MessageSquare, LogOut } from "lucide-react";
+import { BarChart3, MessageSquare, LogOut, Trash2, ListOrdered } from "lucide-react";
 
 export interface HeaderProps {
   role: string;
@@ -18,9 +19,14 @@ export interface HeaderProps {
   onLogoClick?: () => void;
   userInitials?: string;
   isModeSwitchDisabled?: boolean; // Disable mode switch when request is processing
+  queuedQuestions?: string[]; // Questions waiting in queue
+  onCancelQueuedQuestion?: (index: number) => void; // Cancel a specific queued question
 }
 
-export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignOut, onLogoClick, userInitials = 'ZJB', isModeSwitchDisabled = false }: HeaderProps) {
+export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignOut, onLogoClick, userInitials = 'ZJB', isModeSwitchDisabled = false, queuedQuestions = [], onCancelQueuedQuestion }: HeaderProps) {
+  const [isQueueOpen, setIsQueueOpen] = useState(false);
+  const hasQueuedQuestions = queuedQuestions.length > 0;
+
   return (
     <>
       <header className="border-b border-border/50 bg-background/95 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60">
@@ -48,8 +54,8 @@ export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignO
             
             {/* View Mode Toggle - Integrated into Header */}
             {onViewModeChange && (
-              <div className={`flex items-center gap-3 ml-8 ${isModeSwitchDisabled ? 'opacity-50 pointer-events-none' : ''}`}>
-                <div className="flex items-center gap-2 bg-card/50 p-1 rounded-lg border border-border/30">
+              <div className="flex items-center gap-3 ml-8">
+                <div className={`flex items-center gap-2 bg-card/50 p-1 rounded-lg border border-border/30 ${isModeSwitchDisabled ? 'opacity-50 pointer-events-none' : ''}`}>
                   <div className={`flex items-center gap-2 px-2 py-1 rounded-md transition-all duration-200 ${
                     viewMode === 'dashboard'
                       ? 'bg-primary text-primary-foreground shadow-sm'
@@ -75,6 +81,92 @@ export function Header({ role, viewMode = 'dashboard', onViewModeChange, onSignO
                     <span className="text-xs font-medium">Conversation</span>
                   </div>
                 </div>
+
+                {/* Queue Indicator - always visible */}
+                <DropdownMenu open={isQueueOpen} onOpenChange={setIsQueueOpen}>
+                  <DropdownMenuTrigger asChild>
+                    <button className="flex items-center gap-2 px-3 py-1.5 bg-card/50 rounded-lg border border-border/30 text-muted-foreground hover:text-foreground transition-all duration-200 cursor-pointer outline-none">
+                      <ListOrdered className="w-3 h-3" />
+                      <span className="text-xs font-medium">Queue</span>
+                      {hasQueuedQuestions && (
+                        <>
+                          <span className="text-xs font-medium">({queuedQuestions.length})</span>
+                          <div
+                            className="w-2 h-2 rounded-full animate-pulse"
+                            style={{ backgroundColor: '#eab308', flexShrink: 0 }}
+                          />
+                        </>
+                      )}
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    className="w-80 p-0 !bg-[#1C2333] !border !border-[#2B354A] shadow-lg [&_*]:!text-[#E5E7EB]"
+                    align="start"
+                    sideOffset={8}
+                    style={{ backgroundColor: '#1C2333', borderColor: '#2B354A' }}
+                  >
+                    <div className="p-3 border-b border-[#2B354A]" style={{ backgroundColor: '#1C2333' }}>
+                      <h4 className="text-sm font-medium" style={{ color: '#E5E7EB' }}>Queued Questions</h4>
+                      <p className="text-xs mt-1 font-normal" style={{ color: '#A7B1C2' }}>
+                        {hasQueuedQuestions ? 'Will be processed in order' : 'No questions in queue'}
+                      </p>
+                    </div>
+                    {hasQueuedQuestions ? (
+                      <>
+                        <div className="max-h-60 overflow-y-auto" style={{ backgroundColor: '#1C2333' }}>
+                          {queuedQuestions.map((question, index) => (
+                            <div
+                              key={index}
+                              className="px-3 py-2 border-b border-[#2B354A] last:border-0 hover:bg-[#2B354A]/50 transition-colors"
+                              style={{ backgroundColor: '#1C2333' }}
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-medium flex-shrink-0" style={{ color: '#A7B1C2' }}>
+                                  {index + 1}.
+                                </span>
+                                <p className="text-sm flex-1 line-clamp-2" style={{ color: '#E5E7EB' }}>{question}</p>
+                                {onCancelQueuedQuestion && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onCancelQueuedQuestion(index);
+                                    }}
+                                    className="flex-shrink-0 p-0.5 rounded hover:bg-red-400/10 transition-colors group/trash"
+                                    title="Remove from queue"
+                                  >
+                                    <Trash2 className="group-hover/trash:text-red-400 transition-colors" style={{ width: '14px', height: '14px', color: '#A7B1C2' }} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        {queuedQuestions.length > 1 && onCancelQueuedQuestion && (
+                          <div className="p-2 border-t border-[#2B354A]" style={{ backgroundColor: '#1C2333' }}>
+                            <button
+                              onClick={() => {
+                                for (let i = queuedQuestions.length - 1; i >= 0; i--) {
+                                  onCancelQueuedQuestion(i);
+                                }
+                                setIsQueueOpen(false);
+                              }}
+                              className="w-full text-xs py-1.5 rounded hover:bg-red-400/10 transition-colors hover:text-red-400"
+                              style={{ color: '#A7B1C2' }}
+                            >
+                              Clear all
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="p-4 text-center" style={{ backgroundColor: '#1C2333' }}>
+                        <p className="text-xs" style={{ color: '#A7B1C2' }}>
+                          Questions submitted while processing will appear here
+                        </p>
+                      </div>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             )}
           </div>
