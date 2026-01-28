@@ -966,90 +966,30 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData, t
       }
 
       // No data available in chart_data
-      return <div className="text-slate-400 text-center py-8">No data available</div>;
+      return <div className="text-slate-400 text-center py-8">No chart data available</div>;
     }
 
-    // Default bar chart for other data types (fallback when no chart_data from API)
-    // Use ConversationVisualization for fallback too
-    const tableData = data.tableData;
-
-    // Safety check: ensure tableData exists and has at least one element
-    if (!tableData || !Array.isArray(tableData) || tableData.length === 0 || !tableData[0]) {
-      return <div className="text-slate-400 text-center py-8">No data available</div>;
-    }
-
-    // Transform tableData to ConversationVisualization format
-    const firstDataKey = Object.keys(tableData[0]).find(key =>
-      typeof tableData[0][key] === 'number' && key !== 'volume'
-    );
-
-    if (!firstDataKey) {
-      return <div className="text-slate-400 text-center py-8">No data available</div>;
-    }
-
-    // Prepare data for ConversationVisualization
-    const labelKey = Object.keys(tableData[0]).find(k => typeof tableData[0][k] === 'string') || Object.keys(tableData[0])[0];
-    const fallbackChartData = tableData.slice(0, 20).map((item: any) => ({
-      name: item[labelKey] || 'Unknown',
-      value: item[firstDataKey] || 0
-    }));
-
-    const fallbackData = {
-      type: 'bar',
-      chartData: fallbackChartData,
-      config: {}
-    };
-
-    return (
-      <div className="w-full" id="chart-container">
-        <ConversationVisualization
-          query={query}
-          data={fallbackData}
-        />
-      </div>
-    );
+    // REMOVED: Fallback chart generation - only show real charts from backend
+    // Previously generated fallback chart from tableData when no chart_data from API
+    // This was showing immediately before real chart data arrived
+    // Now we only show charts that come from the backend
+    
+    // If we reach here, it means no chart data from API
+    // Only show empty state - don't generate fallback chart
+    return <div className="text-slate-400 text-center py-8">No chart data available</div>;
   };
 
   // Generate insights based on data type
+  // REMOVED: All fallback insight generation - only show real insights from backend
   const generateInsights = () => {
     // Use merged insights (from visualization.insights or root-level apiData.insights)
+    // Only return insights if they come from the backend - no fallback generation
     if (mergedInsights.key_findings && mergedInsights.key_findings.length > 0) {
       return mergedInsights.key_findings;
     }
     
-    // If no data, don't generate fallback insights
-    if (!hasData) {
-      return [];
-    }
-    
-    // Fallback to generated insights (only when data exists)
-    const insights = [];
-    
-    if (data.type === 'demographics' && data.summary) {
-      insights.push(
-        `${data.summary.bestPerformer} shows the highest media margin at ${formatPercentage(data.tableData.find((item: any) => item.demographic === data.summary.bestPerformer)?.mediaMargin || 0)}.`,
-        `${data.summary.worstPerformer} has the lowest performance with ${formatPercentage(data.tableData.find((item: any) => item.demographic === data.summary.worstPerformer)?.mediaMargin || 0)} media margin.`,
-        `Credit score and income levels are key drivers, with excellent credit customers showing ${((data.tableData[0]?.mediaMargin || 0) - (data.tableData[data.tableData.length - 1]?.mediaMargin || 0)).toFixed(1)}% higher margins than poor credit segments.`,
-        `Average debt amount correlates inversely with performance - higher debt customers typically show lower media margins.`
-      );
-    } else if (data.summary) {
-      const summaryKeys = Object.keys(data.summary);
-      if (summaryKeys.length > 0) {
-        summaryKeys.slice(0, 3).forEach(key => {
-          const value = data.summary[key];
-          if (typeof value === 'number') {
-            insights.push(`${key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())}: ${isCurrencyField(key) ? formatCurrency(value) : formatNumber(value)}`);
-          }
-        });
-      }
-    }
-    
-    // Only add generic fallback insights if we have data but no generated insights
-    if (insights.length === 0 && hasData) {
-      insights.push("Data analysis completed successfully.", "Review the data table and visualization for detailed insights.", "Consider exporting this data for further analysis.");
-    }
-    
-    return insights;
+    // No fallback insights - only return empty array if no backend insights
+    return [];
   };
 
   // Generate recommendations if available
@@ -1172,7 +1112,21 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData, t
             </TabsTrigger>
             <TabsTrigger value="insights" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400 flex items-center justify-center gap-2">
               <span>Insights</span>
-              {tabStates && <TabStatusIndicator status={tabStates.insights.status} forceProcessing={isLoadingMode} />}
+              {tabStates && (() => {
+                // Check if we have real insights from backend
+                const hasRealInsights = 
+                  (mergedInsights.key_findings && mergedInsights.key_findings.length > 0) ||
+                  (mergedInsights.strategic_analysis && mergedInsights.strategic_analysis.length > 0) ||
+                  (mergedInsights.recommendations && mergedInsights.recommendations.length > 0) ||
+                  (visualization?.kpis && visualization.kpis.length > 0);
+                
+                // Force processing if: in loading mode OR status is complete but no real insights yet
+                const shouldForceProcessing = 
+                  isLoadingMode || 
+                  (tabStates.insights.status === 'complete' && !hasRealInsights);
+                
+                return <TabStatusIndicator status={tabStates.insights.status} forceProcessing={shouldForceProcessing} />;
+              })()}
             </TabsTrigger>
             <TabsTrigger value="query" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400 flex items-center justify-center gap-2">
               <span>Query</span>
@@ -1243,17 +1197,29 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData, t
         </TabsContent>
 
         <TabsContent value="insights" className="p-6">
-          {/* Show loading skeleton if tab is processing */}
-          {tabStates?.insights.status === 'processing' || tabStates?.insights.status === 'pending' ? (
-            <div className="space-y-4">
-              <div className="h-20 bg-slate-700/30 rounded-lg animate-pulse" />
-              <div className="h-16 bg-slate-700/30 rounded-lg animate-pulse" />
-              <div className="h-16 bg-slate-700/30 rounded-lg animate-pulse" />
-              <div className="text-center py-4">
-                <p className="text-slate-400 text-sm">Loading insights...</p>
+          {/* Show loading skeleton if tab is processing OR if status is complete but no real insights yet */}
+          {(() => {
+            const hasRealInsights = 
+              (generateInsights().length > 0) ||
+              (mergedInsights.strategic_analysis && mergedInsights.strategic_analysis.length > 0) ||
+              (generateRecommendations().length > 0) ||
+              (visualization?.kpis && visualization.kpis.length > 0);
+            
+            const shouldShowLoading = 
+              tabStates?.insights.status === 'processing' || 
+              tabStates?.insights.status === 'pending' ||
+              (tabStates?.insights.status === 'complete' && !hasRealInsights);
+            
+            return shouldShowLoading ? (
+              <div className="space-y-4">
+                <div className="h-20 bg-slate-700/30 rounded-lg animate-pulse" />
+                <div className="h-16 bg-slate-700/30 rounded-lg animate-pulse" />
+                <div className="h-16 bg-slate-700/30 rounded-lg animate-pulse" />
+                <div className="text-center py-4">
+                  <p className="text-slate-400 text-sm">Loading insights...</p>
+                </div>
               </div>
-            </div>
-          ) : (
+            ) : (
           <div className="space-y-6">
             {/* KPIs Section */}
             {visualization?.kpis && visualization.kpis.length > 0 && (
@@ -1436,7 +1402,8 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData, t
               </div>
             )}
           </div>
-          )}
+            );
+          })()}
         </TabsContent>
 
         <TabsContent value="query" className="p-6">

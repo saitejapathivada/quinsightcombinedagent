@@ -310,7 +310,8 @@ export function DashboardView({
                 />
               </div>
 
-              {appState === 'empty' && (
+              {/* Only show welcome screen when truly empty - no query, no output card, no visible steps */}
+              {appState === 'empty' && !currentQuery && !showOutputCard && !hasVisibleSteps && (
                 <div className="text-center py-24 relative z-10">
                   <h2 className="text-2xl mb-2 text-foreground">Welcome to Quinsight</h2>
                   <p className="text-primary text-lg mb-6">Smarter Insights | Better Decisions</p>
