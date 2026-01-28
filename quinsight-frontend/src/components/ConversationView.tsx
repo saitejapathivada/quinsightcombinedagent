@@ -9,8 +9,10 @@ import { ConversationVisualization } from "./ConversationVisualization";
 import { RightRail } from "./RightRail";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
-import { MessageSquare, User, Bot, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target, Copy } from "lucide-react";
-import { formatCurrency, formatNumber, copyToClipboard } from "./utils/formatters";
+// Dialog import removed - using custom modal instead
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { MessageSquare, User, Bot, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target, Copy, Maximize2, Share2, FileSpreadsheet, FileImage, FileText } from "lucide-react";
+import { formatCurrency, formatNumber, copyToClipboard, exportToExcel, exportChartToPDF, exportToPDF } from "./utils/formatters";
 import { 
   type SessionMetrics,
   type PipelineProgressEvent,
@@ -100,6 +102,7 @@ export function ConversationView({
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
   const [conversationSteps] = useState<ExecutionStep[]>(executionSteps);
+  const [expandedVisualization, setExpandedVisualization] = useState<{ data: any; query: string } | null>(null);
   const conversationEndRef = useRef<HTMLDivElement>(null);
 
   // Load sidebar collapse states from localStorage
@@ -326,11 +329,26 @@ export function ConversationView({
             
             {message.type === 'assistant-visualization' && (
               <div className="w-full">
-                <h4 className="font-medium mb-2 text-primary">📈 Visualization</h4>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="font-medium text-primary">📈 Visualization</h4>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setExpandedVisualization({ data: message.data, query: message.data?.query || '' })}
+                    className="text-muted-foreground hover:text-foreground p-1 h-7 w-7"
+                    title="Expand visualization"
+                  >
+                    <Maximize2 className="w-4 h-4" />
+                  </Button>
+                </div>
                 <div className="bg-muted/20 p-4 rounded w-full overflow-x-auto">
-                  <div className="w-full" style={{ minWidth: '400px' }}>
-                    <ConversationVisualization 
-                      query={message.data?.query || ''} 
+                  <div
+                    data-chart-message-id={message.id}
+                    className="w-full"
+                    style={{ minWidth: '400px' }}
+                  >
+                    <ConversationVisualization
+                      query={message.data?.query || ''}
                       data={message.data}
                     />
                   </div>
@@ -426,6 +444,112 @@ export function ConversationView({
               </div>
             )}
           </Card>
+
+          {/* Share Card - Separate box after insights for exporting/sharing the entire response */}
+          {message.type === 'assistant-insights' && (
+            <Card className="p-3 mt-3 bg-card/50">
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">Export this response</span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm" className="text-muted-foreground hover:text-foreground">
+                      <Share2 className="w-4 h-4 mr-2" />
+                      Share
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="bg-card border-border">
+                    <DropdownMenuItem
+                      onClick={() => {
+                        // Find related data message for this insights message
+                        const messageIndex = conversation.findIndex(m => m.id === message.id);
+                        const relatedDataMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'assistant-data');
+                        if (relatedDataMessage?.data?.tableData) {
+                          const relatedUserMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'user');
+                          exportToExcel(relatedDataMessage.data.tableData, relatedUserMessage?.content || 'data');
+                        }
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 mr-2" />
+                      Export to Excel
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        // Find related messages for this insights message
+                        const messageIndex = conversation.findIndex(m => m.id === message.id);
+                        const relatedUserMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'user');
+                        const relatedVizMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'assistant-visualization');
+
+                        // Set chart-container ID on the correct visualization element
+                        if (relatedVizMessage) {
+                          // Remove any existing chart-container ID
+                          const existingContainer = document.getElementById('chart-container');
+                          if (existingContainer) {
+                            existingContainer.removeAttribute('id');
+                          }
+                          // Set ID on the correct visualization
+                          const chartElement = document.querySelector(`[data-chart-message-id="${relatedVizMessage.id}"]`);
+                          if (chartElement) {
+                            chartElement.setAttribute('id', 'chart-container');
+                          }
+                        }
+
+                        const chartTitle = relatedVizMessage?.data?.title || relatedUserMessage?.content || 'chart';
+                        exportChartToPDF(relatedUserMessage?.content || 'chart', chartTitle);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <FileImage className="w-4 h-4 mr-2" />
+                      Export Chart as PNG
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        // Find related messages for this insights message
+                        const messageIndex = conversation.findIndex(m => m.id === message.id);
+                        const relatedDataMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'assistant-data');
+                        const relatedQueryMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'assistant-query');
+                        const relatedVizMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'assistant-visualization');
+                        const relatedUserMessage = conversation.slice(0, messageIndex).reverse().find(m => m.type === 'user');
+
+                        // Set chart-container ID on the correct visualization element
+                        if (relatedVizMessage) {
+                          // Remove any existing chart-container ID
+                          const existingContainer = document.getElementById('chart-container');
+                          if (existingContainer) {
+                            existingContainer.removeAttribute('id');
+                          }
+                          // Set ID on the correct visualization
+                          const chartElement = document.querySelector(`[data-chart-message-id="${relatedVizMessage.id}"]`);
+                          if (chartElement) {
+                            chartElement.setAttribute('id', 'chart-container');
+                          }
+                        }
+
+                        const queryText = relatedUserMessage?.content || 'Query';
+                        const sqlQuery = relatedQueryMessage?.data?.sql || '';
+                        const tableData = relatedDataMessage?.data?.tableData || [];
+                        const visualization = {
+                          ...relatedVizMessage?.data,
+                          kpis: relatedDataMessage?.data?.kpis || [],
+                          insights: {
+                            key_findings: message.data?.key_findings || [],
+                            strategic_analysis: message.data?.strategic_analysis || [],
+                            recommendations: message.data?.recommendations || []
+                          }
+                        };
+
+                        exportToPDF(queryText, queryText, sqlQuery, tableData, visualization);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4 mr-2" />
+                      Export to PDF
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </Card>
+          )}
           
           <div className="text-xs text-muted-foreground mt-1 text-right">
             {message.timestamp.toLocaleTimeString()}
@@ -640,6 +764,47 @@ export function ConversationView({
           >
             <PanelRight className="w-4 h-4" />
           </Button>
+        </div>
+      )}
+
+      {/* Expanded Visualization Modal */}
+      {expandedVisualization && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          {/* Backdrop */}
+          <div
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            onClick={() => setExpandedVisualization(null)}
+          />
+          {/* Modal Content - Sized to fit chart comfortably */}
+          <div className="relative z-10 bg-card border border-border rounded-lg shadow-xl overflow-hidden" style={{ width: '80vw', maxWidth: '1200px' }}>
+            {/* Header */}
+            <div className="flex items-center justify-between p-4 border-b border-border">
+              <h2 className="text-lg font-semibold text-primary">📈 Visualization</h2>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setExpandedVisualization(null)}
+                className="h-8 w-8 p-0 hover:bg-muted"
+              >
+                <span className="text-xl">&times;</span>
+              </Button>
+            </div>
+            {/* Body */}
+            <div className="p-8 overflow-auto" style={{ maxHeight: '80vh' }}>
+              <div className="w-full" style={{ minHeight: '500px' }}>
+                <ConversationVisualization
+                  query={expandedVisualization.query}
+                  data={expandedVisualization.data}
+                  height={500}
+                />
+                {expandedVisualization.data?.description && (
+                  <p className="text-sm mt-4 text-center text-muted-foreground">
+                    {expandedVisualization.data.description}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

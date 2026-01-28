@@ -4,6 +4,7 @@ import { formatCurrency, formatNumber, createCurrencyAxisFormatter, createNumber
 interface ConversationVisualizationProps {
   query: string;
   data: any;
+  height?: number; // Optional height override for expanded view
 }
 
 // Color scheme matching the reference image - using CSS variables
@@ -184,7 +185,7 @@ const truncateLabel = (label: string, maxLength: number = 15): string => {
   return label.substring(0, maxLength - 2) + '...';
 };
 
-export function ConversationVisualization({ data }: ConversationVisualizationProps) {
+export function ConversationVisualization({ data, height = 250 }: ConversationVisualizationProps) {
   // Use API data from props - no mock data fallback
   // Data should come from API response with structure: { type, chartData, description }
   console.log('ConversationVisualization - Received data:', data);
@@ -282,10 +283,10 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '150px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
+          <ResponsiveContainer width="100%" height={height}>
             <AreaChart 
               data={chartData} 
-              margin={{ top: 10, right: 15, left: 5, bottom: 10 }}
+              margin={{ top: 10, right: 40, left: 5, bottom: 10 }}
             >
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
@@ -353,7 +354,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
           {/* Chart 1: Inquiries (Area) + RPI (Line) */}
           <div>
             <h4 className="text-sm font-medium mb-2 text-primary">Inquiries & RPI Trend</h4>
-            <ResponsiveContainer width="100%" height={250}>
+            <ResponsiveContainer width="100%" height={height}>
               <ComposedChart data={chartData}>
                 {CHART_GRADIENT_DEFINITIONS}
                 <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
@@ -447,7 +448,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
           {/* Chart 2: Revenue (Area) + RPI (Line) */}
           <div>
             <h4 className="text-sm font-medium mb-2 text-primary">Revenue & RPI Trend</h4>
-            <ResponsiveContainer width="100%" height={250}>
+            <ResponsiveContainer width="100%" height={height}>
               <ComposedChart data={chartData}>
                 {CHART_GRADIENT_DEFINITIONS}
                 <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
@@ -545,7 +546,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
     if (type === 'publisher_donut') {
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
+          <ResponsiveContainer width="100%" height={height}>
           <PieChart>
             {CHART_GRADIENT_DEFINITIONS}
             <Pie
@@ -591,8 +592,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <BarChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
             {CHART_GRADIENT_DEFINITIONS}
             <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
             <XAxis
@@ -657,8 +658,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <LineChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <LineChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -711,8 +712,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <BarChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -763,8 +764,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <BarChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -815,8 +816,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={chartData} layout="vertical" margin={{ top: 10, right: 15, left: 80, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <BarChart data={chartData} layout="vertical" margin={{ top: 10, right: 40, left: 80, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -859,8 +860,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <AreaChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <AreaChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -914,8 +915,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <LineChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <LineChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -966,8 +967,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <AreaChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <AreaChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -1018,8 +1019,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <ScatterChart margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <ScatterChart margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -1069,8 +1070,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
 
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <ComposedChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 10 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <ComposedChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 10 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
@@ -1120,7 +1121,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
     if (type === 'pie_chart' || type === 'donut_chart') {
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
+          <ResponsiveContainer width="100%" height={height}>
             <PieChart>
               {CHART_GRADIENT_DEFINITIONS}
               <Pie
@@ -1157,7 +1158,7 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
     if (type === 'pie' || type === 'donut') {
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
+          <ResponsiveContainer width="100%" height={height}>
             <PieChart>
               {CHART_GRADIENT_DEFINITIONS}
               <Pie
@@ -1202,8 +1203,8 @@ export function ConversationVisualization({ data }: ConversationVisualizationPro
       
       return (
         <div className="w-full flex justify-center" style={{ minHeight: '200px', width: '100%' }}>
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={chartData} margin={{ top: 10, right: 15, left: 5, bottom: 35 }}>
+          <ResponsiveContainer width="100%" height={height}>
+            <BarChart data={chartData} margin={{ top: 10, right: 40, left: 5, bottom: 35 }}>
               {CHART_GRADIENT_DEFINITIONS}
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.3} />
               <XAxis
