@@ -1138,6 +1138,7 @@ def _emit_pipeline_progress(stage: str, status: str, request_id: str = None, ses
             - message: Human-readable message
             - query: Generated SQL query (for sql stage)
             - rows: Number of rows returned (for execution stage)
+            - data: Query result data array (for execution stage)
             - error: Error message (for error status)
             - result: Result data for completed stages
 
@@ -1185,6 +1186,10 @@ def _emit_pipeline_progress(stage: str, status: str, request_id: str = None, ses
         if "result" not in event["data"]:
             event["data"]["result"] = {}
         event["data"]["result"]["rows"] = kwargs["rows"]
+    if "data" in kwargs:
+        if "result" not in event["data"]:
+            event["data"]["result"] = {}
+        event["data"]["result"]["data"] = kwargs["data"]
     if "error" in kwargs:
         event["data"]["error"] = kwargs["error"]
     if "result" in kwargs:
@@ -3592,7 +3597,7 @@ async def handler(payload: Dict[str, Any], context):
                     yield _emit_pipeline_progress("execution", "in_progress", message="Executing query on Redshift")
 
                     # Execution already completed in Lambda, so we acknowledge completion
-                    yield _emit_pipeline_progress("execution", "completed", rows=row_count, message=f"Query executed successfully, returned {row_count} rows")
+                    yield _emit_pipeline_progress("execution", "completed", rows=row_count, data=results, message=f"Query executed successfully, returned {row_count} rows")
 
                     # =========================================================================
                     # FAQ PATH ROUTING THROUGH SUPERVISOR (for conversation context preservation)
@@ -4763,7 +4768,7 @@ Instructions:
                                                                     if extracted_query:
                                                                         yield _emit_pipeline_progress("sql", "completed", request_id=request_id, session_id=session_id, query=extracted_query, message="SQL query generated")
                                                                     if extracted_data:
-                                                                        yield _emit_pipeline_progress("execution", "completed", request_id=request_id, session_id=session_id, rows=len(extracted_data), message=f"Query executed, returned {len(extracted_data)} rows")
+                                                                        yield _emit_pipeline_progress("execution", "completed", request_id=request_id, session_id=session_id, rows=len(extracted_data), data=extracted_data, message=f"Query executed, returned {len(extracted_data)} rows")
                                                                     if extracted_viz:
                                                                         yield _emit_pipeline_progress("results", "completed", request_id=request_id, session_id=session_id, message="Visualization generated")
 
