@@ -556,8 +556,8 @@ export default function App() {
 
   // Question queue for conversation mode - ensures questions are processed sequentially
   // This prevents race conditions where Q2 is sent before Q1's context is saved
-  // Each queue item contains: { query: string, messageShown: boolean }
-  const conversationQueueRef = useRef<Array<{ query: string; messageShown: boolean }>>([]);
+  // Each queue item contains: { query: string, messageShown: boolean, skipSaveToRecent?: boolean }
+  const conversationQueueRef = useRef<Array<{ query: string; messageShown: boolean; skipSaveToRecent?: boolean }>>([]);
   const isProcessingQueueRef = useRef<boolean>(false);
   // Track the current processing query (to show in conversation on first pipeline_progress)
   const currentProcessingQueryRef = useRef<string | null>(null);
@@ -2623,7 +2623,7 @@ export default function App() {
     }
   };
 
-  const processConversationQuery = async (queryText: string) => {
+  const processConversationQuery = async (queryText: string, skipSaveToRecent = false) => {
     try {
       setIsProcessingConversation(true);
       setCurrentQuery(queryText);
@@ -2723,15 +2723,19 @@ export default function App() {
       console.log('[SUPERVISOR_STREAM_HANDLER] Clearing thinking messages - final message displayed');
       setThinkingMessages([]);
       
-      // Save to recent queries
-      try {
-        await saveRecentQueryToBackend(queryText);
-        const updatedRecent = await getRecentQueries();
-        setRecentQueries(updatedRecent);
-      } catch (error) {
-        console.error('Failed to save recent query:', error);
+      // Save to recent queries (skip if this is a re-execution from recent/saved/FAQ query click)
+      if (!skipSaveToRecent) {
+        try {
+          await saveRecentQueryToBackend(queryText);
+          const updatedRecent = await getRecentQueries();
+          setRecentQueries(updatedRecent);
+        } catch (error) {
+          console.error('Failed to save recent query:', error);
+        }
+      } else {
+        console.log('[QUEUE] Skipping save to recent queries (re-execution from sidebar click)');
       }
-      
+
     } catch (error) {
       console.error('Error processing conversation query:', error);
       const errorMessage = handleApiError(error);
@@ -2761,7 +2765,7 @@ export default function App() {
 
     isProcessingQueueRef.current = true;
     const queueItem = conversationQueueRef.current.shift()!;
-    const { query: queryText, messageShown } = queueItem;
+    const { query: queryText, messageShown, skipSaveToRecent = false } = queueItem;
 
     // Update queue state for UI
     setQueuedQuestions(conversationQueueRef.current.map(q => q.query));
@@ -2770,10 +2774,10 @@ export default function App() {
     currentProcessingQueryRef.current = queryText;
     currentQueryMessageShownRef.current = messageShown;
 
-    console.log(`[QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (message already shown: ${messageShown})`);
+    console.log(`[QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (message already shown: ${messageShown}, skipSaveToRecent: ${skipSaveToRecent})`);
 
     try {
-      await processConversationQuery(queryText);
+      await processConversationQuery(queryText, skipSaveToRecent);
       console.log(`[QUEUE] Completed: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}"`);
     } catch (error) {
       console.error(`[QUEUE] Error processing: "${queryText.substring(0, 50)}..."`, error);
@@ -2854,7 +2858,7 @@ export default function App() {
     // No longer need to manually animate steps here
   };
 
-  const executeQuery = async (queryText: string, _isRetry = false) => {
+  const executeQuery = async (queryText: string, _isRetry = false, skipSaveToRecent = false) => {
     if (viewMode === 'conversation') {
       // Use queue for conversation mode to ensure sequential processing
       // Check if this message should be queued (not shown yet) or shown immediately
@@ -2866,14 +2870,14 @@ export default function App() {
       if (shouldQueue) {
         // Queue is not empty or we're processing - DON'T show message yet
         // It will be shown when first pipeline_progress arrives
-        conversationQueueRef.current.push({ query: queryText, messageShown: false });
+        conversationQueueRef.current.push({ query: queryText, messageShown: false, skipSaveToRecent });
         // Update state to show queue indicator in UI
         setQueuedQuestions(conversationQueueRef.current.map(q => q.query));
         console.log(`[QUEUE] Queued (hidden): "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (queue length: ${conversationQueueRef.current.length})`);
       } else {
         // Queue is empty and not processing - show message immediately and process
         addConversationMessage('user', queryText);
-        conversationQueueRef.current.push({ query: queryText, messageShown: true });
+        conversationQueueRef.current.push({ query: queryText, messageShown: true, skipSaveToRecent });
         console.log(`[QUEUE] Added to queue: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (queue length: ${conversationQueueRef.current.length})`);
       }
 
@@ -3156,16 +3160,10 @@ export default function App() {
         );
         
         setIsProcessingConversation(false);
-        
-        // Save to recent queries
-        try {
-          await saveRecentQueryToBackend(questionText);
-          const updatedRecent = await getRecentQueries();
-          setRecentQueries(updatedRecent);
-        } catch (error) {
-          console.error('Failed to save recent query:', error);
-        }
-        
+
+        // Note: FAQ and Saved Query clicks should NOT be saved to recent queries
+        // Only user-typed queries (from processConversationQuery) should be saved
+
       } catch (error) {
         console.error('Error processing FAQ in conversation mode:', error);
         const errorMessage = handleApiError(error);
@@ -3327,7 +3325,8 @@ export default function App() {
     // Recent queries from backend only have question_text, not full results
     // So we need to execute the query again to get the results
     setIsViewingRecentQuery(false); // We're executing it, so show pipeline
-    await executeQuery(recentQuery.question_text);
+    // Pass skipSaveToRecent=true to avoid re-saving an already saved recent query
+    await executeQuery(recentQuery.question_text, false, true);
   };
 
   // @ts-ignore - Unused function, kept for potential future use

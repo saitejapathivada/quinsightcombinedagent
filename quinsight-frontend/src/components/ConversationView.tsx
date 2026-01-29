@@ -121,12 +121,16 @@ export function ConversationView({
     localStorage.setItem('quinsight-right-sidebar-collapsed', JSON.stringify(isRightSidebarCollapsed));
   }, [isRightSidebarCollapsed]);
 
-  // Auto-scroll to bottom of conversation
+  // Auto-scroll to bottom of conversation when content changes
   useEffect(() => {
     if (conversationEndRef.current) {
-      conversationEndRef.current.scrollIntoView({ behavior: 'smooth' });
+      // Use a small timeout to ensure DOM has updated
+      const timeoutId = setTimeout(() => {
+        conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
+      return () => clearTimeout(timeoutId);
     }
-  }, [conversation]);
+  }, [conversation, steps, isProcessingConversation, thinkingText, showPipelineProgress]);
 
   const toggleLeftSidebar = () => {
     setIsLeftSidebarCollapsed(prev => !prev);
@@ -223,7 +227,28 @@ export function ConversationView({
             
             {message.type === 'assistant-data' && (
               <div>
-                <h4 className="font-medium mb-2 text-primary">📊 Data</h4>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="font-medium text-primary">📊 Data</h4>
+                  {message.data?.tableData && message.data.tableData.length > 0 && (
+                    <button
+                      onClick={() => {
+                        const tableData = message.data?.tableData || [];
+                        if (tableData.length === 0) return;
+                        // Convert to tab-separated values (TSV) for easy pasting into spreadsheets
+                        const headers = Object.keys(tableData[0]);
+                        const headerRow = headers.join('\t');
+                        const dataRows = tableData.map((row: any) =>
+                          headers.map(h => String(row[h] ?? '')).join('\t')
+                        ).join('\n');
+                        copyToClipboard(`${headerRow}\n${dataRows}`);
+                      }}
+                      className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/50 transition-colors"
+                      title="Copy data"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
 
                 {/* KPIs Section */}
                 {message.data?.kpis && message.data.kpis.length > 0 && (
