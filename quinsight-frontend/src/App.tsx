@@ -544,7 +544,19 @@ export default function App() {
   const seenPipelineStagesRef = useRef<Set<string>>(new Set());
 
   // Track progressive FAQ/Saved Query messages in conversation mode (to prevent duplicates)
-  // Reset when a new query starts
+  // Reset when a new query starts.
+  // Supervisor stream (tool_result, final_response, tool_execution_result) checks this ref and skips
+  // adding query/data when already added via pipeline_progress for FAQ/Saved path.
+  //
+  // Summary table (FAQ/Saved duplicate fix):
+  // | Scenario                          | Before fix              | After fix                | Impact   |
+  // |-----------------------------------|--------------------------|--------------------------|----------|
+  // | Conversation – regular query      | Query/data from stream   | Same                     | None     |
+  // | Conversation – FAQ/Saved          | Query/data twice         | Query/data once          | Fixed    |
+  // | Dashboard – any                   | Unchanged                | Unchanged                | None     |
+  // | FAQ, pipeline never sends result | N/A                      | One set from stream      | Safe     |
+  // | Ref reset / next query            | Reset on new query       | Same                     | None     |
+  // | Viz / insights                    | From stream only         | Same                     | None     |
   const conversationProgressiveRef = useRef<{ queryAdded: boolean; dataAdded: boolean }>({ queryAdded: false, dataAdded: false });
 
   // Track query sequence to ignore stale responses from previous queries
@@ -1717,6 +1729,23 @@ export default function App() {
 
         console.log('[DASHBOARD_FINAL_RESPONSE] Dashboard populated from final_response, transitioning to results');
       }
+
+      // No-data case: query_exec ran but viz was not called (e.g. rows_returned: 0).
+      // Mark visualization and insights tabs complete (green) with "No insights", and complete pipeline.
+      if (dashboardRenderedToolsRef.current.has('queryexec') && !dashboardRenderedToolsRef.current.has('viz')) {
+        console.log('[DASHBOARD_FINAL_RESPONSE] Query executed but viz not called (no data) - marking viz/insights complete and results step done');
+        setDashboardTabStates(prev => ({
+          ...prev,
+          visualization: { status: 'complete', data: null },
+          insights: { status: 'complete', data: {} }
+        }));
+        setDashboardSteps(prevSteps => prevSteps.map(step =>
+          step.id === 'results' ? { ...step, status: 'completed' as const } : step
+        ));
+        setDashboardAppState('results');
+        setIsAnimating(false);
+        setDashboardCurrentThinking('');
+      }
     }
   };
 
@@ -2219,29 +2248,35 @@ export default function App() {
               });
 
               // Render based on agent type
-              if (agentName === 'queryexec' && !renderedToolsRef.current.has('queryexec')) {
-                // Mark as rendered
-                renderedToolsRef.current.add('queryexec');
+              if (agentName === 'queryexec') {
+                // FAQ/Saved path: query/data already added via pipeline_progress - skip duplicate, but mark so final_response skips too
+                if (conversationProgressiveRef.current.queryAdded && conversationProgressiveRef.current.dataAdded) {
+                  renderedToolsRef.current.add('queryexec');
+                  setSteps(prevSteps => prevSteps.map(step =>
+                    step.id === 'sql' || step.id === 'execution'
+                      ? { ...step, status: 'completed' as const }
+                      : step
+                  ));
+                } else if (!renderedToolsRef.current.has('queryexec')) {
+                  renderedToolsRef.current.add('queryexec');
 
-                // Always render SQL query (show "No data available" if empty)
-                console.log('[PROGRESSIVE_RENDER] Rendering query immediately');
-                addConversationMessage('assistant-query', 'Query', { sql: toolOutput.query || '' });
+                  console.log('[PROGRESSIVE_RENDER] Rendering query immediately');
+                  addConversationMessage('assistant-query', 'Query', { sql: toolOutput.query || '' });
 
-                // Always render data table (show "No data available" if empty)
-                const dataArray = Array.isArray(toolOutput.data) ? toolOutput.data : [];
-                console.log('[PROGRESSIVE_RENDER] Rendering data table immediately:', dataArray.length, 'rows');
-                addConversationMessage('assistant-data', 'Data', {
-                  tableData: dataArray,
-                  convertedData: dataArray,
-                  kpis: []  // KPIs will be updated when viz tool completes
-                });
+                  const dataArray = Array.isArray(toolOutput.data) ? toolOutput.data : [];
+                  console.log('[PROGRESSIVE_RENDER] Rendering data table immediately:', dataArray.length, 'rows');
+                  addConversationMessage('assistant-data', 'Data', {
+                    tableData: dataArray,
+                    convertedData: dataArray,
+                    kpis: []  // KPIs will be updated when viz tool completes
+                  });
 
-                // Update pipeline progress
-                setSteps(prevSteps => prevSteps.map(step =>
-                  step.id === 'sql' || step.id === 'execution'
-                    ? { ...step, status: 'completed' as const }
-                    : step
-                ));
+                  setSteps(prevSteps => prevSteps.map(step =>
+                    step.id === 'sql' || step.id === 'execution'
+                      ? { ...step, status: 'completed' as const }
+                      : step
+                  ));
+                }
               }
 
               if (agentName === 'viz' && !renderedToolsRef.current.has('viz')) {
@@ -2495,8 +2530,8 @@ export default function App() {
         // Only render components that weren't already rendered progressively
         // Always show all 4 cards (with "No data available" if empty)
 
-        // Add SQL query message (only if not already rendered)
-        if (!renderedToolsRef.current.has('queryexec')) {
+        // Add SQL query message (only if not already rendered via tool_result or pipeline_progress FAQ/Saved)
+        if (!renderedToolsRef.current.has('queryexec') && !conversationProgressiveRef.current.queryAdded) {
           console.log('[FINAL_RESPONSE] Rendering query (not rendered progressively)');
           const queryValue = (responseData.query && responseData.query !== 'not_called') ? responseData.query : '';
           addConversationMessage('assistant-query', 'Query', { sql: queryValue });
@@ -2504,8 +2539,8 @@ export default function App() {
           console.log('[FINAL_RESPONSE] Skipping query - already rendered progressively');
         }
 
-        // Add data message (only if not already rendered)
-        if (!renderedToolsRef.current.has('queryexec')) {
+        // Add data message (only if not already rendered via tool_result or pipeline_progress FAQ/Saved)
+        if (!renderedToolsRef.current.has('queryexec') && !conversationProgressiveRef.current.dataAdded) {
           console.log('[FINAL_RESPONSE] Rendering data (not rendered progressively)');
           const dataArray = (responseData.data && responseData.data !== 'not_called' && Array.isArray(responseData.data))
             ? responseData.data
@@ -2591,13 +2626,13 @@ export default function App() {
       
       console.log('Tool execution result in conversation:', toolEvent.tool_name);
       
-      // Add SQL query message
-      if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.query) {
+      // Add SQL query message (unless already added via pipeline_progress for FAQ/Saved - avoids duplicates)
+      if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.query && !conversationProgressiveRef.current.queryAdded) {
         addConversationMessage('assistant-query', 'Query', { sql: toolEvent.data.result.query });
       }
       
-      // Add data message
-      if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.data) {
+      // Add data message (unless already added progressively for FAQ/Saved)
+      if (toolEvent.tool_name === 'query_exec_agent_tool' && toolEvent.data?.result?.data && !conversationProgressiveRef.current.dataAdded) {
         addConversationMessage('assistant-data', 'Data', { 
           tableData: toolEvent.data.result.data,
           convertedData: toolEvent.data.result.data

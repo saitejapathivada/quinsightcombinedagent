@@ -1113,18 +1113,8 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData, t
             <TabsTrigger value="insights" className="data-[state=active]:bg-slate-800 data-[state=active]:text-cyan-400 text-slate-400 flex items-center justify-center gap-2">
               <span>Insights</span>
               {tabStates && (() => {
-                // Check if we have real insights from backend
-                const hasRealInsights = 
-                  (mergedInsights.key_findings && mergedInsights.key_findings.length > 0) ||
-                  (mergedInsights.strategic_analysis && mergedInsights.strategic_analysis.length > 0) ||
-                  (mergedInsights.recommendations && mergedInsights.recommendations.length > 0) ||
-                  (visualization?.kpis && visualization.kpis.length > 0);
-                
-                // Force processing if: in loading mode OR status is complete but no real insights yet
-                const shouldForceProcessing = 
-                  isLoadingMode || 
-                  (tabStates.insights.status === 'complete' && !hasRealInsights);
-                
+                // Force processing only when still loading. When complete with no insights (e.g. no data), show green.
+                const shouldForceProcessing = isLoadingMode;
                 return <TabStatusIndicator status={tabStates.insights.status} forceProcessing={shouldForceProcessing} />;
               })()}
             </TabsTrigger>
@@ -1197,19 +1187,11 @@ export default function ResultsStack({ isVisible, query, onSaveQuery, apiData, t
         </TabsContent>
 
         <TabsContent value="insights" className="p-6">
-          {/* Show loading skeleton if tab is processing OR if status is complete but no real insights yet */}
+          {/* Show loading skeleton only while pending/processing. When complete (including no-data case), show content or "No insights available". */}
           {(() => {
-            const hasRealInsights = 
-              (generateInsights().length > 0) ||
-              (mergedInsights.strategic_analysis && mergedInsights.strategic_analysis.length > 0) ||
-              (generateRecommendations().length > 0) ||
-              (visualization?.kpis && visualization.kpis.length > 0);
-            
             const shouldShowLoading = 
               tabStates?.insights.status === 'processing' || 
-              tabStates?.insights.status === 'pending' ||
-              (tabStates?.insights.status === 'complete' && !hasRealInsights);
-            
+              tabStates?.insights.status === 'pending';
             return shouldShowLoading ? (
               <div className="space-y-4">
                 <div className="h-20 bg-slate-700/30 rounded-lg animate-pulse" />
