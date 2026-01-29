@@ -618,7 +618,7 @@ export function ConversationView({
       <main className="flex-1 flex flex-col min-h-0 relative z-10 h-full overflow-hidden">
         {/* Conversation Header with Sidebar Controls */}
         <div className="border-b border-border/50 bg-background/98 backdrop-blur-sm px-4 py-7 flex-shrink-0">
-          <div className="flex items-center justify-between max-w-4xl mx-auto">
+          <div className="flex items-center justify-between w-full px-2">
             <div className="flex items-center gap-3">
               {!isLeftSidebarCollapsed && (
                 <Button
@@ -657,7 +657,7 @@ export function ConversationView({
 
         {/* Conversation Messages */}
         <div className="flex-1 overflow-y-auto scroll-thin">
-          <div className="max-w-4xl mx-auto p-6">
+          <div className="w-full px-6 py-6">
             {conversation.length === 0 ? (
               <div className="text-center py-24">
                 <MessageSquare className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
@@ -736,7 +736,7 @@ export function ConversationView({
 
         {/* Query Input at Bottom */}
         <div className="border-t border-border/50 bg-background/98 backdrop-blur-sm p-4 flex-shrink-0">
-          <div className="max-w-4xl mx-auto">
+          <div className="w-full px-2">
             <QueryInput
               value={query}
               onChange={onQueryChange}

@@ -556,8 +556,8 @@ export default function App() {
 
   // Question queue for conversation mode - ensures questions are processed sequentially
   // This prevents race conditions where Q2 is sent before Q1's context is saved
-  // Each queue item contains: { query: string, messageShown: boolean, skipSaveToRecent?: boolean }
-  const conversationQueueRef = useRef<Array<{ query: string; messageShown: boolean; skipSaveToRecent?: boolean }>>([]);
+  // Each queue item contains: { query: string, messageShown: boolean, skipSaveToRecent?: boolean, isFaq?: boolean, faqId?: string }
+  const conversationQueueRef = useRef<Array<{ query: string; messageShown: boolean; skipSaveToRecent?: boolean; isFaq?: boolean; faqId?: string }>>([]);
   const isProcessingQueueRef = useRef<boolean>(false);
   // Track the current processing query (to show in conversation on first pipeline_progress)
   const currentProcessingQueryRef = useRef<string | null>(null);
@@ -566,7 +566,8 @@ export default function App() {
   const [queuedQuestions, setQueuedQuestions] = useState<string[]>([]);
 
   // Dashboard queue refs - similar to conversation queue
-  const dashboardQueueRef = useRef<Array<{ query: string }>>([]);
+  // Extended to support FAQ requests: { query: string, isFaq?: boolean, faqId?: string }
+  const dashboardQueueRef = useRef<Array<{ query: string; isFaq?: boolean; faqId?: string }>>([]);
   const isDashboardProcessingQueueRef = useRef<boolean>(false);
 
   // Use refs to track intervals for proper cleanup
@@ -2756,6 +2757,80 @@ export default function App() {
     }
   };
 
+  // Process FAQ query in conversation mode (called from queue)
+  const processFaqConversationQuery = async (faqId: string, queryText: string) => {
+    try {
+      setIsProcessingConversation(true);
+      setCurrentQuery(queryText);
+      setApiError(null);
+      setSessionLogs([]);
+      setCurrentThinking("");
+      resetSteps();
+      setIsQueryFlow(true);
+      setShowPipelineProgress(true);
+
+      clearConversationTimers();
+
+      streamingMessageIdRef.current = null;
+      accumulatedStreamTextRef.current = '';
+      renderedToolsRef.current.clear();
+      calledToolsRef.current.clear();
+      seenPipelineStagesRef.current.clear();
+      conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
+      setPendingLockRelease(null);
+
+      querySequenceRef.current += 1;
+      const thisQuerySequence = querySequenceRef.current;
+      console.log('[FAQ_QUEUE] Processing FAQ, sequence:', thisQuerySequence);
+
+      // Create or get session ID
+      let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
+      if (!currentSessionId) {
+        try {
+          const sessionResponse = await createSession();
+          currentSessionId = sessionResponse.sessionId;
+          setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
+        } catch (error) {
+          console.error('Failed to create session:', error);
+          currentSessionId = generateSessionId();
+          setSessionId(currentSessionId);
+          sessionStorage.setItem('quinsight-session-id', currentSessionId);
+        }
+      } else if (currentSessionId !== sessionId) {
+        setSessionId(currentSessionId);
+      }
+
+      const wrappedSupervisorStreamHandler = (event: SupervisorStreamEvent) => {
+        handleSupervisorStream(event, thisQuerySequence);
+      };
+
+      await executeFaqById(
+        faqId,
+        currentSessionId,
+        0,
+        handlePipelineProgress,
+        wrappedSupervisorStreamHandler,
+        handleAgentThinking
+      );
+
+      setIsProcessingConversation(false);
+    } catch (error) {
+      console.error('Error processing FAQ in queue:', error);
+      const errorMessage = handleApiError(error);
+      setApiError(errorMessage);
+      setIsProcessingConversation(false);
+
+      renderedToolsRef.current.clear();
+      calledToolsRef.current.clear();
+      seenPipelineStagesRef.current.clear();
+      conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
+
+      addConversationMessage('assistant-streaming', errorMessage);
+      throw error; // Re-throw to be caught by queue processor
+    }
+  };
+
   // Process the conversation queue - ensures questions are handled one at a time
   const processConversationQueue = async () => {
     // If already processing or queue is empty, do nothing
@@ -2765,7 +2840,7 @@ export default function App() {
 
     isProcessingQueueRef.current = true;
     const queueItem = conversationQueueRef.current.shift()!;
-    const { query: queryText, messageShown, skipSaveToRecent = false } = queueItem;
+    const { query: queryText, messageShown, skipSaveToRecent = false, isFaq = false, faqId } = queueItem;
 
     // Update queue state for UI
     setQueuedQuestions(conversationQueueRef.current.map(q => q.query));
@@ -2774,10 +2849,16 @@ export default function App() {
     currentProcessingQueryRef.current = queryText;
     currentQueryMessageShownRef.current = messageShown;
 
-    console.log(`[QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (message already shown: ${messageShown}, skipSaveToRecent: ${skipSaveToRecent})`);
+    console.log(`[QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (isFaq: ${isFaq}, messageShown: ${messageShown}, skipSaveToRecent: ${skipSaveToRecent})`);
 
     try {
-      await processConversationQuery(queryText, skipSaveToRecent);
+      if (isFaq && faqId) {
+        // Process as FAQ request
+        await processFaqConversationQuery(faqId, queryText);
+      } else {
+        // Process as regular query
+        await processConversationQuery(queryText, skipSaveToRecent);
+      }
       console.log(`[QUEUE] Completed: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}"`);
     } catch (error) {
       console.error(`[QUEUE] Error processing: "${queryText.substring(0, 50)}..."`, error);
@@ -2913,14 +2994,20 @@ export default function App() {
 
     isDashboardProcessingQueueRef.current = true;
     const queueItem = dashboardQueueRef.current.shift()!;
-    const queryText = queueItem.query;
+    const { query: queryText, isFaq = false, faqId } = queueItem;
 
     // Update queue state for UI
     setQueuedQuestions(dashboardQueueRef.current.map(q => q.query));
-    console.log(`[DASHBOARD_QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}"`);
+    console.log(`[DASHBOARD_QUEUE] Processing: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}" (isFaq: ${isFaq})`);
 
     try {
-      await executeDashboardQueryInternal(queryText);
+      if (isFaq && faqId) {
+        // Process as FAQ request
+        await executeDashboardFaqInternal(faqId, queryText);
+      } else {
+        // Process as regular query
+        await executeDashboardQueryInternal(queryText);
+      }
       console.log(`[DASHBOARD_QUEUE] Completed: "${queryText.substring(0, 50)}${queryText.length > 50 ? '...' : ''}"`);
     } catch (error) {
       console.error(`[DASHBOARD_QUEUE] Error: "${queryText.substring(0, 50)}..."`, error);
@@ -3087,113 +3174,15 @@ export default function App() {
     }
   };
 
-  const handleFaqClick = async (questionId: string, questionText: string) => {
-    // Check if we're in conversation mode
-    if (viewMode === 'conversation') {
-      // Handle FAQ in conversation mode with streaming
-      try {
-        setIsProcessingConversation(true);
-        setCurrentQuery(questionText);
-        setApiError(null);
-        setSessionLogs([]); // Clear previous session logs for new query
-    setCurrentThinking(""); // Clear current thinking message
-        resetSteps(); // Reset pipeline steps for new query
-        setIsQueryFlow(true); // FAQ is always a query flow
-        setShowPipelineProgress(true); // Show pipeline for FAQ
-
-        // Clear any existing timers
-        clearConversationTimers();
-
-        // Reset streaming and rendered tools refs for new query
-        streamingMessageIdRef.current = null;
-        accumulatedStreamTextRef.current = '';
-        renderedToolsRef.current.clear();
-        // Reset called tools tracking for new query (determines if final_response should be ignored)
-        calledToolsRef.current.clear();
-        // Reset seen pipeline stages for new query (used to detect viz-only requests)
-        seenPipelineStagesRef.current.clear();
-        // Reset progressive FAQ/Saved Query message tracking for new query
-        conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
-
-        // Reset pending lock release from previous query
-        setPendingLockRelease(null);
-
-        // Increment query sequence to ignore stale events from previous queries
-        querySequenceRef.current += 1;
-        const thisQuerySequence = querySequenceRef.current;
-        console.log('[FAQ_QUERY_START] New query sequence:', thisQuerySequence);
-
-        // Add user message
-        addConversationMessage('user', questionText);
-
-        // Create or get session ID
-        let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
-        if (!currentSessionId) {
-          try {
-            const sessionResponse = await createSession();
-            currentSessionId = sessionResponse.sessionId;
-            setSessionId(currentSessionId);
-            sessionStorage.setItem('quinsight-session-id', currentSessionId);
-          } catch (error) {
-            console.error('Failed to create session, generating local session ID:', error);
-            currentSessionId = generateSessionId();
-            setSessionId(currentSessionId);
-            sessionStorage.setItem('quinsight-session-id', currentSessionId);
-          }
-        } else if (currentSessionId !== sessionId) {
-          setSessionId(currentSessionId);
-        }
-
-        // Create wrapped handler that captures this query's sequence via closure
-        const wrappedSupervisorStreamHandler = (event: SupervisorStreamEvent) => {
-          handleSupervisorStream(event, thisQuerySequence);
-        };
-
-        // Call FAQ API with supervisor stream handler, progress callback, and thinking callback
-        await executeFaqById(
-          questionId,
-          currentSessionId,
-          0,
-          handlePipelineProgress, // onProgress callback to track stages
-          wrappedSupervisorStreamHandler, // onSupervisorStream callback with sequence
-          handleAgentThinking // onAgentThinking callback
-        );
-        
-        setIsProcessingConversation(false);
-
-        // Note: FAQ and Saved Query clicks should NOT be saved to recent queries
-        // Only user-typed queries (from processConversationQuery) should be saved
-
-      } catch (error) {
-        console.error('Error processing FAQ in conversation mode:', error);
-        const errorMessage = handleApiError(error);
-        setApiError(errorMessage);
-        setIsProcessingConversation(false);
-
-        // Clear rendered tools tracking on error
-        renderedToolsRef.current.clear();
-        // Clear called tools tracking on error
-        calledToolsRef.current.clear();
-        // Clear seen pipeline stages on error
-        seenPipelineStagesRef.current.clear();
-        // Reset progressive FAQ/Saved Query message tracking on error
-        conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
-
-        // Add error message to conversation
-        addConversationMessage('assistant-streaming', errorMessage);
-      }
-
-      return;
-    }
-
-    // Dashboard mode handling - use dashboard-specific state
+  // Internal dashboard FAQ execution (called by queue processor)
+  const executeDashboardFaqInternal = async (faqId: string, queryText: string) => {
+    // Dashboard FAQ execution logic
     setIsViewingRecentQuery(false);
     setQueryResult(null);
     setDashboardSessionLogs([]);
     clearAllTimers();
-    setDashboardCurrentQuery(questionText);
-    setQuery('');
-    setDashboardAppState('running');  // Changed from 'tracing' to 'running' for progressive rendering
+    setDashboardCurrentQuery(queryText);
+    setDashboardAppState('running');
     setIsAnimating(true);
     setIsLoading(true);
     setApiError(null);
@@ -3205,7 +3194,6 @@ export default function App() {
     const thisDashboardQuerySequence = dashboardQuerySequenceRef.current;
 
     // Reset tab states for progressive rendering and show output card immediately
-    // All tabs start as 'processing' (cyan blinking) and turn 'complete' (green) when data arrives
     setDashboardTabStates({
       query: { status: 'processing', data: null },
       data: { status: 'processing', data: null },
@@ -3240,16 +3228,12 @@ export default function App() {
 
     // Call FAQ API with dashboard-specific callbacks including supervisor stream for progressive rendering
     try {
-      console.log('Calling executeFaqById with questionId:', questionId, 'sessionId:', currentSessionId);
-      const response = await executeFaqById(questionId, currentSessionId, 0, handleDashboardPipelineProgress, wrappedSupervisorStream, handleDashboardAgentThinking);
-      console.log('FAQ execution response:', response);
-
-      // Note: Progressive rendering via handleDashboardSupervisorStream updates UI as toolResults arrive
-      // The response here is the final complete response
+      console.log('[DASHBOARD_FAQ_QUEUE] Calling executeFaqById with faqId:', faqId, 'sessionId:', currentSessionId);
+      const response = await executeFaqById(faqId, currentSessionId, 0, handleDashboardPipelineProgress, wrappedSupervisorStream, handleDashboardAgentThinking);
 
       // Check if this response is still for the current query (not stale from Q1 when Q2 is active)
       if (thisDashboardQuerySequence !== dashboardQuerySequenceRef.current) {
-        console.log('[DASHBOARD_FAQ_CLICK] Ignoring stale response from query', thisDashboardQuerySequence, '- current is', dashboardQuerySequenceRef.current);
+        console.log('[DASHBOARD_FAQ_QUEUE] Ignoring stale response from query', thisDashboardQuerySequence, '- current is', dashboardQuerySequenceRef.current);
         return;
       }
 
@@ -3310,7 +3294,7 @@ export default function App() {
         throw new Error(response.error || 'Failed to execute FAQ query');
       }
     } catch (error) {
-      console.error('FAQ execution error:', error);
+      console.error('[DASHBOARD_FAQ_QUEUE] FAQ execution error:', error);
       const errorMessage = handleApiError(error);
       setApiError(errorMessage);
       setIsLoading(false);
@@ -3318,7 +3302,65 @@ export default function App() {
       setDashboardAppState('empty');
       setShowDashboardOutputCard(false);
       clearAllTimers();
+      throw error; // Re-throw to be caught by queue processor
     }
+  };
+
+  const handleFaqClick = async (questionId: string, questionText: string) => {
+    // Check if we're in conversation mode
+    if (viewMode === 'conversation') {
+      // Add FAQ to conversation queue for sequential processing
+      // This ensures FAQs are processed in order with other queries
+      const shouldQueue = conversationQueueRef.current.length > 0 || isProcessingQueueRef.current;
+
+      if (shouldQueue) {
+        // Queue is not empty or processing - add to queue (message will show on first pipeline_progress)
+        conversationQueueRef.current.push({
+          query: questionText,
+          messageShown: false,
+          skipSaveToRecent: true,
+          isFaq: true,
+          faqId: questionId
+        });
+        setQueuedQuestions(conversationQueueRef.current.map(q => q.query));
+        console.log(`[FAQ_QUEUE] Queued FAQ: "${questionText.substring(0, 50)}..." (queue length: ${conversationQueueRef.current.length})`);
+      } else {
+        // Queue is empty - show message immediately and process
+        addConversationMessage('user', questionText);
+        conversationQueueRef.current.push({
+          query: questionText,
+          messageShown: true,
+          skipSaveToRecent: true,
+          isFaq: true,
+          faqId: questionId
+        });
+        console.log(`[FAQ_QUEUE] Added FAQ to queue: "${questionText.substring(0, 50)}..."`);
+      }
+
+      // Process the queue
+      processConversationQueue();
+      return;
+    }
+
+    // Dashboard mode - use queue for sequential processing
+    // This ensures FAQs are processed in order with other queries
+    const shouldQueueDashboard = dashboardQueueRef.current.length > 0 || isDashboardProcessingQueueRef.current;
+
+    // Clear input field immediately
+    setQuery('');
+
+    if (shouldQueueDashboard) {
+      // Add to dashboard queue
+      dashboardQueueRef.current.push({ query: questionText, isFaq: true, faqId: questionId });
+      setQueuedQuestions(dashboardQueueRef.current.map(q => q.query));
+      console.log(`[DASHBOARD_FAQ_QUEUE] Queued FAQ: "${questionText.substring(0, 50)}..." (queue length: ${dashboardQueueRef.current.length})`);
+      return;
+    }
+
+    // Not queued - add to queue and process
+    dashboardQueueRef.current.push({ query: questionText, isFaq: true, faqId: questionId });
+    console.log(`[DASHBOARD_FAQ_QUEUE] Added FAQ to queue: "${questionText.substring(0, 50)}..."`);
+    processDashboardQueue();
   };
 
   const handleRecentQueryClick = async (recentQuery: RecentQuery) => {
