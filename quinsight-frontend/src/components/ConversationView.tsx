@@ -13,12 +13,74 @@ import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { MessageSquare, User, Bot, PanelLeft, PanelLeftOpen, PanelRight, PanelRightOpen, CheckCircle, TrendingUp, TrendingDown, DollarSign, Lightbulb, Target, Copy, Maximize2, Share2, FileSpreadsheet, FileImage, FileText } from "lucide-react";
 import { formatCurrency, formatNumber, copyToClipboard, exportToExcel, exportChartToPDF, exportToPDF } from "./utils/formatters";
-import { 
+import {
   type SessionMetrics,
   type PipelineProgressEvent,
   type SavedQuery,
   type RecentQuery,
 } from "../services/api";
+
+// SQL formatter function to properly format SQL queries with line breaks and indentation
+const formatSqlQuery = (sql: string): string => {
+  if (!sql) return '';
+
+  // Keywords that should start on a new line (uppercase for matching)
+  const newLineKeywords = [
+    'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'JOIN', 'LEFT JOIN', 'RIGHT JOIN',
+    'INNER JOIN', 'OUTER JOIN', 'FULL JOIN', 'CROSS JOIN', 'LEFT OUTER JOIN',
+    'RIGHT OUTER JOIN', 'FULL OUTER JOIN', 'GROUP BY', 'ORDER BY', 'HAVING',
+    'LIMIT', 'OFFSET', 'UNION', 'UNION ALL', 'INTERSECT', 'EXCEPT', 'WITH', 'AS'
+  ];
+
+  // Create a working copy and normalize whitespace
+  let formatted = sql.replace(/\s+/g, ' ').trim();
+
+  // Sort keywords by length (longest first) to handle compound keywords like "LEFT JOIN" before "JOIN"
+  const sortedKeywords = [...newLineKeywords].sort((a, b) => b.length - a.length);
+
+  // Add line breaks before keywords
+  sortedKeywords.forEach(keyword => {
+    // Match keyword as whole word (case insensitive), but not at the very start
+    const regex = new RegExp(`(?<!^)\\s+(${keyword})\\b`, 'gi');
+    formatted = formatted.replace(regex, `\n$1`);
+  });
+
+  // Add indentation for subqueries and clauses
+  const lines = formatted.split('\n');
+  const indentedLines: string[] = [];
+  let indentLevel = 0;
+
+  lines.forEach((line, index) => {
+    const trimmedLine = line.trim();
+    const upperLine = trimmedLine.toUpperCase();
+
+    // Decrease indent for closing parenthesis
+    if (trimmedLine.startsWith(')')) {
+      indentLevel = Math.max(0, indentLevel - 1);
+    }
+
+    // Add proper indentation
+    const indent = '  '.repeat(indentLevel);
+
+    // Keywords that should be indented (part of a clause)
+    const indentedKeywords = ['AND', 'OR'];
+    const shouldExtraIndent = indentedKeywords.some(kw => upperLine.startsWith(kw + ' ') || upperLine === kw);
+
+    if (shouldExtraIndent && index > 0) {
+      indentedLines.push(indent + '  ' + trimmedLine);
+    } else {
+      indentedLines.push(indent + trimmedLine);
+    }
+
+    // Increase indent for opening parenthesis that suggests subquery
+    const openParens = (trimmedLine.match(/\(/g) || []).length;
+    const closeParens = (trimmedLine.match(/\)/g) || []).length;
+    indentLevel += openParens - closeParens;
+    indentLevel = Math.max(0, indentLevel);
+  });
+
+  return indentedLines.join('\n');
+};
 
 // Execution steps definition moved to parent component (App.tsx)
 // This component receives steps via props for pipeline state isolation
@@ -214,8 +276,8 @@ export function ConversationView({
                   )}
                 </div>
                 {message.data?.sql ? (
-                  <pre className="bg-muted/20 p-3 rounded text-sm overflow-x-auto">
-                    <code>{message.data.sql}</code>
+                  <pre className="bg-muted/20 p-3 rounded text-sm overflow-x-auto whitespace-pre-wrap">
+                    <code>{formatSqlQuery(message.data.sql)}</code>
                   </pre>
                 ) : (
                   <div className="bg-muted/20 p-4 rounded text-center text-muted-foreground text-sm">
