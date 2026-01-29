@@ -1729,6 +1729,23 @@ export default function App() {
 
         console.log('[DASHBOARD_FINAL_RESPONSE] Dashboard populated from final_response, transitioning to results');
       }
+
+      // No-data case: query_exec ran but viz was not called (e.g. rows_returned: 0).
+      // Mark visualization and insights tabs complete (green) with "No insights", and complete pipeline.
+      if (dashboardRenderedToolsRef.current.has('queryexec') && !dashboardRenderedToolsRef.current.has('viz')) {
+        console.log('[DASHBOARD_FINAL_RESPONSE] Query executed but viz not called (no data) - marking viz/insights complete and results step done');
+        setDashboardTabStates(prev => ({
+          ...prev,
+          visualization: { status: 'complete', data: null },
+          insights: { status: 'complete', data: {} }
+        }));
+        setDashboardSteps(prevSteps => prevSteps.map(step =>
+          step.id === 'results' ? { ...step, status: 'completed' as const } : step
+        ));
+        setDashboardAppState('results');
+        setIsAnimating(false);
+        setDashboardCurrentThinking('');
+      }
     }
   };
 
