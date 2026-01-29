@@ -45,21 +45,28 @@ export function updateStepsSequentially(
   
   return prevSteps.map((step) => {
     const stepIndex = STEP_ORDER.indexOf(step.id as any);
-    
+
+    // IMPORTANT: Never override 'skipped' status - once skipped, always skipped
+    // This preserves viz-only request behavior where metadata/sql/execution are skipped
+    if (step.status === 'skipped') {
+      return step;
+    }
+
     // Update the current step being reported
     if (step.id === progress.stage) {
       return { ...step, status: frontendStatus };
     }
-    
+
     // If current step is being updated to "running" or "completed", ensure previous steps are completed
-    // Skip this logic for "skipped" status - let backend control skipped steps explicitly
+    // Note: 'skipped' status is already handled by early return above
     if ((frontendStatus === 'running' || frontendStatus === 'completed') && stepIndex < currentStepIndex) {
-      // Mark all previous steps as completed if they're not already completed, error, or skipped
-      if (step.status !== 'completed' && step.status !== 'error' && step.status !== 'skipped') {
+      // Mark all previous steps as completed if they're not already completed or error
+      // (skipped status already returned early at line 51-53)
+      if (step.status !== 'completed' && step.status !== 'error') {
         return { ...step, status: 'completed' as const };
       }
     }
-    
+
     // Keep other steps unchanged - let backend control progression
     return step;
   });
