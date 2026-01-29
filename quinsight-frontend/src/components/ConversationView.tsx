@@ -20,14 +20,8 @@ import {
   type RecentQuery,
 } from "../services/api";
 
-const executionSteps: ExecutionStep[] = [
-  { id: 'router', label: 'Router', status: 'pending' },
-  { id: 'guardrails', label: 'Guardrails', status: 'pending' },
-  { id: 'metadata', label: 'Metadata', status: 'pending' },
-  { id: 'sql', label: 'SQL', status: 'pending' },
-  { id: 'execution', label: 'Execution', status: 'pending' },
-  { id: 'results', label: 'Results', status: 'pending' },
-];
+// Execution steps definition moved to parent component (App.tsx)
+// This component receives steps via props for pipeline state isolation
 
 export type ConversationMessageType = 'user' | 'assistant-streaming' | 'assistant-pipeline' | 'assistant-query' | 'assistant-data' | 'assistant-visualization' | 'assistant-insights';
 
@@ -101,7 +95,7 @@ export function ConversationView({
 }: ConversationViewProps) {
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
   const [isRightSidebarCollapsed, setIsRightSidebarCollapsed] = useState(false);
-  const [conversationSteps] = useState<ExecutionStep[]>(executionSteps);
+  // Use steps prop from parent instead of local state - this ensures pipeline updates are reflected
   const [expandedVisualization, setExpandedVisualization] = useState<{ data: any; query: string } | null>(null);
   const conversationEndRef = useRef<HTMLDivElement>(null);
 
@@ -193,9 +187,9 @@ export function ConversationView({
               <div>
                 <h4 className="font-medium mb-3 text-primary">⚡ Query Execution Pipeline</h4>
                 <ExecutionStepper
-                  steps={conversationSteps}
+                  steps={steps}
                   isVisible={true}
-                  isCompleted={conversationSteps.every(step => step.status === 'completed')}
+                  isCompleted={steps.every(step => step.status === 'completed')}
                   compact={true}
                 />
               </div>

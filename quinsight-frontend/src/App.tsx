@@ -7,7 +7,7 @@ import { RoleSelection } from "./components/RoleSelection";
 import { Loader2, CheckCircle } from "lucide-react";
 import { type ExecutionStep } from "./components/ExecutionStepper";
 import { type LogEntry } from "./components/SessionTracing";
-import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName } from "./utils/pipelineProgress";
+import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName, mapBackendStatus } from "./utils/pipelineProgress";
 import { 
   initializeMsal, 
   handleRedirectPromise, 
@@ -194,6 +194,12 @@ export default function App() {
   );
   // Ref to track rendered tools in dashboard mode (prevents duplicate renders)
   const dashboardRenderedToolsRef = useRef(new Set<string>());
+
+  // Ref to track called tools in dashboard mode (for viz-only detection)
+  const dashboardCalledToolsRef = useRef(new Set<string>());
+
+  // Track which pipeline stages have been SEEN via pipeline_progress events in dashboard mode
+  const seenDashboardPipelineStagesRef = useRef<Set<string>>(new Set());
 
   // Initialize Azure AD and check authentication on mount
   useEffect(() => {
@@ -527,6 +533,20 @@ export default function App() {
   // Track which tools have been rendered progressively (to prevent duplicates)
   const renderedToolsRef = useRef<Set<string>>(new Set());
 
+  // Track which tools were CALLED via toolUse (to determine if final_response should be ignored)
+  // If any tool was called, final_response should be ignored (data comes from toolResult)
+  // Only use final_response for pure conversational responses (no tools called)
+  const calledToolsRef = useRef<Set<string>>(new Set());
+
+  // Track which pipeline stages have been SEEN via pipeline_progress events
+  // This is used to detect viz-only requests: if we see "results" without "metadata/sql/execution",
+  // it's a viz-only request and those stages should be marked as skipped
+  const seenPipelineStagesRef = useRef<Set<string>>(new Set());
+
+  // Track progressive FAQ/Saved Query messages in conversation mode (to prevent duplicates)
+  // Reset when a new query starts
+  const conversationProgressiveRef = useRef<{ queryAdded: boolean; dataAdded: boolean }>({ queryAdded: false, dataAdded: false });
+
   // Track query sequence to ignore stale responses from previous queries
   // This is incremented each time a new query starts
   const querySequenceRef = useRef<number>(0);
@@ -722,6 +742,8 @@ export default function App() {
     setShowDashboardOutputCard(false);
     setDashboardTabStates(initialTabStates);
     dashboardRenderedToolsRef.current.clear();
+    dashboardCalledToolsRef.current.clear();
+    seenDashboardPipelineStagesRef.current.clear();
   };
 
   const resetDashboardSteps = () => {
@@ -732,6 +754,10 @@ export default function App() {
   // Handle pipeline progress events from backend
   const handlePipelineProgress: PipelineProgressCallback = (progress: PipelineProgressEvent) => {
     console.log('Pipeline progress received:', progress);
+
+    // Track this stage as seen (for viz-only detection)
+    seenPipelineStagesRef.current.add(progress.stage);
+    console.log('[PIPELINE] Seen stages:', Array.from(seenPipelineStagesRef.current));
 
     // Show queued user message on first pipeline event (router starting)
     // This creates the illusion that processing just started
@@ -761,8 +787,41 @@ export default function App() {
       // For conversational flows, pipeline stays hidden (default state)
     }
 
+    // Detect viz-only request from pipeline progress patterns:
+    // If we're processing "results" stage and we've NEVER seen "metadata", "sql", or "execution",
+    // it means those stages were skipped (viz-only request)
+    const seenStages = seenPipelineStagesRef.current;
+    const isVizOnlyRequest = progress.stage === 'results' &&
+                              !seenStages.has('metadata') &&
+                              !seenStages.has('sql') &&
+                              !seenStages.has('execution');
+
+    if (isVizOnlyRequest) {
+      console.log('[PIPELINE] Detected viz-only request at results stage - marking metadata/sql/execution as skipped');
+    }
+
     // Update steps sequentially (forward-only progression)
+    // For viz-only requests, ensure skipped stages are marked correctly
     setSteps(prevSteps => {
+      if (isVizOnlyRequest) {
+        // For viz-only: mark metadata/sql/execution as skipped, update other stages normally
+        return prevSteps.map(step => {
+          if (step.id === 'metadata' || step.id === 'sql' || step.id === 'execution') {
+            return { ...step, status: 'skipped' as const };
+          }
+          if (step.id === progress.stage) {
+            return { ...step, status: mapBackendStatus(progress.status) };
+          }
+          // For stages before current, mark as completed (except skipped ones)
+          const stageOrder = ['router', 'guardrails', 'supervisor', 'metadata', 'sql', 'execution', 'results'];
+          const currentIndex = stageOrder.indexOf(progress.stage);
+          const stepIndex = stageOrder.indexOf(step.id);
+          if (stepIndex < currentIndex && step.status !== 'skipped' && step.status !== 'completed') {
+            return { ...step, status: 'completed' as const };
+          }
+          return step;
+        });
+      }
       const updated = updateStepsSequentially(prevSteps, progress);
       console.log('Updated steps:', updated.map((s: ExecutionStep) => `${s.id}:${s.status}`).join(', '));
       return updated;
@@ -770,7 +829,26 @@ export default function App() {
 
     // Also update conversation steps if in conversation mode
     if (viewMode === 'conversation') {
-      setConversationSteps(prevSteps => updateStepsSequentially(prevSteps, progress));
+      setConversationSteps(prevSteps => {
+        if (isVizOnlyRequest) {
+          return prevSteps.map(step => {
+            if (step.id === 'metadata' || step.id === 'sql' || step.id === 'execution') {
+              return { ...step, status: 'skipped' as const };
+            }
+            if (step.id === progress.stage) {
+              return { ...step, status: mapBackendStatus(progress.status) };
+            }
+            const stageOrder = ['router', 'guardrails', 'supervisor', 'metadata', 'sql', 'execution', 'results'];
+            const currentIndex = stageOrder.indexOf(progress.stage);
+            const stepIndex = stageOrder.indexOf(step.id);
+            if (stepIndex < currentIndex && step.status !== 'skipped' && step.status !== 'completed') {
+              return { ...step, status: 'completed' as const };
+            }
+            return step;
+          });
+        }
+        return updateStepsSequentially(prevSteps, progress);
+      });
     }
 
     // NOTE: Don't set thinking from pipeline progress messages here
@@ -870,6 +948,46 @@ export default function App() {
     if (appState === 'tracing' || appState === 'empty') {
       setAppState('running');
     }
+
+    // === FAQ/Saved Query Progressive Rendering for Conversation Mode ===
+    // For FAQ and Saved Query paths, query and data come via pipeline_progress.result
+    // This enables early rendering of Query and Data messages in conversation mode
+
+    // Handle SQL stage completed with query in result (FAQ/Saved Query path)
+    if (viewMode === 'conversation' &&
+        progress.stage === 'sql' &&
+        progress.status === 'completed' &&
+        progress.result?.query &&
+        !conversationProgressiveRef.current.queryAdded) {
+      const sqlQuery = progress.result.query;
+      console.log('[CONVERSATION_PIPELINE_PROGRESS] FAQ/Saved Query: SQL query received via pipeline_progress:', sqlQuery.substring(0, 100));
+
+      // Mark as added to prevent duplicates
+      conversationProgressiveRef.current.queryAdded = true;
+
+      // Add Query message to conversation
+      addConversationMessage('assistant-query', 'Query', { sql: sqlQuery });
+    }
+
+    // Handle Execution stage completed with data in result (FAQ/Saved Query path)
+    if (viewMode === 'conversation' &&
+        progress.stage === 'execution' &&
+        progress.status === 'completed' &&
+        progress.result?.data &&
+        !conversationProgressiveRef.current.dataAdded) {
+      const tableData = Array.isArray(progress.result.data) ? progress.result.data : [];
+      console.log('[CONVERSATION_PIPELINE_PROGRESS] FAQ/Saved Query: Data received via pipeline_progress:', tableData.length, 'rows');
+
+      // Mark as added to prevent duplicates
+      conversationProgressiveRef.current.dataAdded = true;
+
+      // Add Data message to conversation
+      addConversationMessage('assistant-data', 'Data', {
+        tableData: tableData,
+        convertedData: [],  // Will be populated by final response if needed
+        kpis: []  // Will be populated by final response
+      });
+    }
   };
 
   // Handle agent thinking events from backend - surfaces AI reasoning to the UI
@@ -885,8 +1003,45 @@ export default function App() {
   const handleDashboardPipelineProgress: PipelineProgressCallback = (progress: PipelineProgressEvent) => {
     console.log('[DASHBOARD_PIPELINE_PROGRESS] Progress received:', progress);
 
+    // Track this stage as seen (for viz-only detection)
+    seenDashboardPipelineStagesRef.current.add(progress.stage);
+    console.log('[DASHBOARD_PIPELINE] Seen stages:', Array.from(seenDashboardPipelineStagesRef.current));
+
+    // Detect viz-only request from pipeline progress patterns:
+    // If we're processing "results" stage and we've NEVER seen "metadata", "sql", or "execution",
+    // it means those stages were skipped (viz-only request)
+    const seenStages = seenDashboardPipelineStagesRef.current;
+    const isVizOnlyRequest = progress.stage === 'results' &&
+                              !seenStages.has('metadata') &&
+                              !seenStages.has('sql') &&
+                              !seenStages.has('execution');
+
+    if (isVizOnlyRequest) {
+      console.log('[DASHBOARD_PIPELINE] Detected viz-only request at results stage - marking metadata/sql/execution as skipped');
+    }
+
     // Update dashboard steps sequentially
+    // For viz-only requests, ensure skipped stages are marked correctly
     setDashboardSteps(prevSteps => {
+      if (isVizOnlyRequest) {
+        // For viz-only: mark metadata/sql/execution as skipped, update other stages normally
+        return prevSteps.map(step => {
+          if (step.id === 'metadata' || step.id === 'sql' || step.id === 'execution') {
+            return { ...step, status: 'skipped' as const };
+          }
+          if (step.id === progress.stage) {
+            return { ...step, status: mapBackendStatus(progress.status) };
+          }
+          // For stages before current, mark as completed (except skipped ones)
+          const stageOrder = ['router', 'guardrails', 'supervisor', 'metadata', 'sql', 'execution', 'results'];
+          const currentIndex = stageOrder.indexOf(progress.stage);
+          const stepIndex = stageOrder.indexOf(step.id);
+          if (stepIndex < currentIndex && step.status !== 'skipped' && step.status !== 'completed') {
+            return { ...step, status: 'completed' as const };
+          }
+          return step;
+        });
+      }
       const updated = updateStepsSequentially(prevSteps, progress);
       return updated;
     });
@@ -974,6 +1129,77 @@ export default function App() {
       }
       return prev;
     });
+
+    // === FAQ/Saved Query Progressive Rendering ===
+    // For FAQ and Saved Query paths, query and data come via pipeline_progress.result
+    // (not via supervisor_message.toolResult like Non-FAQ path)
+    // This enables early rendering of Query and Data tabs for FAQ/Saved Query
+
+    // Handle SQL stage completed with query in result (FAQ/Saved Query path)
+    if (progress.stage === 'sql' && progress.status === 'completed' && progress.result?.query) {
+      const sqlQuery = progress.result.query;
+      console.log('[DASHBOARD_PIPELINE_PROGRESS] FAQ/Saved Query: SQL query received via pipeline_progress:', sqlQuery.substring(0, 100));
+
+      // Only update if query tab is not already complete (avoid overwriting Non-FAQ toolResult)
+      setDashboardTabStates(prev => {
+        if (prev.query.status !== 'complete') {
+          return {
+            ...prev,
+            query: { status: 'complete', data: sqlQuery }
+          };
+        }
+        return prev;
+      });
+
+      // Update queryResult with SQL query (only if not already set)
+      setQueryResult(prev => {
+        if (!prev?.data?.sqlQuery) {
+          return {
+            success: true,
+            data: {
+              ...prev?.data,
+              sqlQuery: sqlQuery,
+              tableData: prev?.data?.tableData || [],
+              summary: prev?.data?.summary || {}
+            }
+          };
+        }
+        return prev;
+      });
+    }
+
+    // Handle Execution stage completed with data in result (FAQ/Saved Query path)
+    if (progress.stage === 'execution' && progress.status === 'completed' && progress.result?.data) {
+      const tableData = Array.isArray(progress.result.data) ? progress.result.data : [];
+      console.log('[DASHBOARD_PIPELINE_PROGRESS] FAQ/Saved Query: Data received via pipeline_progress:', tableData.length, 'rows');
+
+      // Only update if data tab is not already complete (avoid overwriting Non-FAQ toolResult)
+      setDashboardTabStates(prev => {
+        if (prev.data.status !== 'complete') {
+          return {
+            ...prev,
+            data: { status: 'complete', data: tableData }
+          };
+        }
+        return prev;
+      });
+
+      // Update queryResult with table data (only if not already set)
+      setQueryResult(prev => {
+        if (!prev?.data?.tableData?.length) {
+          return {
+            success: true,
+            data: {
+              ...prev?.data,
+              sqlQuery: prev?.data?.sqlQuery || '',
+              tableData: tableData,
+              summary: prev?.data?.summary || {}
+            }
+          };
+        }
+        return prev;
+      });
+    }
   };
 
   // Dashboard-specific agent thinking handler
@@ -1001,6 +1227,27 @@ export default function App() {
       if (contentItem?.toolUse) {
         const toolName = contentItem.toolUse.name;
         console.log('[DASHBOARD_SUPERVISOR_STREAM] Tool called:', toolName);
+
+        // Track that this tool was called
+        dashboardCalledToolsRef.current.add(toolName);
+
+        // Check if this is a viz-only request (viz called without query_exec)
+        // If so, immediately mark metadata/sql/execution as skipped
+        const isVizOnlyRequest = toolName === 'visualization_agent_tool' &&
+                                  !dashboardCalledToolsRef.current.has('query_exec_agent_tool');
+
+        if (isVizOnlyRequest) {
+          console.log('[DASHBOARD_SUPERVISOR_STREAM] Viz-only request - marking metadata/sql/execution as skipped immediately');
+          setDashboardSteps(prevSteps => prevSteps.map(step => {
+            if (step.id === 'metadata' || step.id === 'sql' || step.id === 'execution') {
+              return { ...step, status: 'skipped' as const };
+            }
+            if (step.id === 'results') {
+              return { ...step, status: 'running' as const };
+            }
+            return step;
+          }));
+        }
 
         // Set appropriate tabs to processing based on which tool is running
         if (toolName === 'query_exec_agent_tool') {
@@ -1073,6 +1320,14 @@ export default function App() {
 
               // Handle viz agent result
               if (agentName === 'viz' && !dashboardRenderedToolsRef.current.has('viz')) {
+                // If query_exec was NOT seen, wait for final_response to populate dashboard
+                // This ensures we have complete data (query + data + viz) from final_response
+                // when only the viz tool is called (e.g., visualization change requests)
+                if (!dashboardRenderedToolsRef.current.has('queryexec')) {
+                  console.log('[DASHBOARD_PROGRESSIVE] Skipping viz rendering - query_exec not seen, waiting for final_response');
+                  return;
+                }
+
                 dashboardRenderedToolsRef.current.add('viz');
 
                 const viz = toolOutput.visualization || {};
@@ -1240,9 +1495,49 @@ export default function App() {
       const responseData = finalEvent.data;
 
       console.log('[DASHBOARD_FINAL_RESPONSE] Processing final_response event:', {
+        hasQuery: !!responseData.query && responseData.query !== 'not_called',
+        hasData: !!responseData.data && responseData.data !== 'not_called',
         hasVisualization: !!responseData.visualization,
-        hasInsights: !!responseData.insights
+        hasInsights: !!responseData.insights,
+        queryexecSeen: dashboardRenderedToolsRef.current.has('queryexec')
       });
+
+      // If query_exec was NOT seen, populate query and data from final_response
+      // This happens when only viz tool is called (e.g., visualization change requests)
+      if (!dashboardRenderedToolsRef.current.has('queryexec')) {
+        const queryValue = (responseData.query && responseData.query !== 'not_called')
+          ? responseData.query
+          : '';
+        const dataArray = (responseData.data && responseData.data !== 'not_called' && Array.isArray(responseData.data))
+          ? responseData.data
+          : [];
+
+        console.log('[DASHBOARD_FINAL_RESPONSE] Populating query and data from final_response (query_exec not seen):', {
+          queryLength: queryValue.length,
+          dataRows: dataArray.length
+        });
+
+        // Update queryResult with query and data from final_response
+        setQueryResult(prev => ({
+          success: true,
+          data: {
+            ...prev?.data,
+            sqlQuery: queryValue,
+            tableData: dataArray,
+            summary: prev?.data?.summary || {}
+          }
+        }));
+
+        // Mark query and data tabs as complete
+        setDashboardTabStates(prev => ({
+          ...prev,
+          query: { status: 'complete', data: queryValue },
+          data: { status: 'complete', data: dataArray }
+        }));
+
+        // Mark queryexec as rendered so we don't process it again
+        dashboardRenderedToolsRef.current.add('queryexec');
+      }
 
       // Check if we have insights in final_response that weren't in the streamed response
       if (responseData.insights && typeof responseData.insights === 'object' && responseData.insights !== 'not_called') {
@@ -1399,13 +1694,27 @@ export default function App() {
         setDashboardTabStates(prev => ({
           ...prev,
           visualization: { status: 'complete', data: transformed },
-          insights: { 
-            status: hasRealInsights ? 'complete' : 'processing', 
-            data: insightsData 
+          insights: {
+            status: hasRealInsights ? 'complete' : 'processing',
+            data: insightsData
           }
         }));
 
         dashboardRenderedToolsRef.current.add('viz');
+
+        // Update pipeline steps to completed
+        setDashboardSteps(prevSteps => prevSteps.map(step =>
+          step.id === 'sql' || step.id === 'execution' || step.id === 'results'
+            ? { ...step, status: 'completed' as const }
+            : step
+        ));
+
+        // Transition to results state
+        setDashboardAppState('results');
+        setIsAnimating(false);
+        setDashboardCurrentThinking('');
+
+        console.log('[DASHBOARD_FINAL_RESPONSE] Dashboard populated from final_response, transitioning to results');
       }
     }
   };
@@ -1780,6 +2089,9 @@ export default function App() {
         const toolName = contentItem.toolUse.name;
         const toolId = contentItem.toolUse.toolUseId;
 
+        // Track that this tool was called (used to determine if final_response should be ignored)
+        calledToolsRef.current.add(toolName);
+
         // Map tool names to friendly display names
         const toolDisplayNames: Record<string, string> = {
           'metadata_agent_tool': 'Analyzing metadata and schema...',
@@ -1802,11 +2114,29 @@ export default function App() {
         // Clear thinking text when moving to a new tool - thinking has been shown, now tool is executing
         setCurrentThinking("");
 
+        // Check if this is a viz-only request (viz agent called without query_exec)
+        // If so, immediately mark metadata/sql/execution as skipped
+        const isVizOnlyRequest = toolName === 'visualization_agent_tool' &&
+                                  !calledToolsRef.current.has('query_exec_agent_tool');
+
         // Update pipeline steps to show this stage as running
+        // Also mark skipped stages immediately for viz-only requests
         if (stageId) {
-          setSteps(prevSteps => prevSteps.map(step =>
-            step.id === stageId ? { ...step, status: 'running' as const } : step
-          ));
+          setSteps(prevSteps => prevSteps.map(step => {
+            // Mark current stage as running
+            if (step.id === stageId) {
+              return { ...step, status: 'running' as const };
+            }
+            // For viz-only requests, immediately mark metadata/sql/execution as skipped
+            if (isVizOnlyRequest && (step.id === 'metadata' || step.id === 'sql' || step.id === 'execution')) {
+              return { ...step, status: 'skipped' as const };
+            }
+            return step;
+          }));
+
+          if (isVizOnlyRequest) {
+            console.log('[SUPERVISOR_STREAM_HANDLER] Viz-only request - marked metadata/sql/execution as skipped immediately');
+          }
         }
 
         // Add to session logs
@@ -1865,6 +2195,21 @@ export default function App() {
               const resultText = resultContent[0].text;
               const toolOutput = JSON.parse(resultText);
               const agentName = toolOutput._agent_metrics?.agent_name;
+
+              // Track that this tool was called (for final_response skip logic)
+              // This handles cases where toolUse event wasn't received but toolResult was
+              if (agentName) {
+                const agentToToolMap: Record<string, string> = {
+                  'queryexec': 'query_exec_agent_tool',
+                  'viz': 'visualization_agent_tool',
+                  'metadata': 'metadata_agent_tool',
+                };
+                const toolName = agentToToolMap[agentName];
+                if (toolName) {
+                  calledToolsRef.current.add(toolName);
+                  console.log('[PROGRESSIVE_RENDER] Tracked tool from toolResult:', toolName);
+                }
+              }
 
               console.log('[PROGRESSIVE_RENDER] Tool completed:', agentName, {
                 hasQuery: !!toolOutput.query,
@@ -1962,10 +2307,24 @@ export default function App() {
                   recommendations: insights.recommendations || []
                 });
 
-                // Update pipeline progress
-                setSteps(prevSteps => prevSteps.map(step =>
-                  step.id === 'results' ? { ...step, status: 'completed' as const } : step
-                ));
+                // Update pipeline progress - mark results as completed
+                // Also check if this is a viz-only request (no queryexec) and mark skipped stages
+                const isVizOnlyRequest = !calledToolsRef.current.has('query_exec_agent_tool');
+
+                setSteps(prevSteps => prevSteps.map(step => {
+                  if (step.id === 'results') {
+                    return { ...step, status: 'completed' as const };
+                  }
+                  // For viz-only requests, mark metadata/sql/execution as skipped immediately
+                  if (isVizOnlyRequest && (step.id === 'metadata' || step.id === 'sql' || step.id === 'execution')) {
+                    return { ...step, status: 'skipped' as const };
+                  }
+                  return step;
+                }));
+
+                if (isVizOnlyRequest) {
+                  console.log('[PROGRESSIVE_RENDER] Viz-only request detected - marked metadata/sql/execution as skipped');
+                }
 
                 // Scenario 1: Progressive rendering worked - wait for UI to render before releasing lock
                 // Set pending lock release with current query sequence
@@ -2011,8 +2370,64 @@ export default function App() {
         hasData: !!responseData.data && !isNotCalledOrEmpty(responseData.data),
         hasVisualization: !!responseData.visualization && !isNotCalledOrEmpty(responseData.visualization),
         hasInsights: !!responseData.insights && !isNotCalledOrEmpty(responseData.insights),
-        hasMessage: !!responseData.message
+        hasMessage: !!responseData.message,
+        toolsCalled: Array.from(calledToolsRef.current)
       });
+
+      // If any tools were called, skip final_response - data was rendered from toolResult
+      // Only use final_response for pure conversational responses (no tools called, e.g., "hi", "what was my last question")
+      if (calledToolsRef.current.size > 0) {
+        console.log('[FINAL_RESPONSE] Tools were called - skipping final_response (data rendered from toolResult):', Array.from(calledToolsRef.current));
+
+        // For viz-only requests (viz called but NOT queryexec), mark skipped stages
+        const vizCalled = calledToolsRef.current.has('visualization_agent_tool');
+        const queryExecCalled = calledToolsRef.current.has('query_exec_agent_tool');
+
+        // IMPORTANT: If insights weren't already rendered (viz tool not called), add insights from final_response
+        // This ensures Export/Share buttons appear for all tool-based responses
+        if (!renderedToolsRef.current.has('viz')) {
+          console.log('[FINAL_RESPONSE] Adding insights for non-viz tool response');
+          // Extract insights from final_response if available
+          const rawInsights = responseData.insights;
+          const insightsData = (typeof rawInsights === 'object' && !Array.isArray(rawInsights))
+            ? rawInsights as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] }
+            : {} as { key_findings?: any[]; strategic_analysis?: any[]; recommendations?: any[] };
+
+          addConversationMessage('assistant-insights', 'Insights', {
+            key_findings: insightsData.key_findings || [],
+            strategic_analysis: insightsData.strategic_analysis || [],
+            recommendations: insightsData.recommendations || []
+          });
+        }
+
+        if (vizCalled && !queryExecCalled) {
+          // Viz-only request: mark metadata, sql, execution as skipped
+          console.log('[FINAL_RESPONSE] Viz-only request - marking metadata/sql/execution as skipped');
+          setSteps(prevSteps => prevSteps.map(step => {
+            if (step.id === 'metadata' || step.id === 'sql' || step.id === 'execution') {
+              return { ...step, status: 'skipped' as const };
+            }
+            // Ensure router, guardrails, supervisor, results are completed
+            if (step.id === 'router' || step.id === 'guardrails' || step.id === 'supervisor' || step.id === 'results') {
+              return { ...step, status: 'completed' as const };
+            }
+            return step;
+          }));
+        } else {
+          // For other tool requests (query_exec, metadata, etc.), just mark Results as completed
+          console.log('[FINAL_RESPONSE] Tool request completed - marking results as completed');
+          setSteps(prevSteps => prevSteps.map(step =>
+            step.id === 'results' ? { ...step, status: 'completed' as const } : step
+          ));
+        }
+
+        // Reset refs for next query
+        calledToolsRef.current.clear();
+        seenPipelineStagesRef.current.clear();
+        renderedToolsRef.current.clear();
+        conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
+        return;
+      }
 
       // Check if this is a conversational response (all pipeline fields are "not_called" or empty)
       const isConversationalResponse =
@@ -2230,6 +2645,12 @@ export default function App() {
 
       // Reset rendered tools tracking for new query
       renderedToolsRef.current.clear();
+      // Reset called tools tracking for new query (determines if final_response should be ignored)
+      calledToolsRef.current.clear();
+      // Reset seen pipeline stages for new query (used to detect viz-only requests)
+      seenPipelineStagesRef.current.clear();
+      // Reset progressive FAQ/Saved Query message tracking for new query
+      conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
 
       // Reset pending lock release from previous query
       setPendingLockRelease(null);
@@ -2319,6 +2740,12 @@ export default function App() {
 
       // Clear rendered tools tracking on error
       renderedToolsRef.current.clear();
+      // Clear called tools tracking on error
+      calledToolsRef.current.clear();
+      // Clear seen pipeline stages on error
+      seenPipelineStagesRef.current.clear();
+      // Reset progressive FAQ/Saved Query message tracking on error
+      conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
 
       // Add error message to conversation
       addConversationMessage('assistant-streaming', errorMessage);
@@ -2536,6 +2963,8 @@ export default function App() {
     });
     setShowDashboardOutputCard(true);
     dashboardRenderedToolsRef.current.clear();
+    dashboardCalledToolsRef.current.clear();
+    seenDashboardPipelineStagesRef.current.clear();
 
     // Note: questionsAsked is now tracked in accumulatedSessionMetrics when metrics are extracted from response
 
@@ -2675,6 +3104,12 @@ export default function App() {
         streamingMessageIdRef.current = null;
         accumulatedStreamTextRef.current = '';
         renderedToolsRef.current.clear();
+        // Reset called tools tracking for new query (determines if final_response should be ignored)
+        calledToolsRef.current.clear();
+        // Reset seen pipeline stages for new query (used to detect viz-only requests)
+        seenPipelineStagesRef.current.clear();
+        // Reset progressive FAQ/Saved Query message tracking for new query
+        conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
 
         // Reset pending lock release from previous query
         setPendingLockRelease(null);
@@ -2739,6 +3174,12 @@ export default function App() {
 
         // Clear rendered tools tracking on error
         renderedToolsRef.current.clear();
+        // Clear called tools tracking on error
+        calledToolsRef.current.clear();
+        // Clear seen pipeline stages on error
+        seenPipelineStagesRef.current.clear();
+        // Reset progressive FAQ/Saved Query message tracking on error
+        conversationProgressiveRef.current = { queryAdded: false, dataAdded: false };
 
         // Add error message to conversation
         addConversationMessage('assistant-streaming', errorMessage);
@@ -2746,7 +3187,7 @@ export default function App() {
 
       return;
     }
-    
+
     // Dashboard mode handling - use dashboard-specific state
     setIsViewingRecentQuery(false);
     setQueryResult(null);
@@ -2775,6 +3216,8 @@ export default function App() {
     });
     setShowDashboardOutputCard(true);
     dashboardRenderedToolsRef.current.clear();
+    dashboardCalledToolsRef.current.clear();
+    seenDashboardPipelineStagesRef.current.clear();
 
     // Create or get session ID
     let currentSessionId = sessionStorage.getItem('quinsight-session-id') || sessionId;
@@ -2930,24 +3373,35 @@ export default function App() {
         }
     
         // Add response messages in sequence with delays
+        // Skip Query and Data if already added progressively via pipeline_progress
         setTimeout(() => {
           try {
-            addConversationMessage('assistant-query', 'Query', { sql: response.data.sqlQuery || '' });
+            // Only add Query message if not already added progressively
+            if (!conversationProgressiveRef.current.queryAdded) {
+              addConversationMessage('assistant-query', 'Query', { sql: response.data.sqlQuery || '' });
+            } else {
+              console.log('[FAQ_RESPONSE] Skipping Query message - already added progressively');
+            }
           } catch (error) {
             console.error('Error adding query message:', error);
           }
         }, 150);
-        
+
         setTimeout(() => {
           try {
-            // Pass both raw and converted data - raw for full table, converted for summary
-            // Also pass KPIs from visualization for display
-            const rawTableData = response.data.tableData || [];
-            addConversationMessage('assistant-data', 'Data', {
-              tableData: rawTableData,  // Full raw data for table display
-              convertedData: conversationData,  // Converted format for summary view
-              kpis: response.data.visualization?.kpis || []  // KPIs for summary display
-            });
+            // Only add Data message if not already added progressively
+            if (!conversationProgressiveRef.current.dataAdded) {
+              // Pass both raw and converted data - raw for full table, converted for summary
+              // Also pass KPIs from visualization for display
+              const rawTableData = response.data.tableData || [];
+              addConversationMessage('assistant-data', 'Data', {
+                tableData: rawTableData,  // Full raw data for table display
+                convertedData: conversationData,  // Converted format for summary view
+                kpis: response.data.visualization?.kpis || []  // KPIs for summary display
+              });
+            } else {
+              console.log('[FAQ_RESPONSE] Skipping Data message - already added progressively');
+            }
           } catch (error) {
             console.error('Error adding data message:', error);
           }

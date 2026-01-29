@@ -236,11 +236,13 @@ async function readSSEStream(
                 console.log('[PIPELINE_PROGRESS] Pipeline progress event (new format):', parsed.data);
                 if (onProgress && parsed.data) {
                   // Extract the data and add the type field for consistency
+                  // Include result object for FAQ/Saved Query paths (contains query and data)
                   const progressEvent: PipelineProgressEvent = {
                     type: 'pipeline_progress',
                     stage: parsed.data.stage,
                     status: parsed.data.status,
                     message: parsed.data.message,
+                    result: parsed.data.result,  // Include result for FAQ/Saved Query progressive rendering
                   };
                   onProgress(progressEvent);
                 }
@@ -508,11 +510,13 @@ async function readSSEStream(
               console.log('[PIPELINE_PROGRESS] Pipeline progress event (no data prefix, new format):', parsed.data);
               if (onProgress && parsed.data) {
                 // Extract the data and add the type field for consistency
+                // Include result object for FAQ/Saved Query paths (contains query and data)
                 const progressEvent: PipelineProgressEvent = {
                   type: 'pipeline_progress',
                   stage: parsed.data.stage,
                   status: parsed.data.status,
                   message: parsed.data.message,
+                  result: parsed.data.result,  // Include result for FAQ/Saved Query progressive rendering
                 };
                 onProgress(progressEvent);
               }
@@ -971,6 +975,12 @@ export interface PipelineProgressEvent {
   query?: string;        // Present for "sql" stage when completed
   rows?: number;         // Present for "execution" stage when completed
   error?: string;        // Present when status is "error"
+  // Result object from FAQ/Saved Query paths - contains query and data directly
+  result?: {
+    query?: string;      // SQL query (for sql stage completed - FAQ/Saved Query path)
+    data?: any[];        // Query results array (for execution stage completed - FAQ/Saved Query path)
+    rows?: number;       // Row count (for execution stage completed)
+  };
 }
 
 // Agent Thinking Event Type - surfaces agent reasoning to frontend
