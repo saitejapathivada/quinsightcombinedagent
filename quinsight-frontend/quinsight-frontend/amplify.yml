@@ -1,0 +1,50 @@
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - nvm install 18
+        - nvm use 18
+        - |
+          if [ -f "package.json" ]; then
+            echo "package.json found in current directory"
+          elif [ -d "quinsight-frontend" ] && [ -f "quinsight-frontend/package.json" ]; then
+            echo "Navigating to quinsight-frontend subdirectory"
+            cd quinsight-frontend
+          else
+            echo "ERROR: Cannot find package.json"
+            ls -la
+            exit 1
+          fi
+        - npm install
+    build:
+      commands:
+        - |
+          if [ ! -f "package.json" ] && [ -d "quinsight-frontend" ] && [ -f "quinsight-frontend/package.json" ]; then
+            cd quinsight-frontend
+          fi
+        - npm run build
+  artifacts:
+    baseDirectory: quinsight-frontend/build
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - quinsight-frontend/node_modules/**/*
+  customHeaders:
+    - pattern: '**/*'
+      headers:
+        - key: 'X-Content-Type-Options'
+          value: 'nosniff'
+        - key: 'X-Frame-Options'
+          value: 'DENY'
+        - key: 'X-XSS-Protection'
+          value: '1; mode=block'
+        - key: 'Referrer-Policy'
+          value: 'strict-origin-when-cross-origin'
+        - key: 'Permissions-Policy'
+          value: 'geolocation=(), microphone=(), camera=()'
+  rewrites:
+    - source: '/<*>'
+      target: '/index.html'
+      status: '200'
