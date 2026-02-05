@@ -68,16 +68,21 @@ NOTE: "trx_Date" in the filter is a logical reference that you must expand to CO
 
 **Output:**
 ```sql
-SELECT 
-    CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month,
-    SUM(COALESCE(revenue, 0)) AS revenue
-FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
-GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
+WITH base_data AS (
+    SELECT 
+        CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month,
+        COALESCE(revenue, 0) AS revenue
+    FROM quinsight.bt_pl_summary_13mo_ctas
+    WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
+)
+SELECT month, SUM(revenue) AS revenue
+FROM base_data
+GROUP BY month
 ORDER BY month ASC
 ```
 
 **Key Points:**
+- Uses WITH (CTE) for structure and readability (base_data)
 - Uses DATEADD with CURRENT_DATE for relative dates
 - COALESCE in WHERE clause for date filter
 - No LIMIT (general query)
@@ -111,18 +116,26 @@ NOTE: "trx_Date" in the filter is a logical reference that you must expand to CO
 
 **Output:**
 ```sql
+WITH base_data AS (
+    SELECT 
+        DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS month_key,
+        COALESCE(true_inquiry, 0) AS true_inquiry,
+        COALESCE(revenue, 0) AS revenue
+    FROM quinsight.bt_pl_summary_13mo_ctas
+    WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -13, CURRENT_DATE)
+)
 SELECT 
-    CAST(DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day)) AS DATE) AS month,
-    SUM(COALESCE(true_inquiry, 0)) AS inquiries,
-    SUM(COALESCE(revenue, 0)) AS revenue,
-    SUM(COALESCE(revenue, 0)) / NULLIF(SUM(COALESCE(true_inquiry, 0)), 0) AS rpi
-FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -13, CURRENT_DATE)
-GROUP BY DATE_TRUNC('month', COALESCE(be_conversion_created_date, traffic_day))
+    CAST(month_key AS DATE) AS month,
+    SUM(true_inquiry) AS inquiries,
+    SUM(revenue) AS revenue,
+    SUM(revenue) / NULLIF(SUM(true_inquiry), 0) AS rpi
+FROM base_data
+GROUP BY month_key
 ORDER BY month ASC
 ```
 
 **Key Points:**
+- Uses WITH (CTE) for readability; base_data holds pre-aggregation logic
 - RPI formula uses NULLIF for division
 - All aggregations use COALESCE
 - Formula matches grounding payload exactly
@@ -156,23 +169,28 @@ NOTE: "trx_Date" in the filter is a logical reference that you must expand to CO
 
 **Output:**
 ```sql
-SELECT 
-    CASE 
-        WHEN ld_vendor_name = 'AmOne' THEN be_lead_buyer_name
-        WHEN ld_vendor_name ILIKE '%Guide%' THEN be_lead_buyer_name
-        WHEN ld_vendor_name IS NULL OR ld_vendor_key IS NULL THEN be_lead_buyer_name
-        ELSE ld_vendor_name 
-    END AS vendor_derived,
-    SUM(COALESCE(revenue,0)) as revenue
-FROM quinsight.bt_pl_summary_13mo_ctas
-WHERE COALESCE(be_conversion_created_date,traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
+WITH base_data AS (
+    SELECT 
+        CASE 
+            WHEN ld_vendor_name = 'AmOne' THEN be_lead_buyer_name
+            WHEN ld_vendor_name ILIKE '%Guide%' THEN be_lead_buyer_name
+            WHEN ld_vendor_name IS NULL OR ld_vendor_key IS NULL THEN be_lead_buyer_name
+            ELSE ld_vendor_name 
+        END AS vendor_derived,
+        COALESCE(revenue, 0) AS revenue
+    FROM quinsight.bt_pl_summary_13mo_ctas
+    WHERE COALESCE(be_conversion_created_date, traffic_day) >= DATEADD(month, -3, CURRENT_DATE)
+)
+SELECT vendor_derived, SUM(revenue) AS revenue
+FROM base_data
 GROUP BY 1
-HAVING SUM(COALESCE(revenue,0)) > 0
+HAVING SUM(revenue) > 0
 ORDER BY 2 DESC
 LIMIT 5
 ```
 
 **Key Points:**
+- Uses WITH (CTE) to isolate vendor_derived logic; final SELECT aggregates and applies Top N
 - Uses numeric GROUP BY (production pattern)
 - Includes LIMIT for Top N query
 - HAVING clause filters aggregated results
