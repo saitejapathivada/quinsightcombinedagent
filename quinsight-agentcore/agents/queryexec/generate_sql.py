@@ -471,6 +471,7 @@ async def generate_sql(
     formulas = semantic_context.get("formulas", [])  # Extract formulas from semantic_context
     joins = semantic_context.get("joins", [])  # Extract joins from semantic_context
     having = semantic_context.get("having", [])  # Extract having clauses from semantic_context
+    query_pattern = semantic_context.get("query_pattern")  # Extract query pattern for complex SQL structures
     # Limit comes from execution_context (constraints.max_rows) or can be in original grounding
     limit = exec_ctx.get("max_rows") or metadata_ctx.get("limit")
     
@@ -559,7 +560,12 @@ async def generate_sql(
     
     # Format limit
     limit_text = f"\nLimit: No limit - return all data" if not limit else f"\nLimit: {limit} rows"
-    
+
+    # Format query pattern
+    query_pattern_text = ""
+    if query_pattern:
+        query_pattern_text = f"\nQuery Pattern: {json.dumps(query_pattern)}\n"
+
     # Build enhanced message with all context for Agent
     # Agent's system prompt contains base instructions, this message adds request-specific context
     tables_section = tables_list
@@ -613,12 +619,10 @@ Allowed Columns:
 {columns_section}
 
 Semantic Context:
-{semantic_list}{filters_text}{joins_text}{agg_text}{group_text}{order_text}{formulas_text}{having_text}{limit_text}
+{semantic_list}{filters_text}{joins_text}{agg_text}{group_text}{order_text}{formulas_text}{having_text}{limit_text}{query_pattern_text}
 
 Constraints:
-{constraints_section}
-
-Return ONLY the SQL query - no explanations, no markdown, just the SQL statement."""
+{constraints_section}"""
 
     logger.info(json.dumps({
         "step": "enhanced_message_built",

@@ -575,7 +575,8 @@ def _convert_metadata_agent_grounding(metadata_grounding: Dict[str, Any]) -> Dic
             "aggregations": metadata_grounding.get("aggregations", []),
             "formulas": metadata_grounding.get("formulas", []),
             "order_by": metadata_grounding.get("order_by", []),
-            "having": metadata_grounding.get("having", [])
+            "having": metadata_grounding.get("having", []),
+            "query_pattern": metadata_grounding.get("query_pattern")
         }
         
         # Extract date range from filters if present
