@@ -75,6 +75,7 @@ You must return a JSON object with this exact structure:
       "value": 0
     }
   ],
+  "query_pattern": null,
   "question": "original NL question"
 }
 ```
@@ -111,6 +112,10 @@ You must return a JSON object with this exact structure:
   - `column`: Column name (usually the aggregated column)
   - `operator`: Comparison operator (>, <, >=, <=, =, !=)
   - `value`: Filter value
+- **query_pattern**: Object that signals complex query structures to the SQL agent. Set to `null` for simple queries. When included, this object provides hints about the required query structure. See "Query Pattern Detection" section below for when and how to populate this field.
+  - `type`: Pattern identifier (e.g., "metric_bucketing", "pivot_output", "custom_time_periods")
+  - `description`: Brief explanation of the structural requirement
+  - `hints`: Object with pattern-specific guidance for the SQL agent
 - **question**: The original natural language question (must be included)
 
 ## Using Metadata Instructions
@@ -134,6 +139,26 @@ You will receive **BU-specific metadata instructions** that provide:
 6. Use predefined formulas when applicable - ONLY use formulas from the approved derived metrics list in metadata instructions. Do not create custom formulas.
 7. Map natural language terms to column names using synonym mappings
 8. Express relative date intent using relative date objects, NOT hardcoded dates
+
+## Query Pattern Detection
+
+When a question requires multi-stage SQL (CTEs), populate the `query_pattern` field.
+
+**When to use:**
+- Question groups/segments by ranges of a calculated metric → `type: "metric_bucketing"`
+- Question pivots dimension values into columns → `type: "pivot_output"`
+- Question compares non-standard time periods → `type: "custom_time_periods"`
+
+**Default:** Set `query_pattern: null` for simple aggregations.
+
+**Structure:**
+```json
+"query_pattern": {
+  "type": "<pattern_type>",
+  "description": "<brief structural requirement>",
+  "hints": { "<pattern-specific guidance>" }
+}
+```
 
 ## Join Rules
 
