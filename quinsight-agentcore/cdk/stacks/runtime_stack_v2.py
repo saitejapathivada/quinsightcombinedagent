@@ -1176,7 +1176,7 @@ def handler(event, context):
             "LANGFUSE_PUBLIC_KEY": langfuse_public_key,
             "LANGFUSE_SECRET_KEY": langfuse_secret_key,
             "LANGFUSE_BASE_URL": langfuse_base_url,
-            "DISABLE_STRANDS_OTEL": "true",  # Prevent duplicate traces
+            "DISABLE_STRANDS_OTEL": "false",  # Prevent duplicate traces
             # Disable AWS ADOT to use only Langfuse OTEL
             "DISABLE_ADOT_OBSERVABILITY": "true",
             # Model IDs (from config file or fallback)

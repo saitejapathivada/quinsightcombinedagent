@@ -27,9 +27,9 @@ import os
 # }
 MODELS = {
     "supervisor": "global.anthropic.claude-opus-4-5-20251101-v1:0",
-    "sql_generation": "global.anthropic.claude-opus-4-5-20251101-v1:0",
-    "sql_authorization": "global.anthropic.claude-opus-4-5-20251101-v1:0",
-    "metadata": "global.anthropic.claude-opus-4-5-20251101-v1:0",
+    "sql_generation": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "sql_authorization": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "metadata": "anthropic.claude-3-5-sonnet-20241022-v2:0",
     "visualization": "global.anthropic.claude-opus-4-5-20251101-v1:0",
     "summarization": "anthropic.claude-3-haiku-20240307-v1:0",  # Fast, cheap model for context summarization
 }
