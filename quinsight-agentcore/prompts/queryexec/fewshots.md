@@ -352,6 +352,92 @@ ORDER BY 1 ASC
 
 ---
 
+## Example 8: Derived Metric Bucketing (Multi-CTE Pattern)
+
+**When to Use:** Question asks to group/segment by ranges of a calculated ratio or formula.
+
+**Recognition Signals:**
+- "bucket by [calculated metric] ranges"
+- "segment by [ratio] bands"
+- "group by [formula] tiers"
+- GROUP BY references a formula containing aggregates
+
+**Generic Structure:**
+```sql
+-- CTE 1: Aggregate to granular level first
+WITH granular_metrics AS (
+    SELECT
+        date_column,
+        SUM(numerator_column) AS total_numerator,
+        SUM(denominator_column) AS total_denominator
+    FROM table
+    WHERE filters
+    GROUP BY date_column
+),
+-- CTE 2: Calculate derived metric per row, assign bucket
+with_buckets AS (
+    SELECT
+        date_column,
+        total_numerator,
+        total_denominator,
+        total_numerator / NULLIF(total_denominator, 0) AS derived_metric,
+        CASE
+            WHEN total_numerator / NULLIF(total_denominator, 0) < threshold_1 THEN 'Bucket 1'
+            WHEN total_numerator / NULLIF(total_denominator, 0) < threshold_2 THEN 'Bucket 2'
+            ELSE 'Bucket N'
+        END AS metric_bucket
+    FROM granular_metrics
+)
+-- Final: Aggregate by bucket
+SELECT
+    metric_bucket,
+    SUM(total_numerator) AS total_value,
+    COUNT(*) AS row_count
+FROM with_buckets
+GROUP BY metric_bucket
+ORDER BY CASE
+    WHEN metric_bucket = 'Bucket 1' THEN 1
+    WHEN metric_bucket = 'Bucket 2' THEN 2
+    ELSE 999
+END
+```
+
+**Key Points:**
+- CTE 1 aggregates to the level where the metric varies (daily/weekly)
+- CTE 2 calculates the metric and assigns bucket to EACH row
+- Final SELECT aggregates BY bucket (many rows per bucket)
+- ORDER BY uses CASE for logical bucket sequence
+
+---
+
+## Example 9: Pivot Output with Conditional Aggregation
+
+**When to Use:** Question asks for dimensions as columns instead of rows.
+
+**Recognition Signals:**
+- "show as grid"
+- "column 1 | column 2 | column 3" format requested
+- "side by side comparison"
+- Multiple time periods as separate columns
+
+**Generic Structure:**
+```sql
+SELECT
+    grouping_dimension,
+    SUM(CASE WHEN pivot_dimension = 'Value A' THEN measure END) AS value_a_total,
+    SUM(CASE WHEN pivot_dimension = 'Value B' THEN measure END) AS value_b_total,
+    SUM(CASE WHEN pivot_dimension = 'Value C' THEN measure END) AS value_c_total
+FROM table_or_cte
+GROUP BY grouping_dimension
+```
+
+**Key Points:**
+- Each pivot value becomes a column via CASE WHEN
+- NULL handling is automatic (unmatched cases return NULL)
+- Can combine with metric bucketing pattern
+
+---
+
 ## Quick Reference Patterns
 
 ### **Date Operations**

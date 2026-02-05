@@ -21,6 +21,28 @@ When grounding payload includes `query_pattern` (not null), use CTEs to implemen
 
 When `query_pattern` is null, use standard single-stage aggregation.
 
+## **MULTI-STAGE SQL RECOGNITION**
+
+Before generating SQL, analyze if any GROUP BY column depends on an aggregate:
+
+**Recognition Rule:**
+- If GROUP BY references a formula containing SUM/COUNT/AVG → Cannot GROUP BY directly
+- A formula like `metric = SUM(a) / SUM(b)` is aggregate-derived
+- You cannot write `GROUP BY metric` because metric requires aggregation first
+
+**Required Structure (CTEs):**
+1. **CTE 1**: Aggregate raw data to granular level (e.g., daily)
+2. **CTE 2**: Calculate derived metrics per row, assign buckets/categories
+3. **Final SELECT**: Aggregate by the derived dimension
+
+**Pivot Recognition:**
+- If output shows dimensions as columns → Use conditional aggregation
+- Pattern: `SUM(CASE WHEN dimension = 'X' THEN value END)`
+
+**Bucket Ordering:**
+- If buckets have logical sequence (numeric ranges), order using CASE
+- Lower ranges first
+
 ---
 
 ## **CRITICAL REQUIREMENTS (MANDATORY)**
