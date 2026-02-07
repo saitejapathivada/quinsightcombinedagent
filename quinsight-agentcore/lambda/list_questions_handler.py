@@ -201,18 +201,22 @@ def _validate_role_access(user_groups: List[str], requested_role: str) -> tuple[
         Tuple of (has_access: bool, reason: str)
     """
     try:
+        # When SSO is disabled, no user groups are available - grant access
+        if not user_groups:
+            return True, "SSO disabled - access granted"
+
         # Check if role exists in mappings
         if requested_role not in _role_mappings:
             logger.warning("Unknown role requested: %s", requested_role)
             return False, f"Unknown role: {requested_role}"
-        
+
         # Get allowed groups for this role
         allowed_groups = _role_mappings[requested_role]
-        
+
         if not allowed_groups:
             logger.warning("Role %s has no associated groups configured", requested_role)
             return False, f"Role {requested_role} has no groups configured"
-        
+
         # Normalize groups for comparison (case-insensitive, strip whitespace)
         user_group_set = {str(g).lower().strip() for g in user_groups if g}
         allowed_group_set = {str(g).lower().strip() for g in allowed_groups if g}

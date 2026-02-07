@@ -32,6 +32,7 @@ MODELS = {
     "metadata": "anthropic.claude-3-5-sonnet-20241022-v2:0",
     "visualization": "global.anthropic.claude-opus-4-5-20251101-v1:0",
     "summarization": "anthropic.claude-3-haiku-20240307-v1:0",  # Fast, cheap model for context summarization
+    "unified": "global.anthropic.claude-opus-4-5-20251101-v1:0",  # Unified agent: handles SQL gen + viz in ~2 turns
 }
 
 # Alternative models (for easy switching)
@@ -107,10 +108,10 @@ def get_model(agent_name):
     if os.getenv(env_var):
         return os.getenv(env_var)
 
-    # Check legacy env vars for backward compatibility
+    # Check legacy env vars for backward compatibility (only for legacy agents)
     if agent_name == "visualization" and os.getenv("CLAUDE_MODEL_ID"):
         return os.getenv("CLAUDE_MODEL_ID")
-    if agent_name != "visualization" and os.getenv("BEDROCK_MODEL_ID"):
+    if agent_name not in ("visualization", "unified", "summarization") and os.getenv("BEDROCK_MODEL_ID"):
         return os.getenv("BEDROCK_MODEL_ID")
 
     # Return from config
@@ -140,6 +141,11 @@ def get_visualization_model():
 def get_summarization_model():
     """Get model ID for conversation summarization."""
     return get_model("summarization")
+
+
+def get_unified_model():
+    """Get model ID for the unified analytics agent."""
+    return get_model("unified")
 
 
 def get_all_models():

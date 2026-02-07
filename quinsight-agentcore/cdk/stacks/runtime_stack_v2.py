@@ -514,9 +514,10 @@ def handler(event, context):
         lambda_dir = project_root / "lambda"
         shared_dir = project_root / "shared"
 
-        # Extract cluster identifier from hostname
+        # Extract cluster identifier from hostname (provisioned) or workgroup name (serverless)
+        redshift_workgroup_name = redshift_config.get("workgroup_name", "")
         redshift_cluster_id = redshift_config.get("cluster_id", "")
-        if not redshift_cluster_id and redshift_config.get("host", ""):
+        if not redshift_workgroup_name and not redshift_cluster_id and redshift_config.get("host", ""):
             host = redshift_config.get("host", "")
             host_without_port = host.split(':')[0]
             import re
@@ -564,14 +565,17 @@ def handler(event, context):
                 "REDSHIFT_PASSWORD": redshift_password,
                 "REDSHIFT_DATABASE": redshift_config.get("database", ""),
                 "REDSHIFT_CLUSTER_ID": redshift_cluster_id,
+                "REDSHIFT_WORKGROUP_NAME": redshift_workgroup_name,
                 "USE_REDSHIFT_DATA_API": "true",
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
-            vpc=vpc if vpc_id else None,
+            # VPC only needed for provisioned clusters (direct connector).
+            # Redshift Serverless uses Data API (public endpoint) - no VPC required.
+            vpc=vpc if vpc_id and not redshift_workgroup_name else None,
             vpc_subnets=ec2.SubnetSelection(
-                subnets=subnets) if subnets else None,
+                subnets=subnets) if subnets and not redshift_workgroup_name else None,
             security_groups=[
-                lambda_security_group] if lambda_security_group else None,
+                lambda_security_group] if lambda_security_group and not redshift_workgroup_name else None,
             allow_public_subnet=False,
         )
 
@@ -587,7 +591,7 @@ def handler(event, context):
 
         try:
             result = subprocess.run(
-                ["pip", "install", "redshift-connector>=2.0.0",
+                [sys.executable, "-m", "pip", "install", "redshift-connector>=2.0.0",
                     "-t", str(python_dir)],
                 check=True,
                 capture_output=True,
@@ -645,19 +649,33 @@ def handler(event, context):
             )
         )
 
-        faq_lambda.add_to_role_policy(
-            iam.PolicyStatement(
-                sid="RedshiftGetClusterCredentials",
-                effect=iam.Effect.ALLOW,
-                actions=[
-                    "redshift:GetClusterCredentials",
-                ],
-                resources=[
-                    f"arn:aws:redshift:{self.region}:{self.account}:dbuser:{redshift_cluster_id}/*",
-                    f"arn:aws:redshift:{self.region}:{self.account}:dbname:{redshift_cluster_id}/{redshift_config.get('database', '')}",
-                ],
+        if redshift_workgroup_name:
+            faq_lambda.add_to_role_policy(
+                iam.PolicyStatement(
+                    sid="RedshiftServerlessCredentials",
+                    effect=iam.Effect.ALLOW,
+                    actions=[
+                        "redshift-serverless:GetCredentials",
+                    ],
+                    resources=[
+                        f"arn:aws:redshift-serverless:{self.region}:{self.account}:workgroup/*",
+                    ],
+                )
             )
-        )
+        else:
+            faq_lambda.add_to_role_policy(
+                iam.PolicyStatement(
+                    sid="RedshiftGetClusterCredentials",
+                    effect=iam.Effect.ALLOW,
+                    actions=[
+                        "redshift:GetClusterCredentials",
+                    ],
+                    resources=[
+                        f"arn:aws:redshift:{self.region}:{self.account}:dbuser:{redshift_cluster_id}/*",
+                        f"arn:aws:redshift:{self.region}:{self.account}:dbname:{redshift_cluster_id}/{redshift_config.get('database', '')}",
+                    ],
+                )
+            )
 
         # ========================================
         # Query Execution Lambda Function (V2)
@@ -694,14 +712,17 @@ def handler(event, context):
                 "REDSHIFT_PASSWORD": redshift_password,
                 "REDSHIFT_DATABASE": redshift_config.get("database", ""),
                 "REDSHIFT_CLUSTER_ID": redshift_cluster_id,
+                "REDSHIFT_WORKGROUP_NAME": redshift_workgroup_name,
                 "USE_REDSHIFT_DATA_API": "true",
             },
             log_retention=logs.RetentionDays.ONE_WEEK,
-            vpc=vpc if vpc_id else None,
+            # VPC only needed for provisioned clusters (direct connector).
+            # Redshift Serverless uses Data API (public endpoint) - no VPC required.
+            vpc=vpc if vpc_id and not redshift_workgroup_name else None,
             vpc_subnets=ec2.SubnetSelection(
-                subnets=subnets) if subnets else None,
+                subnets=subnets) if subnets and not redshift_workgroup_name else None,
             security_groups=[
-                lambda_security_group] if lambda_security_group else None,
+                lambda_security_group] if lambda_security_group and not redshift_workgroup_name else None,
             allow_public_subnet=False,
         )
 
@@ -722,19 +743,33 @@ def handler(event, context):
             )
         )
 
-        query_exec_lambda.add_to_role_policy(
-            iam.PolicyStatement(
-                sid="RedshiftGetClusterCredentials",
-                effect=iam.Effect.ALLOW,
-                actions=[
-                    "redshift:GetClusterCredentials",
-                ],
-                resources=[
-                    f"arn:aws:redshift:{self.region}:{self.account}:dbuser:{redshift_cluster_id}/*",
-                    f"arn:aws:redshift:{self.region}:{self.account}:dbname:{redshift_cluster_id}/{redshift_config.get('database', '')}",
-                ],
+        if redshift_workgroup_name:
+            query_exec_lambda.add_to_role_policy(
+                iam.PolicyStatement(
+                    sid="RedshiftServerlessCredentials",
+                    effect=iam.Effect.ALLOW,
+                    actions=[
+                        "redshift-serverless:GetCredentials",
+                    ],
+                    resources=[
+                        f"arn:aws:redshift-serverless:{self.region}:{self.account}:workgroup/*",
+                    ],
+                )
             )
-        )
+        else:
+            query_exec_lambda.add_to_role_policy(
+                iam.PolicyStatement(
+                    sid="RedshiftGetClusterCredentials",
+                    effect=iam.Effect.ALLOW,
+                    actions=[
+                        "redshift:GetClusterCredentials",
+                    ],
+                    resources=[
+                        f"arn:aws:redshift:{self.region}:{self.account}:dbuser:{redshift_cluster_id}/*",
+                        f"arn:aws:redshift:{self.region}:{self.account}:dbname:{redshift_cluster_id}/{redshift_config.get('database', '')}",
+                    ],
+                )
+            )
 
         # ========================================
         # Bedrock AgentCore Runtime for Supervisor (V2)
@@ -1056,24 +1091,13 @@ def handler(event, context):
 
         image_tag = source_hash
 
-        # Build network configuration based on VPC availability
-        # Per AWS Bedrock AgentCore Developer Guide (pages 1056-1081):
-        # networkModeConfig property contains subnets and securityGroups (not subnet_ids/security_group_ids)
-        if vpc_id and subnet_ids and agentcore_security_group:
-            # Configure for VPC mode with networkModeConfig
-            # Structure matches AWS CLI/SDK examples from official documentation
-            network_config = bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
-                network_mode='VPC',
-                network_mode_config={
-                    "subnets": [subnet.subnet_id for subnet in subnets],
-                    "securityGroups": [agentcore_security_group.security_group_id],
-                }
-            )
-        else:
-            # Fallback to PUBLIC mode if VPC not configured
-            network_config = bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
-                network_mode='PUBLIC'
-            )
+        # AgentCore runtime uses PUBLIC mode - it doesn't need VPC access directly.
+        # It calls Lambda functions (which are in VPC for Redshift) as tools.
+        # VPC mode causes container init timeouts because the container can't reach
+        # external services (Bedrock API, etc.) without NAT gateways.
+        network_config = bedrockagentcore.CfnRuntime.NetworkConfigurationProperty(
+            network_mode='PUBLIC'
+        )
 
         runtime_props = {
             "agent_runtime_name": "quinstreet_supervisor_v2",  # Unique name for V2
@@ -1091,12 +1115,10 @@ def handler(event, context):
             # Only custom headers that match the pattern X-Amzn-Bedrock-AgentCore-Runtime-Custom-* need to be allowlisted.
             "request_header_configuration": bedrockagentcore.CfnRuntime.RequestHeaderConfigurationProperty(
                 request_header_allowlist=[
-                    # JWT token (used by authorizer, also available in handler)
-                    "Authorization",
-                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",  # Custom user ID
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid",
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role",
                     "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Session-Id",
-                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id"  # Custom role
+                    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Trace-Id",
                 ]
             ),
         }
@@ -1307,6 +1329,10 @@ def handler(event, context):
         )
 
         https_endpoint_url = f"https://bedrock-agentcore.{self.region}.amazonaws.com/runtimes/{supervisor_runtime.attr_agent_runtime_arn}/invocations?qualifier=DEFAULT"
+
+        # Expose for API stack to create proxy Lambda
+        self.agentcore_endpoint = https_endpoint_url
+        self.agentcore_runtime_arn = supervisor_runtime.attr_agent_runtime_arn
 
         CfnOutput(
             self,

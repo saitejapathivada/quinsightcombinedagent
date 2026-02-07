@@ -39,9 +39,9 @@ export function loadConfig(): AppConfig {
 
   const tenantId = import.meta.env.VITE_AZURE_TENANT_ID || '';
   const clientId = import.meta.env.VITE_AZURE_CLIENT_ID || '';
-  
+
   if (!tenantId || !clientId) {
-    throw new Error('Azure AD configuration is missing. Please set VITE_AZURE_TENANT_ID and VITE_AZURE_CLIENT_ID environment variables.');
+    console.log('Azure AD not configured - SSO disabled');
   }
 
   const authority = import.meta.env.VITE_AZURE_AUTHORITY || 
@@ -59,10 +59,16 @@ export function loadConfig(): AppConfig {
       console.log('Roles loaded from VITE_AZURE_ROLES_JSON');
     } catch (error) {
       console.error('Failed to parse VITE_AZURE_ROLES_JSON:', error);
-      throw new Error('Invalid JSON in VITE_AZURE_ROLES_JSON. Please check the format.');
     }
-  } else {
-    console.warn('VITE_AZURE_ROLES_JSON not found. No roles will be available.');
+  }
+
+  // Default roles when no config is provided
+  if (roles.length === 0) {
+    roles = [
+      { id: 'personal_loans', name: 'Personal Loans', description: 'Access to personal loans data and analytics' },
+      { id: 'credit', name: 'Credit', description: 'Access to credit data and analytics' },
+    ];
+    console.log('Using default roles (no VITE_AZURE_ROLES_JSON)');
   }
 
   cachedConfig = {

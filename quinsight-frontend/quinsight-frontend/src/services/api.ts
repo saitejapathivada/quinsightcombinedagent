@@ -10,15 +10,14 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 
   'https://ohpke1zorh.execute-api.us-west-2.amazonaws.com/prod';
   
-// Bedrock AgentCore Runtime endpoint (direct)
-const BEDROCK_AGENTCORE_ENDPOINT = import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT || 
-  'https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A635442761850%3Aruntime%2Fquinstreet_supervisor-CsMGXK5qRI/invocations?qualifier=DEFAULT';
+// AgentCore proxy endpoint (Lambda Function URL that signs requests with SigV4)
+const BEDROCK_AGENTCORE_ENDPOINT = import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT || '';
 
 // Log configuration on load
 console.log('API Configuration:', {
   API_BASE_URL,
   BEDROCK_AGENTCORE_ENDPOINT,
-  authMethod: 'Azure AD Bearer Token (All Endpoints)',
+  authMethod: 'No SSO (proxy Lambda handles SigV4)',
   env: {
     VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL,
     VITE_BEDROCK_AGENTCORE_ENDPOINT: import.meta.env.VITE_BEDROCK_AGENTCORE_ENDPOINT,
@@ -28,32 +27,17 @@ console.log('API Configuration:', {
 // Import app configuration for timeouts and retries
 import { APP_CONFIG } from '../config/app';
 
-// Helper function to get headers with Azure AD bearer token
+// Helper function to get request headers (no auth token needed - proxy handles SigV4)
 async function getAuthHeaders(includeAcceptHeader: boolean = false): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  
+
   // Add Accept header for SSE streams if requested
   if (includeAcceptHeader) {
     headers['Accept'] = 'text/event-stream';
   }
-  
-  try {
-    // Import getAccessToken from auth service
-    const { getAccessToken } = await import('./auth');
-    const token = await getAccessToken();
-    
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    } else {
-      console.warn('No access token available for API request');
-    }
-  } catch (error) {
-    console.error('Error getting access token:', error);
-    // Continue without token - backend will return 401 if auth is required
-  }
-  
+
   return headers;
 }
 
@@ -1572,20 +1556,12 @@ export async function executeQuery(request: QueryRequest, retryCount: number = 0
       console.log('Trace ID:', traceId);
       console.log('Active Role:', activeRole || 'None');
       console.log('Request payload:', requestBody);
-      console.log('Request headers:', { 
-        ...headers, 
-        Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
+      console.log('Request headers:', {
         'Content-Type': headers['Content-Type'],
         'Accept': headers['Accept'],
         'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
         'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
       });
-      
-      // Verify token is actually present
-      if (!headers.Authorization || !headers.Authorization.startsWith('Bearer ')) {
-        console.error('WARNING: Authorization header is missing or invalid!');
-        throw new Error('Missing or invalid authorization token. Please log in again.');
-      }
       
       const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
       method: 'POST',
@@ -2593,21 +2569,13 @@ export async function executeFaqById(questionId: string, sessionId?: string, ret
     console.log('Trace ID:', traceId);
     console.log('Active Role:', activeRole || 'None');
     console.log('Request payload:', requestBody);
-    console.log('Request headers:', { 
-      ...headers, 
-      Authorization: headers.Authorization ? `${headers.Authorization.substring(0, 20)}...` : 'Missing',
+    console.log('Request headers:', {
       'Content-Type': headers['Content-Type'],
       'Accept': headers['Accept'],
       'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': headers['X-Amzn-Bedrock-AgentCore-Runtime-Session-Id']?.substring(0, 20) + '...',
       'X-Amzn-Trace-Id': headers['X-Amzn-Trace-Id']?.substring(0, 20) + '...',
     });
-    
-    // Verify token is actually present
-    if (!headers.Authorization || !headers.Authorization.startsWith('Bearer ')) {
-      console.error('WARNING: Authorization header is missing or invalid!');
-      throw new Error('Missing or invalid authorization token. Please log in again.');
-    }
-      
+
       const response = await fetch(BEDROCK_AGENTCORE_ENDPOINT, {
         method: 'POST',
         headers,

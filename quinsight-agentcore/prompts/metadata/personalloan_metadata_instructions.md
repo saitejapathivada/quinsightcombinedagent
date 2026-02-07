@@ -6,14 +6,14 @@ The general agent role and grounding payload structure are defined in the system
 1. Table information
 
 **Primary Table:**
-Database: quinsight
-Schema: quinsight
-Table name: bt_pl_summary_13mo_ctas
+Database: dev
+Schema: quinstreet_finance
+Table name: quinstreet_financial_data_opt_v4
 Table type: BASE TABLE
 
 **Publisher Table (for joins):**
-Database: quinsight
-Schema: quinsight
+Database: dev
+Schema: quinstreet_finance
 Table name: quinstreet_publisher_data
 Available columns: publisher_category, ld_publisher
 
@@ -56,7 +56,7 @@ Time grouping guidance:
 
 3. Column Reference
 
-**3.1 Primary Table: bt_pl_summary_13mo_ctas**
+**3.1 Primary Table: quinstreet_financial_data_opt_v4**
 
 All columns in this table organized by category:
 
@@ -158,7 +158,7 @@ All columns in this table organized by category:
 
 **3.2 Publisher Table: quinstreet_publisher_data**
 
-* ld_publisher (varchar): publisher identifier (join key to bt_pl_summary_13mo_ctas.ld_publisher) Identifies individual publishers
+* ld_publisher (varchar): publisher identifier (join key to quinstreet_financial_data_opt_v4.ld_publisher) Identifies individual publishers
 * publisher_category (varchar): publisher category classification, Defines the publisher type
   - Valid values: "Growth and MMP", "Turndown", "All Media", "New BD Media", "Marketing and Internal"
   - Use this column when user asks for publisher category or media type analysis
@@ -363,9 +363,9 @@ Use vendor_derived for individual entity analysis.
 
 **Publisher Table Join:**
 When user asks for publisher_category or media type classification:
-- Primary table: bt_pl_summary_13mo_ctas (use table name only, not full path)
+- Primary table: quinstreet_financial_data_opt_v4 (use table name only, not full path)
 - Publisher table: quinstreet_publisher_data (use table name only, not full path)
-- Join condition: `bt_pl_summary_13mo_ctas.ld_publisher = quinstreet_publisher_data.ld_publisher`
+- Join condition: `quinstreet_financial_data_opt_v4.ld_publisher = quinstreet_publisher_data.ld_publisher`
 - Join type: LEFT (default)
 **CRITICAL**: NEVER use INNER JOIN.
 
@@ -386,13 +386,13 @@ When user asks for publisher_category or media type classification:
 **Grounding Payload Example for Publisher Category:**
 ```json
 {
-  "tables": ["bt_pl_summary_13mo_ctas", "quinstreet_publisher_data"],
+  "tables": ["quinstreet_financial_data_opt_v4", "quinstreet_publisher_data"],
   "joins": [
     {
       "type": "LEFT",
-      "table1": "bt_pl_summary_13mo_ctas",
+      "table1": "quinstreet_financial_data_opt_v4",
       "table2": "quinstreet_publisher_data",
-      "condition": "bt_pl_summary_13mo_ctas.ld_publisher = quinstreet_publisher_data.ld_publisher"
+      "condition": "quinstreet_financial_data_opt_v4.ld_publisher = quinstreet_publisher_data.ld_publisher"
     }
   ],
   "columns": ["ld_publisher", "publisher_category", "revenue", "true_inquiry"],
@@ -456,6 +456,6 @@ When user asks for client/client category analysis, exclude media KPIs from the 
 
 11. Important constraints
 
-* Use table names only, not full schema paths (e.g., "bt_pl_summary_13mo_ctas", not "quinsight.quinsight.bt_pl_summary_13mo_ctas")
+* Use table names only, not full schema paths (e.g., "quinstreet_financial_data_opt_v4", not "quinsight.quinsight.quinstreet_financial_data_opt_v4")
 * Only join with quinstreet_publisher_data for publisher_category queries (see Section 8 for join rules)
 * This agent provides metric definitions only, not display formatting

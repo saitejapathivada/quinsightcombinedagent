@@ -8,10 +8,8 @@ import { Loader2, CheckCircle } from "lucide-react";
 import { type ExecutionStep } from "./components/ExecutionStepper";
 import { type LogEntry } from "./components/SessionTracing";
 import { updateStepsSequentially, getCurrentActiveStage, getCurrentStageName, mapBackendStatus } from "./utils/pipelineProgress";
-import { 
-  initializeMsal, 
-  handleRedirectPromise, 
-  isAuthenticated as checkAzureAuth, 
+import {
+  initializeMsal,
   getUserInfo,
   logout as azureLogout,
   login,
@@ -201,127 +199,48 @@ export default function App() {
   // Track which pipeline stages have been SEEN via pipeline_progress events in dashboard mode
   const seenDashboardPipelineStagesRef = useRef<Set<string>>(new Set());
 
-  // Initialize Azure AD and check authentication on mount
+  // Initialize auth on mount (SSO disabled - auto-authenticate)
   useEffect(() => {
     const initializeAuth = async () => {
       try {
-        // Initialize MSAL (must be awaited)
         await initializeMsal();
-        
-        // Load session ID from sessionStorage if it exists (persists across page refreshes)
+
+        // Auto-authenticate with default user/role
+        setIsAuthenticated(true);
+        const user = getUserInfo();
+        setUserInfo(user);
+
+        // Set default role
+        const defaultRole = getSelectedRole();
+        const fullRole = getRoleById(defaultRole.id);
+        if (fullRole) {
+          setSelectedRoleState(fullRole);
+        }
+        setShowRoleSelection(false);
+
+        // Create or restore session
         const storedSessionId = sessionStorage.getItem('quinsight-session-id');
         if (storedSessionId) {
           setSessionId(storedSessionId);
-          console.log('Loaded existing session ID from sessionStorage:', storedSessionId);
-        }
-        
-        // Handle redirect response from Azure AD
-        const response = await handleRedirectPromise();
-        
-        if (response && response.account) {
-          // User successfully authenticated
-          console.log('Authentication successful:', response.account.username);
-          setIsAuthenticated(true);
-          const user = getUserInfo();
-          setUserInfo(user);
-          localStorage.setItem('isAuthenticated', 'true');
-          
-          // Check if role is already selected
-          const storedRole = getSelectedRole();
-          if (storedRole) {
-            // Fetch full role object from config
-            const fullRole = getRoleById(storedRole.id);
-            if (fullRole) {
-              setSelectedRoleState(fullRole);
-              setShowRoleSelection(false);
-              
-              // Create session ID if it doesn't exist (when role is already selected on page load)
-              const existingSessionId = sessionStorage.getItem('quinsight-session-id');
-              if (!existingSessionId) {
-                try {
-                  const sessionResponse = await createSession();
-                  const newSessionId = sessionResponse.sessionId;
-                  setSessionId(newSessionId);
-                  sessionStorage.setItem('quinsight-session-id', newSessionId);
-                  console.log('Session ID created after loading stored role:', newSessionId);
-                } catch (error) {
-                  console.error('Failed to create session after loading stored role, generating local session ID:', error);
-                  const newSessionId = generateSessionId();
-                  setSessionId(newSessionId);
-                  sessionStorage.setItem('quinsight-session-id', newSessionId);
-                  console.log('Local session ID generated after loading stored role:', newSessionId);
-                }
-              } else {
-                setSessionId(existingSessionId);
-                console.log('Using existing session ID after loading stored role:', existingSessionId);
-              }
-            } else {
-              // Role ID not found, show selection screen
-              setShowRoleSelection(true);
-            }
-          } else {
-            // Show role selection screen
-            setShowRoleSelection(true);
-          }
+          console.log('Restored session ID:', storedSessionId);
         } else {
-          // Check if user is already authenticated
-          const authenticated = checkAzureAuth();
-          if (authenticated) {
-            console.log('User already authenticated (from cache)');
-            setIsAuthenticated(true);
-            const user = getUserInfo();
-            setUserInfo(user);
-            localStorage.setItem('isAuthenticated', 'true');
-            
-            // Check if role is already selected
-            const storedRole = getSelectedRole();
-            if (storedRole) {
-              // Fetch full role object from config
-              const fullRole = getRoleById(storedRole.id);
-              if (fullRole) {
-                setSelectedRoleState(fullRole);
-                setShowRoleSelection(false);
-                
-                // Create session ID if it doesn't exist (when role is already selected on page load)
-                const existingSessionId = sessionStorage.getItem('quinsight-session-id');
-                if (!existingSessionId) {
-                  try {
-                    const sessionResponse = await createSession();
-                    const newSessionId = sessionResponse.sessionId;
-                    setSessionId(newSessionId);
-                    sessionStorage.setItem('quinsight-session-id', newSessionId);
-                    console.log('Session ID created after loading stored role (cached auth):', newSessionId);
-                  } catch (error) {
-                    console.error('Failed to create session after loading stored role, generating local session ID:', error);
-                    const newSessionId = generateSessionId();
-                    setSessionId(newSessionId);
-                    sessionStorage.setItem('quinsight-session-id', newSessionId);
-                    console.log('Local session ID generated after loading stored role (cached auth):', newSessionId);
-                  }
-                } else {
-                  setSessionId(existingSessionId);
-                  console.log('Using existing session ID after loading stored role (cached auth):', existingSessionId);
-                }
-              } else {
-                // Role ID not found, show selection screen
-                setShowRoleSelection(true);
-              }
-            } else {
-              // Show role selection screen
-              setShowRoleSelection(true);
-            }
-          } else {
-            console.log('User not authenticated');
-            setIsAuthenticated(false);
-            setShowRoleSelection(false);
-            // Clear session storage items if user is not authenticated
-            sessionStorage.removeItem('quinsight-session-id');
-            clearSessionMetrics();
+          try {
+            const sessionResponse = await createSession();
+            const newSessionId = sessionResponse.sessionId;
+            setSessionId(newSessionId);
+            sessionStorage.setItem('quinsight-session-id', newSessionId);
+            console.log('Created session ID:', newSessionId);
+          } catch {
+            const newSessionId = generateSessionId();
+            setSessionId(newSessionId);
+            sessionStorage.setItem('quinsight-session-id', newSessionId);
+            console.log('Generated local session ID:', newSessionId);
           }
         }
       } catch (error) {
-        console.error('Authentication initialization error:', error);
-        setIsAuthenticated(false);
+        console.error('Auth initialization error:', error);
+        // Still allow access even if session creation fails
+        setIsAuthenticated(true);
       } finally {
         setIsCheckingAuth(false);
       }

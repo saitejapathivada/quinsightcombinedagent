@@ -63,10 +63,10 @@ PERFORMANCE OPTIMIZATIONS:
 Version: 1.3.0 - Complete Non-FAQ Path Implementation
 """
 
-from observability.langfuse_config import (
-    get_langfuse_client,
-    configure_otel_for_langfuse,
-)
+# from observability.langfuse_config import (
+#     get_langfuse_client,
+#     configure_otel_for_langfuse,
+# )
 import sys
 from strands import Agent, tool
 from strands.models import BedrockModel
@@ -78,7 +78,7 @@ from strands.types._events import (
     ModelStopReason
 )
 import strands.telemetry.tracer as strands_tracer
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, List
 from contextlib import contextmanager
 import json
 import re
@@ -130,13 +130,41 @@ for _p in ("/app", "/app/observability"):
 
 
 class _NoOpTracer:
-    """Disable Strands' internal OTEL exporter so Langfuse stays single-trace."""
+    """Disable Strands' internal OTEL exporter so Langfuse stays single-trace.
+
+    Returns self for all attribute access, method calls, subscript access,
+    context manager usage, and iteration to prevent any AttributeError/TypeError.
+    """
 
     def __getattr__(self, _name):  # type: ignore[override]
-        def _noop(*_args, **_kwargs):
-            return None
+        return self
 
-        return _noop
+    def __call__(self, *_args, **_kwargs):
+        return self
+
+    def __getitem__(self, _key):
+        return self
+
+    def __iter__(self):
+        return iter([])
+
+    def __bool__(self):
+        return False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass
+
+    def __len__(self):
+        return 0
+
+    def __str__(self):
+        return ""
+
+    def __repr__(self):
+        return "_NoOpTracer()"
 
 
 if os.environ.get("DISABLE_STRANDS_OTEL", "true").lower() in {"1", "true", "yes"}:
@@ -174,50 +202,19 @@ root_logger.propagate = True
 
 # Import observability helpers for Langfuse integration
 
-# Import specialized agent tools using "Agents as Tools" pattern
-# Each agent is implemented as a callable tool function that can be invoked directly
-# by the Supervisor without relying on LLM tool selection
-
-# Visualization Agent Tool: Generates Recharts-compatible visualizations, KPIs, and insights
-# from SQL query results. Uses Claude 3 Sonnet with heuristics-based data analysis.
+# Import unified agent (replaces 4-agent pipeline with single agent)
 try:
-    from agents.viz import visualization_agent_tool
-except ImportError as e:
-    # Use temporary logger for import-time logging (before module logger is created)
-    _temp_logger = logging.getLogger(__name__)
-    _temp_logger.warning(
-        "Failed to import visualization_agent_tool",
-        extra={"component": "supervisor", "agent": "viz", "error": str(e)},
-        exc_info=True
-    )
-    visualization_agent_tool = None
-
-# Query Execution Agent Tool: Generates SQL from grounding payloads, performs LLM-based
-# semantic authorization, and executes queries on Redshift via Lambda function.
-try:
-    from agents.queryexec import query_exec_agent_tool
+    from agents.unified.agent import create_unified_agent, build_user_message
+    from agents.unified.session import SessionManager as UnifiedSessionManager
+    UNIFIED_AGENT_AVAILABLE = True
 except ImportError as e:
     _temp_logger = logging.getLogger(__name__)
     _temp_logger.warning(
-        "Failed to import query_exec_agent_tool",
-        extra={"component": "supervisor", "agent": "queryexec", "error": str(e)},
+        "Failed to import unified agent",
+        extra={"component": "supervisor", "agent": "unified", "error": str(e)},
         exc_info=True
     )
-    query_exec_agent_tool = None
-
-# Metadata Agent Tool: Converts natural language questions to structured grounding payloads
-# by analyzing the question and discovering relevant tables/columns from schema metadata.
-# Loads instructions from DynamoDB and combines with system prompt for context-aware grounding.
-try:
-    from agents.metadata import metadata_agent_tool
-except ImportError as e:
-    _temp_logger = logging.getLogger(__name__)
-    _temp_logger.warning(
-        "Failed to import metadata_agent_tool",
-        extra={"component": "supervisor", "agent": "metadata", "error": str(e)},
-        exc_info=True
-    )
-    metadata_agent_tool = None
+    UNIFIED_AGENT_AVAILABLE = False
 
 # Get logger for this module (after logging is configured)
 logger = logging.getLogger(__name__)
@@ -241,21 +238,22 @@ if not RETRY_UTILS_AVAILABLE:
 # Log startup for deployment verification
 logger.info("Supervisor Agent initializing", extra={"component": "supervisor", "event": "startup"})
 
-# Configure OTEL exporter for Langfuse and initialize client
-logger.info("Initializing Langfuse Client", extra={"component": "supervisor", "event": "langfuse_init"})
-configure_otel_for_langfuse()
-langfuse_client = get_langfuse_client()
+# Configure OTEL exporter for Langfuse and initialize client (disabled for now)
+# logger.info("Initializing Langfuse Client", extra={"component": "supervisor", "event": "langfuse_init"})
+# configure_otel_for_langfuse()
+# langfuse_client = get_langfuse_client()
+langfuse_client = None
 
-if langfuse_client:
-    logger.info(
-        "Langfuse client initialized - detailed tracing enabled",
-        extra={"component": "supervisor", "event": "langfuse_init", "status": "success"}
-    )
-else:
-    logger.warning(
-        "Langfuse client not available - observability will be disabled",
-        extra={"component": "supervisor", "event": "langfuse_init", "status": "disabled"}
-    )
+# if langfuse_client:
+#     logger.info(
+#         "Langfuse client initialized - detailed tracing enabled",
+#         extra={"component": "supervisor", "event": "langfuse_init", "status": "success"}
+#     )
+# else:
+#     logger.warning(
+#         "Langfuse client not available - observability will be disabled",
+#         extra={"component": "supervisor", "event": "langfuse_init", "status": "disabled"}
+#     )
 
 # Initialize BedrockAgentCoreApp - required entry point for AgentCore Runtime
 # This app handles HTTP request/response conversion and async streaming support
@@ -502,6 +500,9 @@ def _validate_jwt_and_extract_identity(auth_header: str) -> tuple[str, str, List
 
 def _validate_role_access(user_groups: List[str], requested_role: Optional[str]) -> tuple[bool, str]:
     """RBAC: user_groups must intersect groups mapped to requested_role."""
+    # When SSO is disabled, no user groups are available - grant access
+    if not user_groups:
+        return True, "SSO disabled - access granted"
     if not requested_role:
         return False, "activeRole is required"
     if requested_role not in _ROLE_MAPPINGS:
@@ -529,23 +530,9 @@ if RETRY_UTILS_AVAILABLE:
         timeout=Config.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
         success_threshold=Config.CIRCUIT_BREAKER_SUCCESS_THRESHOLD
     )
-    _queryexec_lambda_circuit_breaker = get_circuit_breaker(
-        name="lambda_queryexec",
-        failure_threshold=Config.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
-        timeout=Config.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
-        success_threshold=Config.CIRCUIT_BREAKER_SUCCESS_THRESHOLD
-    )
-    _metadata_agent_circuit_breaker = get_circuit_breaker(
-        name="metadata_agent",
-        failure_threshold=Config.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
-        timeout=Config.CIRCUIT_BREAKER_TIMEOUT_SECONDS,
-        success_threshold=Config.CIRCUIT_BREAKER_SUCCESS_THRESHOLD
-    )
-    logger.info("Lambda and metadata agent circuit breakers initialized")
+    logger.info("FAQ Lambda circuit breaker initialized")
 else:
     _faq_lambda_circuit_breaker = None
-    _queryexec_lambda_circuit_breaker = None
-    _metadata_agent_circuit_breaker = None
 
 
 def get_lambda_client():
@@ -637,62 +624,6 @@ def _invoke_lambda_with_retry(function_arn: str, payload: Dict[str, Any], circui
             Payload=json.dumps(payload)
         )
         return response
-
-
-def _invoke_metadata_agent_with_retry(question: str, instructions_type: str, parent_span=None) -> str:
-    """
-    Invoke metadata agent with retry logic and circuit breaker protection.
-
-    Args:
-        question: User's natural language question
-        instructions_type: Type of instructions to load (e.g., role name)
-        parent_span: Optional parent span for tracing
-
-    Returns:
-        Grounding payload as JSON string
-
-    Raises:
-        Exception: If metadata agent invocation fails after all retries
-        CircuitBreakerError: If circuit breaker is open
-    """
-    if not metadata_agent_tool:
-        raise RuntimeError("Metadata agent tool is not available")
-
-    if RETRY_UTILS_AVAILABLE and Config.ENABLE_METADATA_RETRY:
-        # Use centralized retry configuration
-        max_retries = Config.METADATA_MAX_RETRIES
-
-        @retry_with_backoff(
-            max_retries=max_retries,
-            initial_delay=Config.RETRY_DELAY_SECONDS,
-            max_delay=Config.RETRY_MAX_DELAY_SECONDS,
-            backoff_factor=Config.RETRY_BACKOFF_FACTOR,
-            exceptions=(Exception,)  # Retry on all exceptions
-        )
-        def _invoke():
-            if _metadata_agent_circuit_breaker:
-                # Wrap with circuit breaker
-                return _metadata_agent_circuit_breaker._call_with_circuit_breaker(_do_invoke)
-            else:
-                return _do_invoke()
-
-        def _do_invoke():
-            logger.info("Invoking metadata agent tool")
-            return metadata_agent_tool(
-                question=question,
-                instructions_type=instructions_type,
-                parent_span=parent_span
-            )
-
-        return _invoke()
-    else:
-        # Fallback: no retry, direct invocation
-        logger.info("Invoking metadata agent tool (no retry)")
-        return metadata_agent_tool(
-            question=question,
-            instructions_type=instructions_type,
-            parent_span=parent_span
-        )
 
 
 # =============================================================================
@@ -1732,8 +1663,9 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
 
     # Handle TextStreamEvent
     if isinstance(event, TextStreamEvent):
-        delta = getattr(event, 'delta', {})
-        content_block_index = getattr(event, 'content_block_index', 0)
+        # TextStreamEvent stores data via dict access: event["data"] = text, event["delta"] = ContentBlockDelta
+        delta = event.get("delta", {})
+        content_block_index = event.get("content_block_index", 0)
 
         # Check for extended thinking/reasoning content
         if isinstance(delta, dict):
@@ -1754,8 +1686,8 @@ def _convert_event_to_json(event: Any, request_id: str, session_id: str = None, 
                     "metadata": metadata
                 }
 
-        # Regular text delta
-        delta_text = delta.get("text", "") if isinstance(delta, dict) else str(delta)
+        # Regular text delta - event["data"] contains the text string directly
+        delta_text = event.get("data", "") or ""
         return {
             "event_type": "supervisor_text_delta",
             "source": "supervisor_agent",
@@ -2105,146 +2037,12 @@ def fetch_faq_data(question_id: str, user_id: Optional[str] = None, business_uni
         }
 
 
-# Load system prompt from file for Supervisor Agent
-# The system prompt defines the Supervisor's role, available tools, and routing logic
-from shared.prompt_loader import load_prompt
-
-try:
-    _system_prompt = load_prompt('supervisor', 'system.md')
-    logger.info(
-        "Loaded supervisor system prompt",
-        extra={
-            "component": "supervisor",
-            "event": "prompt_loaded"
-        }
-    )
-except FileNotFoundError as e:
-    logger.error(
-        "Supervisor system prompt not found",
-        extra={
-            "component": "supervisor",
-            "error": str(e),
-            "event": "prompt_not_found"
-        }
-    )
-    raise
-
-# Collect tools list for Supervisor Agent
-# Tools are registered with the Strands Agent so they can be invoked by the LLM
-# Note: fetch_faq_data is NOT included - FAQ data is pre-fetched in handler before routing to Supervisor
-_tools = []
-
-# Visualization Agent Tool: Registered as tool for LLM to invoke when visualization is needed
-if visualization_agent_tool:
-    _tools.append(visualization_agent_tool)
-    logger.info("Visualization agent tool added to supervisor tools")
+# Unified agent replaces the 4-agent pipeline
+# No tool registration needed here - the unified agent manages its own tools (execute_sql)
+if UNIFIED_AGENT_AVAILABLE:
+    logger.info("Unified agent available - using single-agent pipeline (replaces supervisor+metadata+queryexec+viz)")
 else:
-    logger.warning(
-        "Visualization agent tool not available - supervisor will work without visualization capability")
-
-# Query Execution Agent Tool: Registered as tool for LLM to invoke when SQL generation/execution is needed
-if query_exec_agent_tool:
-    _tools.append(query_exec_agent_tool)
-    logger.info("Query execution agent tool added to supervisor tools")
-else:
-    logger.warning(
-        "Query execution agent tool not available - supervisor will work without query execution capability")
-
-# Metadata Agent Tool: Added to _tools list for LLM-driven orchestration
-# The Supervisor Agent LLM will invoke this tool when processing natural language questions
-if metadata_agent_tool:
-    _tools.append(metadata_agent_tool)
-    logger.info(
-        "Metadata agent tool added to supervisor tools - available for LLM orchestration")
-else:
-    logger.warning(
-        "Metadata agent tool not available - supervisor will not be able to process natural language questions")
-
-# Initialize BedrockModel and Supervisor Agent
-# Model ID is loaded from centralized config (shared/model_config.json)
-try:
-    from shared.model_config import (
-        get_supervisor_model,
-        get_extended_thinking_enabled,
-        get_extended_thinking_budget
-    )
-    model_id = get_supervisor_model()
-    logger.info(
-        "Loaded Supervisor model from config",
-        extra={
-            "component": "supervisor",
-            "model_id": model_id,
-            "event": "model_config_loaded"
-        }
-    )
-except Exception as e:
-    logger.warning(
-        "Failed to load model config, using fallback",
-        extra={
-            "component": "supervisor",
-            "error": str(e),
-            "event": "model_config_fallback"
-        },
-        exc_info=True
-    )
-    model_id = os.getenv("BEDROCK_MODEL_ID",
-                         "anthropic.claude-3-5-sonnet-20241022-v2:0")
-
-# Log model ID prominently for deployment verification and debugging
-# This helps verify the correct model is being used in production
-logger.info("=" * 80)
-logger.info(
-    "SUPERVISOR AGENT STARTING",
-    extra={
-        "component": "supervisor",
-        "model_id": model_id,
-        "event": "agent_startup"
-    }
-)
-logger.info("=" * 80)
-image_version = os.getenv("IMAGE_VERSION")
-if image_version:
-    logger.info(
-        "Docker Image Version",
-        extra={
-            "component": "supervisor",
-            "image_version": image_version,
-            "event": "image_version"
-        }
-    )
-logger.info("=" * 80)
-
-# Initialize BedrockModel with configured model ID
-# BedrockModel is the Strands SDK wrapper for AWS Bedrock model invocation
-# Extended thinking enables Claude's internal reasoning (like ChatGPT o1)
-additional_request_fields = {}
-if get_extended_thinking_enabled():
-    additional_request_fields["thinking"] = {
-        "type": "enabled",
-        "budget_tokens": get_extended_thinking_budget()
-    }
-    logger.info(
-        "Extended thinking enabled for supervisor",
-        extra={
-            "component": "supervisor",
-            "thinking_budget": get_extended_thinking_budget(),
-            "event": "extended_thinking_enabled"
-        }
-    )
-
-model = BedrockModel(
-    model_id=model_id,
-    additional_request_fields=additional_request_fields if additional_request_fields else None
-)
-logger.info(
-    "BedrockModel initialized successfully",
-    extra={
-        "component": "supervisor",
-        "model_id": model_id,
-        "extended_thinking": get_extended_thinking_enabled(),
-        "event": "bedrock_model_initialized"
-    }
-)
+    logger.warning("Unified agent not available - handler will return errors")
 
 # Session-Based Conversation Manager Cache
 # Maintains conversation history per session while creating new agents per request.
@@ -2252,11 +2050,6 @@ logger.info(
 # - Conversation context preserved within a session (same session_id = same conversation manager)
 # - No lock contention between concurrent requests (new agent per request)
 # - Session isolation (different session_id = different conversation manager)
-#
-# What stays shared (stateless/immutable):
-# - model = BedrockModel(...) - stateless
-# - _system_prompt (string) - immutable
-# - _tools (list of tool functions) - stateless
 #
 # What is per-session (has state but shared within session):
 # - SummarizingConversationManager() - tracks conversation history per session
@@ -2272,12 +2065,6 @@ _session_state: Dict[str, Dict[str, Any]] = {}
 
 # Maximum number of sessions to cache (LRU-style cleanup)
 _MAX_SESSION_CACHE_SIZE = 1000
-
-# Storage for pre-executed FAQ data (used when FAQ path routes through Supervisor)
-# Key: request_id, Value: dict with 'sql_query', 'results', 'columns'
-# This allows the Supervisor to pass FAQ results to visualization_agent_tool
-_current_request_faq_data: Dict[str, Dict[str, Any]] = {}
-
 
 def _get_session_state(session_id: Optional[str] = None) -> Dict[str, Any]:
     """
@@ -2660,68 +2447,11 @@ def _validate_and_clean_messages(messages: List[Any]) -> List[Any]:
     return cleaned_messages
 
 
-def _create_supervisor_agent(session_id: Optional[str] = None) -> Tuple[Any, Optional[str]]:
-    """
-    Create a new Supervisor Agent instance per request with session-based conversation history.
-
-    Each request gets its own agent instance (isolated state, no lock contention),
-    but conversation history is preserved within the same session by initializing
-    the agent with previous messages.
-
-    Args:
-        session_id: Session identifier for conversation continuity (optional)
-                   If provided, loads previous messages from session cache.
-                   If None, starts fresh (no history).
-
-    Returns:
-        Tuple of (Agent instance, session_id used)
-    """
-    # Get or create session state
-    state = _get_session_state(session_id)
-    conversation_manager = state['conversation_manager']
-    previous_messages = state['messages']
-
-    # Validate and clean messages before using them
-    # This fixes 3 Bedrock API validation errors:
-    # 1. Thinking blocks must come first in assistant messages
-    # 2. toolUse must have matching toolResult
-    # 3. toolResult must have matching toolUse
-    cleaned_messages = _validate_and_clean_messages(previous_messages) if previous_messages else None
-
-    # Create agent with cleaned messages to maintain conversation context
-    # The 'messages' parameter initializes the agent's conversation history
-    agent = Agent(
-        model=model,                          # Shared (stateless)
-        name="supervisor_agent",
-        system_prompt=_system_prompt,         # Shared (immutable)
-        tools=_tools,                         # Shared (stateless)
-        callback_handler=None,                # No custom callback handler
-        conversation_manager=conversation_manager,
-        messages=cleaned_messages  # Load validated previous conversation
-    )
-
-    if previous_messages:
-        logger.info(
-            "Initialized agent with validated messages from session",
-            extra={
-                "component": "supervisor",
-                "session_id": session_id[:20] if session_id else None,
-                "original_message_count": len(previous_messages),
-                "cleaned_message_count": len(cleaned_messages) if cleaned_messages else 0,
-                "event": "agent_initialized_with_history"
-            }
-        )
-
-    return agent, session_id
-
-
-tool_names = [t.__name__ if hasattr(t, '__name__') else str(t) for t in _tools]
 logger.info(
-    "Supervisor Agent factory initialized (per-request pattern)",
+    "Unified Agent pipeline initialized",
     extra={
         "component": "supervisor",
-        "tool_count": len(_tools),
-        "tools": tool_names,
+        "unified_agent_available": UNIFIED_AGENT_AVAILABLE,
         "event": "agent_factory_initialized"
     }
 )
@@ -3069,15 +2799,12 @@ async def handler(payload: Dict[str, Any], context):
     --------------
     FAQ Path (question_id provided):
     - Calls fetch_faq_data tool to retrieve SQL from DynamoDB and execute on Redshift
-    - Calls visualization_agent_tool with query results
+    - Routes through unified agent for visualization
     - Returns: {query, data, visualization}
 
     Non-FAQ Path (question provided):
-    - Invokes Supervisor Agent LLM with the natural language question
-    - Supervisor Agent LLM orchestrates specialized agents as tools:
-      * Calls metadata_agent_tool to generate grounding payload
-      * Calls query_exec_agent_tool with grounding payload
-      * Calls visualization_agent_tool with query results
+    - Creates a unified agent (single agent with execute_sql tool)
+    - Agent generates SQL from metadata context, executes it, and formats results
     - Returns: {query, data, visualization}
 
     LANGFUSE TRACING:
@@ -3135,19 +2862,14 @@ async def handler(payload: Dict[str, Any], context):
         question_id = payload.get('question_id')
         question = payload.get('question')
 
-        # STRICT OPTION-B:
-        # Read request headers ONLY from AgentCore context (no payload["headers"] fallback).
+        # Read request headers from AgentCore context, fall back to payload if unavailable
         headers = getattr(context, "request_headers", None)
         if not isinstance(headers, dict):
-            yield {
-                "event_type": "final_response",
-                "query": None,
-                "data": [],
-                "error": "Unauthorized: AgentCore context.request_headers not available",
-            }
-            return
+            headers = payload.get("headers", {})
+            if not isinstance(headers, dict):
+                headers = {}
 
-        # Do NOT trust user_id/activeRole from payload.
+        # Extract user_id and activeRole from headers first, then payload
         user_id = None
         active_role = None
 
@@ -3222,86 +2944,83 @@ async def handler(payload: Dict[str, Any], context):
             or headers.get("authorization")
             or ""
         )
-        try:
-            token_oid, token_email, token_groups = _validate_jwt_and_extract_identity(
-                auth_header)
-        except Exception as auth_err:
-            error_msg = f"Unauthorized: {str(auth_err)}"
-            logger.error(
-                "JWT validation failed",
-                extra={
-                    "component": "supervisor",
-                    "request_id": request_id,
-                    "error": str(auth_err),
-                    "error_type": type(auth_err).__name__,
-                    "event": "auth_failed"
-                },
-                exc_info=True
-            )
-            # Industry standard: Create error trace even for early failures
-            if langfuse_client and trace_id:
-                try:
-                    error_trace_id = trace_id.lower() if trace_id else None
-                    if error_trace_id:
-                        error_cm = langfuse_client.start_as_current_observation(
-                            as_type="span",
-                            name="Supervisor Agent - Auth Failed",
-                            trace_context={"trace_id": error_trace_id},
-                            session_id=session_id,
-                            level="ERROR",
-                            status_message=error_msg[:500],
-                            input={"request_id": request_id, "error_type": "auth_failed"},
-                            output={"error": error_msg},
-                            metadata={"error_type": type(auth_err).__name__, "agent": "supervisor"}
-                        )
-                        error_obs = error_cm.__enter__()
-                        error_cm.__exit__(None, None, None)
-                except Exception:
-                    pass  # Don't fail on trace creation error  # Don't fail on trace creation error
-            yield {
-                "event_type": "final_response",
-                "query": None,
-                "data": [],
-                "error": error_msg,
-            }
-            return
+        if auth_header:
+            try:
+                token_oid, token_email, token_groups = _validate_jwt_and_extract_identity(
+                    auth_header)
+            except Exception as auth_err:
+                error_msg = f"Unauthorized: {str(auth_err)}"
+                logger.error(
+                    "JWT validation failed",
+                    extra={
+                        "component": "supervisor",
+                        "request_id": request_id,
+                        "error": str(auth_err),
+                        "error_type": type(auth_err).__name__,
+                        "event": "auth_failed"
+                    },
+                    exc_info=True
+                )
+                yield {
+                    "event_type": "final_response",
+                    "query": None,
+                    "data": [],
+                    "error": error_msg,
+                }
+                return
+        else:
+            # SSO disabled - no JWT token, use defaults
+            token_oid = "default-user"
+            token_email = "user@quinsight.local"
+            token_groups = []
+            logger.info("SSO disabled - bypassing JWT validation", extra={
+                "component": "supervisor", "request_id": request_id, "event": "sso_disabled"
+            })
 
         custom_userid = (
             headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-userid")
         )
         if not custom_userid:
-            error_msg = "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid header is required"
-            # Industry standard: Create error trace for early failures
-            if langfuse_client and trace_id:
-                try:
-                    error_trace_id = trace_id.lower() if trace_id else None
-                    if error_trace_id:
-                        error_cm = langfuse_client.start_as_current_observation(
-                            as_type="span",
-                            name="Supervisor Agent - Validation Failed",
-                            trace_context={"trace_id": error_trace_id},
-                            session_id=session_id,
-                            level="ERROR",
-                            status_message=error_msg[:500],
-                            input={"request_id": request_id, "error_type": "missing_userid_header"},
-                            output={"error": error_msg},
-                            metadata={"agent": "supervisor"}
-                        )
-                        error_obs = error_cm.__enter__()
-                        error_cm.__exit__(None, None, None)
-                except Exception:
-                    pass  # Don't fail on trace creation error
-            yield {
-                "event_type": "final_response",
-                "query": None,
-                "data": [],
-                "error": error_msg,
-            }
-            return
+            if not auth_header:
+                # SSO disabled - use token_oid default
+                custom_userid = token_oid
+                logger.info("SSO disabled - using default userid", extra={
+                    "component": "supervisor", "request_id": request_id, "event": "sso_disabled_userid"
+                })
+            else:
+                error_msg = "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Userid header is required"
+                # Industry standard: Create error trace for early failures
+                if langfuse_client and trace_id:
+                    try:
+                        error_trace_id = trace_id.lower() if trace_id else None
+                        if error_trace_id:
+                            error_cm = langfuse_client.start_as_current_observation(
+                                as_type="span",
+                                name="Supervisor Agent - Validation Failed",
+                                trace_context={"trace_id": error_trace_id},
+                                session_id=session_id,
+                                level="ERROR",
+                                status_message=error_msg[:500],
+                                input={"request_id": request_id, "error_type": "missing_userid_header"},
+                                output={"error": error_msg},
+                                metadata={"agent": "supervisor"}
+                            )
+                            error_obs = error_cm.__enter__()
+                            error_cm.__exit__(None, None, None)
+                    except Exception:
+                        pass  # Don't fail on trace creation error
+                yield {
+                    "event_type": "final_response",
+                    "query": None,
+                    "data": [],
+                    "error": error_msg,
+                }
+                return
 
         # Validate header against oid (security check - frontend sends oid in header)
-        if str(custom_userid) != token_oid:
+        # Skip validation when SSO is disabled (no auth header)
+        if auth_header and str(custom_userid) != token_oid:
             error_msg = "Unauthorized: Custom-Userid does not match JWT user"
             # Industry standard: Create error trace for early failures
             if langfuse_client and trace_id:
@@ -3331,10 +3050,11 @@ async def handler(payload: Dict[str, Any], context):
             }
             return
 
-        # Role is taken from the custom header (required).
+        # Role is taken from the custom header, with payload fallback when SSO disabled
         custom_role = (
             headers.get("X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role")
             or headers.get("x-amzn-bedrock-agentcore-runtime-custom-role")
+            or payload.get("activeRole")
         )
         if not custom_role:
             error_msg = "Bad Request: X-Amzn-Bedrock-AgentCore-Runtime-Custom-Role header is required"
@@ -3602,89 +3322,72 @@ async def handler(payload: Dict[str, Any], context):
                     # =========================================================================
                     # FAQ PATH ROUTING THROUGH SUPERVISOR (for conversation context preservation)
                     # =========================================================================
-                    # Instead of calling visualization_agent_tool directly, we route through the
-                    # Supervisor Agent so that FAQ questions are stored in conversation history.
+                    # Route through the unified agent so that FAQ questions are stored in
+                    # conversation history.
                     # This enables follow-up questions to have context from the FAQ query.
 
-                    # Store FAQ data for visualization_agent_tool to access
-                    # The Supervisor will call viz_tool, which will use this stored data
-                    _current_request_faq_data[request_id] = {
-                        'sql_query': sql_query,
-                        'results': results,
-                        'columns': columns,
-                        'question_id': question_id
-                    }
-
-                    # Build context message for Supervisor (INCLUDE actual results data)
-                    faq_context_message = f"""This is a pre-executed FAQ query.
-
-FAQ Question ID: {question_id}
-SQL Query (already executed):
-{sql_query}
-
-Results Summary:
-- Rows returned: {row_count}
-- Columns: {', '.join(columns)}
-
-Results Data (JSON - use this EXACT data):
-{json.dumps(results, default=str)}
-Instructions:
-- DO NOT call metadata_agent_tool
-- DO NOT call query_exec_agent_tool
-- ONLY call visualization_agent_tool with:
-  sql_query="{sql_query}"
- results={json.dumps(results, default=str)}
-- Return the standard JSON response format with query, data, visualization, and insights
-"""
-
                     logger.info(
-                        "FAQ path - Routing through Supervisor for context preservation",
+                        "FAQ path - Routing through Unified Agent for visualization",
                         extra={
                             "component": "supervisor",
                             "request_id": request_id,
                             "question_id": question_id,
                             "row_count": row_count,
-                            "event": "faq_supervisor_routing"
+                            "event": "faq_unified_routing"
                         }
                     )
 
-                    # Step 2b: Route through Supervisor Agent for visualization and context preservation
+                    # Step 2b: Route through Unified Agent for visualization and context preservation
                     # This ensures FAQ questions are stored in conversation history for follow-ups
                     # Uses the SAME streaming logic as non-FAQ path for consistent response format
-                    if results and visualization_agent_tool:
+                    if results and UNIFIED_AGENT_AVAILABLE:
                         # Stage 6: Results - Start Supervisor processing
-                        yield _emit_pipeline_progress("results", "in_progress", message="Processing through Supervisor for visualization")
+                        yield _emit_pipeline_progress("results", "in_progress", message="Generating visualization via Unified Agent")
                         try:
                             supervisor_start = time.time()
                             logger.info(
                                 "[PERF] FAQ path - Routing through Supervisor - id=%s, rows=%d", request_id, row_count)
 
-                            with _child_span(faq_path_span, "Supervisor Agent LLM (FAQ)", span_type="llm") as supervisor_faq_span:
+                            with _child_span(faq_path_span, "Unified Agent LLM (FAQ)", span_type="llm") as supervisor_faq_span:
                                 if supervisor_faq_span:
                                     supervisor_faq_span.update(
                                         input={
                                             "question_id": question_id,
                                             "sql_query_length": len(sql_query),
                                             "result_count": row_count,
-                                            "source": "faq_path_supervisor_routing"
+                                            "source": "faq_path_unified_routing"
                                         }
                                     )
 
-                                # Create per-request supervisor agent with session-based conversation history
-                                supervisor_agent, used_session_id = _create_supervisor_agent(session_id=session_id)
+                                # Create per-request unified agent for FAQ visualization
+                                faq_agent, used_session_id = create_unified_agent(
+                                    role=active_role or "default",
+                                    session_id=session_id
+                                )
                                 logger.info(
-                                    "FAQ path - Created supervisor agent for context preservation",
+                                    "FAQ path - Created unified agent for visualization",
                                     extra={
                                         "component": "supervisor",
                                         "request_id": request_id,
                                         "session_id": used_session_id[:20] if used_session_id else None,
-                                        "event": "faq_supervisor_created"
+                                        "event": "faq_unified_created"
                                     }
                                 )
 
-                                # Invoke Supervisor Agent with FAQ context
-                                # Supervisor will call visualization_agent_tool as instructed
-                                stream = supervisor_agent.stream_async(faq_context_message)
+                                # Build FAQ message using build_user_message with faq_data
+                                faq_data = {
+                                    'sql_query': sql_query,
+                                    'results': results,
+                                    'columns': columns
+                                }
+                                faq_context_message = build_user_message(
+                                    question=f"FAQ query: {question_id}",
+                                    session_id=session_id,
+                                    faq_data=faq_data
+                                )
+
+                                # Invoke Unified Agent with FAQ context (generates viz only, no execute_sql call)
+                                stream = faq_agent.stream_async(faq_context_message)
 
                                 # Process streaming events from Supervisor (SAME logic as non-FAQ path)
                                 accumulated_text = ""
@@ -3697,7 +3400,7 @@ Instructions:
                                 async for event in stream:
                                     # Handle TextStreamEvent - extract text from delta (same as non-FAQ path)
                                     if isinstance(event, TextStreamEvent):
-                                        delta_text = event.delta.get("text", "") if isinstance(event.delta, dict) else ""
+                                        delta_text = event.get("data", "") or ""
                                         if delta_text:
                                             accumulated_text += delta_text
                                             text_received_from_deltas = True
@@ -3787,12 +3490,9 @@ Instructions:
                                                     supervisor_message_parsed_data = _extract_json_from_text(text_content)
 
                                 # Save messages to session for context preservation
-                                if hasattr(supervisor_agent, 'messages'):
-                                    _save_session_messages(used_session_id, supervisor_agent.messages)
-
-                                # Clean up FAQ data from storage
-                                if request_id in _current_request_faq_data:
-                                    del _current_request_faq_data[request_id]
+                                if used_session_id and hasattr(faq_agent, 'messages'):
+                                    UnifiedSessionManager.save_messages(used_session_id, faq_agent.messages)
+                                    _save_session_messages(used_session_id, faq_agent.messages)
 
                                 # Parse response from multiple sources (same priority as non-FAQ path)
                                 # 1. supervisor_message_parsed_data (from message events)
@@ -3852,7 +3552,16 @@ Instructions:
                                     viz_metadata.setdefault("visualization_rows", len(results))
 
                                 # Stage 6: Results - Completed successfully
-                                yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully via Supervisor")
+                                yield _emit_pipeline_progress("results", "completed", message="Visualization generated successfully via Unified Agent")
+
+                                # Save FAQ interaction for follow-up context
+                                if used_session_id:
+                                    try:
+                                        UnifiedSessionManager.save_interaction(
+                                            used_session_id, f"FAQ: {question_id}", sql_query, f"{row_count} rows returned"
+                                        )
+                                    except Exception:
+                                        pass  # Don't fail on context save
 
                                 # Build final response (SAME format as non-FAQ path)
                                 result = {
@@ -3946,10 +3655,6 @@ Instructions:
                                 exc_info=True
                             )
 
-                            # Clean up FAQ data on error
-                            if request_id in _current_request_faq_data:
-                                del _current_request_faq_data[request_id]
-
                             # Industry standard: Update span with error status
                             if 'supervisor_faq_span' in locals() and supervisor_faq_span:
                                 _update_span_with_error(
@@ -3989,13 +3694,13 @@ Instructions:
                             yield result
 
                     else:
-                        # No data or visualization tool not available - return basic response
+                        # No data or unified agent not available - return basic response
                         if not results:
                             logger.warning(
                                 f"No results returned from FAQ query: id={request_id}")
-                        if not visualization_agent_tool:
+                        if not UNIFIED_AGENT_AVAILABLE:
                             logger.warning(
-                                f"Visualization tool not available: id={request_id}")
+                                f"Unified agent not available: id={request_id}")
 
                         # Stage 6: Results - Skipped (no data or tool unavailable)
                         yield _emit_pipeline_progress("results", "completed", message="Visualization skipped - no data or tool unavailable")
@@ -4036,9 +3741,24 @@ Instructions:
                     )
 
         elif question:
-            # Non-FAQ Path - Natural language query with complete execution flow
-            # This path implements the full agent orchestration: Metadata → QueryExec → Lambda → Viz
-            # Flow: Supervisor → Metadata Agent → Grounding Payload → QueryExec Agent → Lambda → Redshift → Viz Agent → Response
+            # Non-FAQ Path - Natural language query via Unified Agent
+            # Single agent handles: schema analysis → SQL generation → execute_sql → visualization JSON
+            if not UNIFIED_AGENT_AVAILABLE:
+                logger.error(
+                    "Unified agent not available, cannot process question",
+                    extra={"component": "supervisor", "request_id": request_id, "event": "unified_agent_unavailable"}
+                )
+                yield _emit_pipeline_progress("supervisor", "error", error="Unified agent not available")
+                yield {
+                    "event_type": "final_response",
+                    "source": "orchestrator",
+                    "timestamp": int(time.time() * 1000),
+                    "data": {"query": None, "data": [], "error": "Unified agent not available"},
+                    "metadata": {"request_id": request_id, "session_id": session_id or request_id,
+                                 "total_duration_ms": int((time.time() - request_start) * 1000), "status": "error"}
+                }
+                return
+
             logger.info(
                 f"Routing decision: Non-FAQ path selected, id={request_id}, question='{question}'")
 
@@ -4076,44 +3796,41 @@ Instructions:
                 )
 
                 try:
-                    # Step 2: Execute Non-FAQ path via Supervisor Agent LLM
-                    # The Supervisor Agent LLM will orchestrate the specialized agents (metadata, queryexec, viz)
+                    # Step 2: Execute Non-FAQ path via Unified Agent
+                    # Single agent handles: schema analysis → SQL generation → execute_sql tool → visualization JSON
                     with _child_span(obs, "execute_non_faq_path", span_type="chain") as nonfaq_path_span:
 
-                        # Stage: Supervisor - Invoke Supervisor Agent LLM for orchestration
-                        yield _emit_pipeline_progress("supervisor", "in_progress", message="Supervisor Agent orchestrating specialized agents")
-                        # Note: Template thinking removed - organic thinking is captured from model's actual text output
+                        # Stage: Supervisor - Invoke Unified Agent for analytics pipeline
+                        yield _emit_pipeline_progress("supervisor", "in_progress", message="Unified Agent processing analytics request")
 
                         supervisor_start = time.time()
                         logger.info(
-                            "Non-FAQ path - Invoking Supervisor Agent LLM",
+                            "Non-FAQ path - Invoking Unified Agent",
                             extra={
                                 "component": "supervisor",
                                 "request_id": request_id,
                                 "session_id": session_id,
                                 "question_length": len(question),
-                                "event": "supervisor_llm_invoke",
+                                "event": "unified_agent_invoke",
                                 "performance": True
                             }
                         )
 
-                        # Build context message for Supervisor Agent
-                        # Include role information for metadata agent tool
-                        context_message = question
-                        if active_role:
-                            context_message += f"\n\nUser role: {active_role}"
+                        # Build user message for unified agent (handles context injection for follow-ups)
+                        context_message = build_user_message(question, session_id=session_id)
 
-                        # Wrap Supervisor Agent invocation with timing span
-                        with _child_span(nonfaq_path_span, "Supervisor Agent LLM", span_type="llm",
+                        # Wrap Unified Agent invocation with timing span
+                        with _child_span(nonfaq_path_span, "Unified Agent LLM", span_type="llm",
                                          input={"question": question[:100], "role": active_role}) as supervisor_llm_span:
                             try:
-                                # Create per-request supervisor agent with session-based conversation history
-                                # - New agent per request = no lock contention
-                                # - Same session_id = shared conversation manager = context preserved
-                                # Returns tuple (agent, session_id) - session_id may have been passed through
-                                supervisor_agent, used_session_id = _create_supervisor_agent(session_id=session_id)
+                                # Create per-request unified agent with role-specific metadata
+                                # Returns tuple (agent, session_id)
+                                unified_agent, used_session_id = create_unified_agent(
+                                    role=active_role or "default",
+                                    session_id=session_id
+                                )
                                 logger.info(
-                                    "Created per-request supervisor agent",
+                                    "Created per-request unified agent",
                                     extra={
                                         "component": "supervisor",
                                         "request_id": request_id,
@@ -4123,10 +3840,11 @@ Instructions:
                                     }
                                 )
 
-                                # Invoke Supervisor Agent LLM with streaming - it will orchestrate tools (metadata, queryexec, viz)
-                                # The Supervisor Agent will decide which tools to call and in what order
-                                # Using stream_async for real-time streaming of responses
-                                stream = supervisor_agent.stream_async(
+                                # Emit metadata stage (unified agent analyzes schema as part of prompt)
+                                yield _emit_pipeline_progress("metadata", "completed", message="Schema analysis embedded in unified agent prompt")
+
+                                # Invoke Unified Agent with streaming - it generates SQL, calls execute_sql, generates viz
+                                stream = unified_agent.stream_async(
                                     context_message)
 
                                 # Initialize streaming state variables
@@ -4268,8 +3986,7 @@ Instructions:
 
                                             # Handle TextStreamEvent - accumulate text deltas with batching
                                             elif isinstance(event, TextStreamEvent):
-                                                delta_text = event.delta.get("text", "") if isinstance(
-                                                    event.delta, dict) else ""
+                                                delta_text = event.get("data", "") or ""
                                                 if delta_text:
                                                     # The Strands SDK sometimes sends duplicate deltas
                                                     # Deduplicate: Remove duplicate word sequences within the delta
@@ -4630,13 +4347,33 @@ Instructions:
                                                     # Yield essential events to client
                                                     # - pipeline_progress: for stage updates
                                                     # - supervisor_message: contains the final complete response from LLM (1:1 passthrough)
+                                                    #   BUT skip supervisor_message with toolUse/toolResult content to prevent
+                                                    #   frontend from tracking execute_sql as a called tool (which causes final_response to be skipped)
                                                     if converted_event:
                                                         event_type = converted_event.get("event_type")
-                                                        # Yield pipeline_progress and supervisor_message events
-                                                        # supervisor_message contains the complete final response - pass it through directly
-                                                        if event_type in ["pipeline_progress", "supervisor_message"]:
+                                                        if event_type == "pipeline_progress":
                                                             yield converted_event
-                                                            if event_type == "supervisor_message":
+                                                        elif event_type == "supervisor_message":
+                                                            # Filter out supervisor_message events with toolUse/toolResult content
+                                                            # These cause the frontend to skip final_response processing
+                                                            content_items = converted_event.get("data", {}).get("content", [])
+                                                            has_tool_content = any(
+                                                                isinstance(item, dict) and ("toolUse" in item or "toolResult" in item)
+                                                                for item in content_items
+                                                            ) if isinstance(content_items, list) else False
+                                                            if has_tool_content:
+                                                                # Don't yield - emit pipeline_progress for SQL stage instead
+                                                                yield _emit_pipeline_progress("sql", "in_progress", request_id=request_id, session_id=session_id, message="Executing SQL query")
+                                                                logger.info(
+                                                                    "[EVENT] Filtered supervisor_message with tool content (emitted sql pipeline_progress instead)",
+                                                                    extra={
+                                                                        "component": "supervisor",
+                                                                        "request_id": request_id,
+                                                                        "event": "supervisor_message_tool_filtered"
+                                                                    }
+                                                                )
+                                                            else:
+                                                                yield converted_event
                                                                 logger.info(
                                                                     "[EVENT] Yielding supervisor_message event to client",
                                                                     extra={
@@ -4717,6 +4454,9 @@ Instructions:
                                                                     if "query" in tool_result_data:
                                                                         extracted_query = tool_result_data.get(
                                                                             "query")
+                                                                    elif "sql_query" in tool_result_data:
+                                                                        extracted_query = tool_result_data.get(
+                                                                            "sql_query")
                                                                     if "data" in tool_result_data:
                                                                         extracted_data = tool_result_data.get(
                                                                             "data", [])
@@ -4724,16 +4464,8 @@ Instructions:
                                                                         extracted_viz = tool_result_data.get(
                                                                             "visualization", {})
 
-                                                                    # Determine which tool this result belongs to based on content
-                                                                    tool_name = None
-                                                                    if extracted_query and not extracted_data:
-                                                                        tool_name = "query_exec_agent_tool"
-                                                                    elif extracted_data and not extracted_viz:
-                                                                        tool_name = "query_exec_agent_tool"
-                                                                    elif extracted_viz:
-                                                                        tool_name = "visualization_agent_tool"
-                                                                    elif "grounding" in tool_result_data or "tables" in tool_result_data:
-                                                                        tool_name = "metadata_agent_tool"
+                                                                    # Unified agent uses execute_sql tool
+                                                                    tool_name = "execute_sql"
 
                                                                     # Emit tool execution result event
                                                                     if tool_name:
@@ -4764,13 +4496,10 @@ Instructions:
                                                                             }
                                                                         }
 
-                                                                    # Emit completion events for tools based on tool result content
-                                                                    if extracted_query:
-                                                                        yield _emit_pipeline_progress("sql", "completed", request_id=request_id, session_id=session_id, query=extracted_query, message="SQL query generated")
-                                                                    if extracted_data:
-                                                                        yield _emit_pipeline_progress("execution", "completed", request_id=request_id, session_id=session_id, rows=len(extracted_data), data=extracted_data, message=f"Query executed, returned {len(extracted_data)} rows")
-                                                                    if extracted_viz:
-                                                                        yield _emit_pipeline_progress("results", "completed", request_id=request_id, session_id=session_id, message="Visualization generated")
+                                                                    # Emit execution completed for execute_sql tool result
+                                                                    if extracted_query or extracted_data:
+                                                                        yield _emit_pipeline_progress("execution", "completed", request_id=request_id, session_id=session_id, rows=len(extracted_data) if extracted_data else 0, data=extracted_data, message=f"Query executed, returned {len(extracted_data) if extracted_data else 0} rows")
+                                                                        yield _emit_pipeline_progress("results", "in_progress", request_id=request_id, session_id=session_id, message="Generating visualization from results")
 
                                                                     logger.debug(
                                                                         "[STREAM] Tool result parsed - id=%s, has_query=%s, has_data=%s, has_viz=%s",
@@ -4794,25 +4523,19 @@ Instructions:
                                                         tool_name = tool_call.get(
                                                             "name", "")
 
-                                                        # Emit pipeline progress based on tool name
-                                                        # Note: Template thinking removed - organic thinking comes from model's text stream
-                                                        if tool_name == "metadata_agent_tool":
-                                                            yield _emit_pipeline_progress("metadata", "in_progress", request_id=request_id, session_id=session_id, message="Discovering relevant tables and columns")
+                                                        # Unified agent uses execute_sql tool
+                                                        # Map to pipeline stages: sql (generated) → execution (running)
+                                                        if tool_name == "execute_sql":
+                                                            yield _emit_pipeline_progress("sql", "completed", request_id=request_id, session_id=session_id, message="SQL query generated by unified agent")
+                                                            yield _emit_pipeline_progress("execution", "in_progress", request_id=request_id, session_id=session_id, message="Executing SQL on Redshift")
                                                             logger.info(
-                                                                "[STREAM] Metadata agent tool requested - id=%s",
+                                                                "[STREAM] execute_sql tool requested - id=%s",
                                                                 request_id
                                                             )
-                                                        elif tool_name == "query_exec_agent_tool":
-                                                            yield _emit_pipeline_progress("sql", "in_progress", request_id=request_id, session_id=session_id, message="Generating SQL query")
+                                                        else:
                                                             logger.info(
-                                                                "[STREAM] QueryExec agent tool requested - id=%s",
-                                                                request_id
-                                                            )
-                                                        elif tool_name == "visualization_agent_tool":
-                                                            yield _emit_pipeline_progress("results", "in_progress", request_id=request_id, session_id=session_id, message="Generating visualization")
-                                                            logger.info(
-                                                                "[STREAM] Visualization agent tool requested - id=%s",
-                                                                request_id
+                                                                "[STREAM] Unknown tool requested - id=%s, tool=%s",
+                                                                request_id, tool_name
                                                             )
 
                                                     # Clear tool_calls after processing (for next iteration)
@@ -5135,8 +4858,11 @@ Instructions:
                                 # Save conversation messages for session continuity
                                 # This persists the messages so the next request with same session_id
                                 # will have access to the conversation history
-                                if hasattr(supervisor_agent, 'messages') and supervisor_agent.messages:
-                                    _save_session_messages(used_session_id, supervisor_agent.messages)
+                                if used_session_id and hasattr(unified_agent, 'messages') and unified_agent.messages:
+                                    # Save to unified session manager for follow-up context
+                                    UnifiedSessionManager.save_messages(used_session_id, unified_agent.messages)
+                                    # Also save to legacy session state for backward compatibility
+                                    _save_session_messages(used_session_id, unified_agent.messages)
 
                                 # Parse Supervisor Agent response from multiple sources
                                 # Try: 1) accumulated_text from streaming, 2) final_message.content, 3) tool results
@@ -5584,7 +5310,20 @@ Instructions:
                                             }
 
                                             # Stage: Supervisor - Completed successfully
-                                            yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Supervisor Agent orchestration completed successfully")
+                                            yield _emit_pipeline_progress("supervisor", "completed", request_id=request_id, session_id=session_id, message="Unified Agent analytics pipeline completed successfully")
+
+                                            # Save interaction for follow-up context
+                                            if used_session_id and final_query:
+                                                try:
+                                                    result_summary = f"{data_total_rows} rows returned"
+                                                    UnifiedSessionManager.save_interaction(
+                                                        used_session_id, question, final_query, result_summary
+                                                    )
+                                                except Exception:
+                                                    pass  # Don't fail on context save
+
+                                            # Emit results completed
+                                            yield _emit_pipeline_progress("results", "completed", request_id=request_id, session_id=session_id, message="Visualization generated")
 
                                             logger.info(
                                                 "Non-FAQ path complete",

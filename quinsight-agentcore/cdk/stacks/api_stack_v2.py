@@ -37,6 +37,8 @@ class QuinstreetAPIStackV2(Stack):
         saved_queries_table_name: str,
         recent_queries_table_name: str,
         feedback_table_name: str,
+        agentcore_endpoint: str = "",
+        agentcore_runtime_arn: str = "",
         **kwargs
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -448,6 +450,68 @@ class QuinstreetAPIStackV2(Stack):
             infrastructure_spend_integration,
             **method_options  # Reuses the same authorizer configuration as other endpoints
         )
+
+        # ========================================
+        # AgentCore Proxy Lambda (V2)
+        # Proxies frontend requests to AgentCore with SigV4 signing
+        # ========================================
+        if agentcore_endpoint and agentcore_runtime_arn:
+            proxy_lambda = lambda_.Function(
+                self,
+                "AgentCoreProxyLambda",
+                function_name="quinstreet-agentcore-proxy-v2",
+                runtime=lambda_.Runtime.PYTHON_3_12,
+                architecture=lambda_.Architecture.ARM_64,
+                code=lambda_.Code.from_asset(
+                    str(Path(__file__).parent.parent.parent / "lambda"),
+                    exclude=["*.pyc", "__pycache__", "*.md",
+                             "faq_redshift_handler.py", "azure_ad_authorizer.py",
+                             "query_exec_redshift_handler.py"]
+                ),
+                handler="agentcore_proxy_handler.lambda_handler",
+                timeout=Duration.minutes(5),
+                memory_size=512,
+                environment={
+                    "AGENTCORE_ENDPOINT": agentcore_endpoint,
+                },
+                log_retention=logs.RetentionDays.ONE_WEEK,
+            )
+
+            # Grant permission to invoke the AgentCore runtime
+            proxy_lambda.add_to_role_policy(
+                iam.PolicyStatement(
+                    sid="InvokeAgentCoreRuntime",
+                    effect=iam.Effect.ALLOW,
+                    actions=[
+                        "bedrock-agentcore:InvokeRuntime",
+                        "bedrock-agentcore:Invoke",
+                    ],
+                    resources=[
+                        agentcore_runtime_arn,
+                        f"{agentcore_runtime_arn}/*",
+                        f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:runtime/*",
+                    ],
+                )
+            )
+
+            # Create Function URL (public, no auth needed from frontend)
+            proxy_function_url = proxy_lambda.add_function_url(
+                auth_type=lambda_.FunctionUrlAuthType.NONE,
+                cors=lambda_.FunctionUrlCorsOptions(
+                    allowed_origins=["*"],
+                    allowed_methods=[lambda_.HttpMethod.ALL],
+                    allowed_headers=["*"],
+                    max_age=Duration.hours(1),
+                ),
+            )
+
+            CfnOutput(
+                self,
+                "AgentCoreProxyUrl",
+                value=proxy_function_url.url,
+                description="Lambda Function URL for AgentCore proxy (V2)",
+                export_name="AgentCoreProxyUrlV2",
+            )
 
         # ========================================
         # Outputs (V2 exports)

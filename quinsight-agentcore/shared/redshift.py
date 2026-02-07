@@ -81,6 +81,7 @@ REDSHIFT_DATABASE = os.getenv("REDSHIFT_DATABASE", "")
 
 # Redshift Data API configuration (preferred method)
 REDSHIFT_CLUSTER_ID = os.getenv("REDSHIFT_CLUSTER_ID", "")
+REDSHIFT_WORKGROUP_NAME = os.getenv("REDSHIFT_WORKGROUP_NAME", "")
 REDSHIFT_IAM_ROLE = os.getenv("REDSHIFT_IAM_ROLE", None)
 
 # Feature flag to control which method to use
@@ -221,17 +222,17 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
             "boto3 is required for Redshift Data API. Install with: pip install boto3"
         )
     
-    # Determine cluster identifier
-    cluster_id = REDSHIFT_CLUSTER_ID
-    if not cluster_id and REDSHIFT_HOST:
-        cluster_id = _extract_cluster_identifier_from_host(REDSHIFT_HOST)
-    
-    if not cluster_id:
-        raise ValueError(
-            "REDSHIFT_CLUSTER_ID is required for Redshift Data API. "
-            "Either set REDSHIFT_CLUSTER_ID environment variable or ensure "
-            "REDSHIFT_HOST follows the standard Redshift hostname format."
-        )
+    # Determine connection target: Serverless workgroup or provisioned cluster
+    use_serverless = bool(REDSHIFT_WORKGROUP_NAME)
+    cluster_id = None
+    if not use_serverless:
+        cluster_id = REDSHIFT_CLUSTER_ID
+        if not cluster_id and REDSHIFT_HOST:
+            cluster_id = _extract_cluster_identifier_from_host(REDSHIFT_HOST)
+        if not cluster_id:
+            raise ValueError(
+                "REDSHIFT_WORKGROUP_NAME or REDSHIFT_CLUSTER_ID is required for Redshift Data API."
+            )
     
     if not REDSHIFT_DATABASE:
         raise ValueError("REDSHIFT_DATABASE is required for Redshift Data API")
@@ -251,22 +252,30 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         data_api = boto3.client("redshift-data", region_name=os.getenv("AWS_REGION", "us-west-2"))
         component_times["client_init"] = time.time() - client_start
         
-        logger.info(
-            "[PERF] Using Redshift Data API (BatchExecuteStatement) - cluster: %s, database: %s",
-            cluster_id,
-            REDSHIFT_DATABASE
-        )
-        
-        # Prepare common parameters
-        common_params = {
-            "ClusterIdentifier": cluster_id,
-            "Database": REDSHIFT_DATABASE,
-        }
-        
-        # Authentication: DbUser is always required for Data API
-        if not REDSHIFT_USER:
-            raise ValueError("REDSHIFT_USER is required for Redshift Data API")
-        common_params["DbUser"] = REDSHIFT_USER
+        if use_serverless:
+            logger.info(
+                "[PERF] Using Redshift Data API (BatchExecuteStatement) - workgroup: %s, database: %s",
+                REDSHIFT_WORKGROUP_NAME,
+                REDSHIFT_DATABASE
+            )
+            common_params = {
+                "WorkgroupName": REDSHIFT_WORKGROUP_NAME,
+                "Database": REDSHIFT_DATABASE,
+            }
+        else:
+            logger.info(
+                "[PERF] Using Redshift Data API (BatchExecuteStatement) - cluster: %s, database: %s",
+                cluster_id,
+                REDSHIFT_DATABASE
+            )
+            common_params = {
+                "ClusterIdentifier": cluster_id,
+                "Database": REDSHIFT_DATABASE,
+            }
+            # DbUser is required for provisioned clusters
+            if not REDSHIFT_USER:
+                raise ValueError("REDSHIFT_USER is required for Redshift Data API")
+            common_params["DbUser"] = REDSHIFT_USER
         
         # Use BatchExecuteStatement for multi-statement queries (official AWS best practice)
         # BatchExecuteStatement executes statements sequentially within a single transaction
@@ -280,7 +289,7 @@ def _execute_query_data_api(sql_query: str) -> List[Dict[str, Any]]:
         
         batch_params = common_params.copy()
         batch_params["Sqls"] = [
-            "SET search_path TO quinsight, public;",
+            "SET search_path TO quinstreet_finance, public;",
             sql_query_trimmed
         ]
         
@@ -651,10 +660,10 @@ def _execute_query_connector(sql_query: str) -> List[Dict[str, Any]]:
         # Create cursor
         cursor = conn.cursor()
         
-        # Set search_path to include quinsight schema for easier querying
+        # Set search_path to include quinstreet_finance schema for easier querying
         set_path_start = time.time()
-        logger.debug("Setting search_path to quinsight, public")
-        cursor.execute("SET search_path TO quinsight, public;")
+        logger.debug("Setting search_path to quinstreet_finance, public")
+        cursor.execute("SET search_path TO quinstreet_finance, public;")
         component_times["set_search_path"] = time.time() - set_path_start
         
         # Execute SQL query
@@ -740,7 +749,7 @@ def execute_query(sql_query: str) -> List[Dict[str, Any]]:
     - redshift_connector (fallback): Direct SQL connection via VPC
     
     Both methods:
-    - Set search_path to quinsight, public
+    - Set search_path to quinstreet_finance, public
     - Execute the SQL query
     - Convert results to list of dictionaries
     - Handle datetime serialization for JSON compatibility
@@ -781,13 +790,17 @@ def execute_query(sql_query: str) -> List[Dict[str, Any]]:
     
     if should_use_data_api:
         logger.info("[PERF] Attempting Redshift Data API (BatchExecuteStatement)")
-        # Pre-check: Verify we can determine cluster identifier before attempting Data API
-        cluster_id = REDSHIFT_CLUSTER_ID
-        if not cluster_id and REDSHIFT_HOST:
-            cluster_id = _extract_cluster_identifier_from_host(REDSHIFT_HOST)
-        
-        # If we can't determine cluster ID, skip Data API and use connector
-        if not cluster_id:
+        # Pre-check: Verify we can determine connection target before attempting Data API
+        # Serverless uses workgroup name, provisioned uses cluster identifier
+        if REDSHIFT_WORKGROUP_NAME:
+            cluster_id = None  # not needed for serverless
+        else:
+            cluster_id = REDSHIFT_CLUSTER_ID
+            if not cluster_id and REDSHIFT_HOST:
+                cluster_id = _extract_cluster_identifier_from_host(REDSHIFT_HOST)
+
+        # If we can't determine connection target, skip Data API and use connector
+        if not REDSHIFT_WORKGROUP_NAME and not cluster_id:
             if REDSHIFT_CONNECTOR_AVAILABLE and all([REDSHIFT_HOST, REDSHIFT_USER, REDSHIFT_PASSWORD, REDSHIFT_DATABASE]):
                 logger.warning(
                     "[PERF] Cluster identifier could not be extracted from hostname '%s'. "

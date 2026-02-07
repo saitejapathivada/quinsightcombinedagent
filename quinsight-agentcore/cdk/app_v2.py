@@ -71,12 +71,14 @@ runtime_stack_v2.add_dependency(infra_stack_v2)
 api_stack_v2 = QuinstreetAPIStackV2(
     app,
     "QuinstreetAPIV2",
-    faq_table_name=runtime_stack_v2.faq_table.table_name,  # Get table name from Runtime stack V2
-    saved_queries_table_name=runtime_stack_v2.saved_queries_table.table_name,  # Get table name from Runtime stack V2
-    recent_queries_table_name=runtime_stack_v2.recent_queries_table.table_name,  # Get table name from Runtime stack V2
-    feedback_table_name=runtime_stack_v2.feedback_table.table_name,  # Get table name from Runtime stack V2
+    faq_table_name=runtime_stack_v2.faq_table.table_name,
+    saved_queries_table_name=runtime_stack_v2.saved_queries_table.table_name,
+    recent_queries_table_name=runtime_stack_v2.recent_queries_table.table_name,
+    feedback_table_name=runtime_stack_v2.feedback_table.table_name,
+    agentcore_endpoint=runtime_stack_v2.agentcore_endpoint,
+    agentcore_runtime_arn=runtime_stack_v2.agentcore_runtime_arn,
     env=env,
-    description="Quinstreet Analytics - API Gateway V2 for standalone REST APIs - Model Optimization Testing"
+    description="Quinstreet Analytics - API Gateway V2 for standalone REST APIs"
 )
 
 # Add dependency on Runtime stack V2
